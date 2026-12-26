@@ -1,0 +1,1212 @@
+import { Injectable } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import { spawn, type ChildProcess } from 'child_process';
+import { existsSync, readFileSync, statSync } from 'fs';
+import { promises as fs } from 'fs';
+import * as path from 'path';
+import { HarnessPresetsService } from '../harness/harness-presets.service';
+import type {
+  OpencodeAction,
+  OpencodeEvent,
+  OpencodeResult,
+  OpencodeRunOptions,
+  OpencodeTimelineSegment,
+  OpencodeUsage,
+} from './opencode.types';
+
+interface OpencodeSseEvent {
+  id?: string;
+  created?: number;
+  type?: string;
+  sessionID?: string;
+  data?: Record<string, unknown>;
+  error?: {
+    name?: string;
+    message?: string;
+  };
+}
+
+interface PendingTool {
+  name: string;
+  input: unknown;
+  rawInput?: string;
+  metadata?: Record<string, unknown>;
+  startedAt: number;
+}
+
+interface OpencodeModelRef {
+  providerID: string;
+  id: string;
+  variant?: string;
+}
+
+interface ProjectFileState {
+  mtimeMs: number;
+  size: number;
+}
+
+type ProjectFileManifest = Record<string, ProjectFileState>;
+
+/** Служебные директории, которые не считаем изменениями файлов проекта. */
+const IGNORED_DIRS = new Set([
+  'node_modules',
+  '.git',
+  'dist',
+  'build',
+  '.next',
+  '.nuxt',
+  'out',
+  'coverage',
+  '.turbo',
+  '.cache',
+  '__pycache__',
+  '.venv',
+  'venv',
+]);
+
+/**
+ * Запуск OpenCode harness в корне открытого проекта пользователя.
+ *
+ * Контракт и обработка событий перенесены из corp-brain, но рабочая
+ * директория процесса — это сам проект (`project.path`), а не изолированная
+ * копия `_work`. Служебные файлы OpenCode (конфиг, кэш, временные данные)
+ * хранятся вне проекта — в `<DATA_DIR>/opencode`.
+ */
+@Injectable()
+export class OpencodeService {
+  private authSynced: Promise<boolean> | null = null;
+
+  constructor(
+    private readonly config: ConfigService,
+    private readonly harnessPresets: HarnessPresetsService,
+  ) {}
+
+  private get serviceDir() {
+    return path.join(this.harnessPresets.getDataDir(), 'opencode');
+  }
+
+  private get systemDir() {
+    return path.join(this.serviceDir, '_system');
+  }
+
+  private get tempDir() {
+    return path.join(this.serviceDir, '_temp');
+  }
+
+  private resolveWindowsCmdShim(cmdPath: string): string | null {
+    try {
+      const content = readFileSync(cmdPath, 'utf8');
+      const match = /node_modules[\\/][^"\r\n]+?\.exe/i.exec(content);
+      if (!match) return null;
+      const exePath = path.join(path.dirname(cmdPath), match[0]);
+      return existsSync(exePath) ? exePath : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Находит исполняемый файл OpenCode. На Windows npm-шим `opencode.cmd`
+   * разворачивается в реальный .exe из node_modules, потому что spawn без shell
+   * не умеет запускать .cmd-файлы.
+   */
+  private resolveBinary(): string {
+    const configured = (this.config.get<string>('OPENCODE_BIN') || 'opencode').trim();
+    const candidates: string[] = [];
+
+    if (
+      path.isAbsolute(configured) ||
+      configured.includes('/') ||
+      configured.includes('\\')
+    ) {
+      candidates.push(configured);
+      if (process.platform === 'win32' && !/\.[a-z0-9]+$/i.test(configured)) {
+        candidates.push(`${configured}.exe`, `${configured}.cmd`);
+      }
+    } else {
+      const pathEnv = process.env.PATH ?? process.env.Path ?? '';
+      const dirs = pathEnv.split(path.delimiter).filter(Boolean);
+      if (process.platform === 'win32') {
+        if (process.env.APPDATA) dirs.push(path.join(process.env.APPDATA, 'npm'));
+        dirs.push('C:\\Program Files\\nodejs');
+      }
+
+      for (const dir of dirs) {
+        if (process.platform === 'win32') {
+          const lower = configured.toLowerCase();
+          if (lower.endsWith('.exe') || lower.endsWith('.cmd')) {
+            candidates.push(path.join(dir, configured));
+          } else {
+            candidates.push(
+              path.join(dir, `${configured}.exe`),
+              path.join(dir, `${configured}.cmd`),
+              path.join(dir, configured),
+            );
+          }
+        } else {
+          candidates.push(path.join(dir, configured));
+        }
+      }
+    }
+
+    for (const candidate of [...new Set(candidates)]) {
+      if (!existsSync(candidate)) continue;
+      try {
+        if (statSync(candidate).isDirectory()) continue;
+      } catch {
+        continue;
+      }
+      if (process.platform === 'win32' && candidate.toLowerCase().endsWith('.cmd')) {
+        return this.resolveWindowsCmdShim(candidate) ?? candidate;
+      }
+      return candidate;
+    }
+
+    return configured;
+  }
+
+  /** Запускает CLI OpenCode и собирает stdout/stderr (для auth export/import). */
+  private execCapture(
+    bin: string,
+    args: string[],
+    cwd: string,
+    env: NodeJS.ProcessEnv,
+    input?: string,
+  ): Promise<{ code: number | null; stdout: string; stderr: string }> {
+    return new Promise((resolve) => {
+      let stdout = '';
+      let stderr = '';
+      let child;
+      try {
+        const isWindowsCmd = process.platform === 'win32' && bin.toLowerCase().endsWith('.cmd');
+        if (isWindowsCmd) {
+          const quoted = [bin, ...args].map((arg) => `"${arg.replace(/"/g, '""')}"`).join(' ');
+          child = spawn(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', `"${quoted}"`], {
+            cwd,
+            shell: false,
+            stdio: ['pipe', 'pipe', 'pipe'],
+            env,
+          });
+        } else {
+          child = spawn(bin, args, {
+            cwd,
+            shell: false,
+            stdio: ['pipe', 'pipe', 'pipe'],
+            env,
+          });
+        }
+      } catch (error) {
+        resolve({ code: 1, stdout: '', stderr: String(error) });
+        return;
+      }
+
+      child.stdout?.on('data', (chunk: Buffer) => {
+        stdout += chunk.toString('utf8');
+      });
+      child.stderr?.on('data', (chunk: Buffer) => {
+        stderr += chunk.toString('utf8');
+      });
+      child.on('error', (error) => {
+        resolve({ code: 1, stdout, stderr: stderr || error.message });
+      });
+      child.on('close', (code) => {
+        resolve({ code, stdout, stderr });
+      });
+
+      if (input !== undefined) child.stdin?.end(input);
+      else child.stdin?.end();
+    });
+  }
+
+  private buildOpencodeConfig() {
+    const model = (
+      this.config.get<string>('OPENCODE_MODEL') ||
+      this.harnessPresets.getDefaultPreset()?.model ||
+      ''
+    ).trim();
+
+    let mcp: Record<string, unknown> = {};
+    const rawMcp = this.config.get<string>('OPENCODE_MCP')?.trim();
+    if (rawMcp) {
+      try {
+        const parsed = JSON.parse(rawMcp);
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          mcp = parsed as Record<string, unknown>;
+        }
+      } catch {
+        mcp = {};
+      }
+    }
+
+    const config: Record<string, unknown> = {
+      $schema: 'https://opencode.ai/config.json',
+      mcp,
+    };
+    const providers = this.harnessPresets.buildOpencodeProviders();
+    if (Object.keys(providers).length > 0) config.provider = providers;
+    if (model) config.model = model;
+    return config;
+  }
+
+  /**
+   * Готовит изолированное окружение OpenCode: конфиг с провайдерами пресетов
+   * и отдельные TMP/XDG-директории, не засоряющие проект пользователя.
+   */
+  private async prepareEnvironment(projectPath: string) {
+    await this.harnessPresets.warmLocalModels();
+    const tempSubdirs = ['tmp', 'cache', 'data', 'state', 'config', 'appdata', 'localappdata'];
+    await Promise.all([
+      fs.mkdir(this.systemDir, { recursive: true }),
+      fs.mkdir(this.tempDir, { recursive: true }),
+      ...tempSubdirs.map((sub) => fs.mkdir(path.join(this.tempDir, sub), { recursive: true })),
+    ]);
+    const configPath = path.join(this.systemDir, 'opencode.json');
+    await fs.writeFile(
+      configPath,
+      JSON.stringify(this.buildOpencodeConfig(), null, 2) + '\n',
+      'utf8',
+    );
+
+    const tmp = path.join(this.tempDir, 'tmp');
+    const env: NodeJS.ProcessEnv = {
+      ...process.env,
+      OPENCODE_WORKDIR: projectPath,
+      OPENCODE_CONFIG: configPath,
+      TMP: tmp,
+      TEMP: tmp,
+      TMPDIR: tmp,
+      XDG_CACHE_HOME: path.join(this.tempDir, 'cache'),
+      XDG_DATA_HOME: path.join(this.tempDir, 'data'),
+      XDG_STATE_HOME: path.join(this.tempDir, 'state'),
+      XDG_CONFIG_HOME: path.join(this.tempDir, 'config'),
+      APPDATA: path.join(this.tempDir, 'appdata'),
+      LOCALAPPDATA: path.join(this.tempDir, 'localappdata'),
+    };
+    return { configPath, env };
+  }
+
+  /**
+   * Импортирует глобальные credentials OpenCode (например, аккаунт для opencode-go)
+   * в изолированный профиль, чтобы облачные модели были доступны при
+   * изолированных XDG-директориях.
+   */
+  private async ensureGlobalAuth(env: NodeJS.ProcessEnv, cwd: string): Promise<boolean> {
+    const cached = this.authSynced;
+    if (cached) return cached;
+
+    const sync = (async () => {
+      const bin = this.resolveBinary();
+      const exported = await this.execCapture(
+        bin,
+        ['--standalone', 'auth', 'export', 'opencode'],
+        process.cwd(),
+        process.env,
+      );
+      const credentials = exported.stdout.trim();
+      if (exported.code !== 0 || !credentials) return false;
+
+      const imported = await this.execCapture(
+        bin,
+        ['--standalone', 'auth', 'import'],
+        cwd,
+        env,
+        credentials,
+      );
+      return imported.code === 0;
+    })();
+
+    const tracked = sync
+      .catch(() => false)
+      .then((ok) => {
+        if (!ok) this.authSynced = null;
+        return ok;
+      });
+    this.authSynced = tracked;
+    return tracked;
+  }
+
+  private parseModelRef(raw: string): OpencodeModelRef | null {
+    const value = raw.trim();
+    if (!value) return null;
+    const hash = value.indexOf('#');
+    const base = hash >= 0 ? value.slice(0, hash) : value;
+    const variant = hash >= 0 ? value.slice(hash + 1).trim() : '';
+    const slash = base.indexOf('/');
+    if (slash <= 0 || slash === base.length - 1) return null;
+    const ref: OpencodeModelRef = {
+      providerID: base.slice(0, slash),
+      id: base.slice(slash + 1),
+    };
+    if (variant) ref.variant = variant;
+    return ref;
+  }
+
+  private contentToText(content: unknown): string | undefined {
+    if (content === undefined || content === null) return undefined;
+    if (typeof content === 'string') return content;
+    if (Array.isArray(content)) {
+      const parts = content
+        .map((item) => {
+          if (typeof item === 'string') return item;
+          if (item && typeof item === 'object') {
+            const record = item as Record<string, unknown>;
+            if (record.type === 'text' && typeof record.text === 'string') return record.text;
+            if (record.type === 'file') {
+              const name =
+                typeof record.name === 'string' && record.name ? record.name : record.uri;
+              return typeof name === 'string' ? `[файл: ${name}]` : '[файл]';
+            }
+            try {
+              return JSON.stringify(item);
+            } catch {
+              return String(item);
+            }
+          }
+          return String(item);
+        })
+        .filter((part): part is string => Boolean(part));
+      return parts.length ? parts.join('\n') : undefined;
+    }
+    if (typeof content === 'object') {
+      try {
+        return JSON.stringify(content);
+      } catch {
+        return String(content);
+      }
+    }
+    return String(content);
+  }
+
+  private extractApiError(payload: unknown, status: number): string {
+    if (typeof payload === 'string' && payload.trim()) return payload.trim();
+    if (payload && typeof payload === 'object') {
+      const record = payload as Record<string, unknown>;
+      for (const key of ['error', 'message']) {
+        const value = record[key];
+        if (typeof value === 'string' && value.trim()) return value.trim();
+        if (value && typeof value === 'object') {
+          const message = (value as Record<string, unknown>).message;
+          if (typeof message === 'string' && message.trim()) return message.trim();
+        }
+      }
+    }
+    return `OpenCode API вернул ошибку ${status}`;
+  }
+
+  /**
+   * Снимок файлов проекта (относительный путь -> mtime/size) без служебных
+   * директорий вроде node_modules и .git. По разнице снимков определяем,
+   * какие файлы созданы или изменены ассистентом.
+   */
+  private async collectProjectManifest(projectPath: string): Promise<ProjectFileManifest> {
+    const manifest: ProjectFileManifest = {};
+    const serviceDirRel = path.relative(projectPath, this.serviceDir).split(path.sep).join('/');
+    const excludedRel =
+      serviceDirRel && !serviceDirRel.startsWith('..') && !path.isAbsolute(serviceDirRel)
+        ? serviceDirRel
+        : null;
+
+    const walk = async (dir: string, prefix: string) => {
+      let entries;
+      try {
+        entries = await fs.readdir(dir, { withFileTypes: true });
+      } catch {
+        return;
+      }
+      for (const entry of entries) {
+        if (entry.isSymbolicLink()) continue;
+        const relative = prefix ? `${prefix}/${entry.name}` : entry.name;
+        if (entry.isDirectory()) {
+          if (IGNORED_DIRS.has(entry.name)) continue;
+          if (
+            excludedRel &&
+            (relative === excludedRel || relative.startsWith(`${excludedRel}/`))
+          ) {
+            continue;
+          }
+          await walk(path.join(dir, entry.name), relative);
+        } else if (entry.isFile()) {
+          const stat = await fs.stat(path.join(dir, entry.name)).catch(() => null);
+          if (!stat) continue;
+          manifest[relative] = { mtimeMs: stat.mtimeMs, size: stat.size };
+        }
+      }
+    };
+
+    await walk(projectPath, '');
+    return manifest;
+  }
+
+  private diffProjectManifests(
+    before: ProjectFileManifest,
+    after: ProjectFileManifest,
+  ): string[] {
+    return Object.keys(after)
+      .filter((relative) => {
+        const previous = before[relative];
+        if (!previous) return true;
+        return previous.mtimeMs !== after[relative].mtimeMs || previous.size !== after[relative].size;
+      })
+      .sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' }));
+  }
+
+  /**
+   * Запускает OpenCode в директории проекта пользователя.
+   * Поднимает изолированный локальный сервер OpenCode и работает с его HTTP/SSE API,
+   * чтобы получать потоковые дельты текста и рассуждений модели, а также события
+   * инструментов (аргументы, результаты, ошибки) и id сессии.
+   */
+  async run(
+    projectPath: string,
+    prompt: string,
+    options: OpencodeRunOptions,
+  ): Promise<OpencodeResult> {
+    const fail = (message: string): OpencodeResult => {
+      options.onEvent({ type: 'error', content: message });
+      return {
+        text: '',
+        reasoning: '',
+        sessionId: options.sessionId ?? null,
+        actions: [],
+        timeline: [],
+        usage: null,
+        steps: 0,
+        files: [],
+        error: message,
+      };
+    };
+
+    const cwd = path.resolve(projectPath);
+    try {
+      if (!existsSync(cwd) || !statSync(cwd).isDirectory()) {
+        return fail(`Директория проекта недоступна: ${cwd}`);
+      }
+    } catch (error) {
+      return fail(
+        `Директория проекта недоступна: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+
+    const model = (options.model || this.config.get<string>('OPENCODE_MODEL') || '').trim();
+    const modelRef = model ? this.parseModelRef(model) : null;
+    if (model && !modelRef) {
+      return fail(`Некорректная модель OpenCode: ${model}`);
+    }
+
+    let prepared: { configPath: string; env: NodeJS.ProcessEnv } | null = null;
+    let prepareError: unknown = null;
+    try {
+      prepared = await this.prepareEnvironment(cwd);
+    } catch (error) {
+      prepareError = error;
+    }
+    if (!prepared) {
+      return fail(
+        `Не удалось подготовить окружение OpenCode: ${prepareError instanceof Error ? prepareError.message : String(prepareError)}`,
+      );
+    }
+    const env = prepared.env;
+
+    if (model.startsWith('opencode-go/') || model.startsWith('opencode/')) {
+      await this.ensureGlobalAuth(env, cwd);
+    }
+
+    const bin = this.resolveBinary();
+    const agent = this.config.get<string>('OPENCODE_AGENT')?.trim();
+
+    let beforeManifest: ProjectFileManifest | null = null;
+    try {
+      beforeManifest = await this.collectProjectManifest(cwd);
+    } catch {
+      beforeManifest = null;
+    }
+
+    return new Promise((resolve) => {
+      let completed = false;
+      let resultResolved = false;
+      let files: string[] = [];
+      let sessionId: string | null = options.sessionId ?? null;
+      let text = '';
+      let errorText: string | undefined;
+      let steps = 0;
+      let usage: OpencodeUsage | null = null;
+      const actions: OpencodeAction[] = [];
+      const actionIndex = new Map<string, number>();
+      const timeline: OpencodeTimelineSegment[] = [];
+      const pendingTools = new Map<string, PendingTool>();
+      const textParts = new Map<string, string>();
+      const reasoningParts = new Map<string, string>();
+      const reasoningKeys: string[] = [];
+      let child: ChildProcess | null = null;
+      let sseAbort: AbortController | null = null;
+      let stopping = false;
+      let promptStarted = false;
+      let resolveDone!: () => void;
+      const donePromise = new Promise<void>((r) => {
+        resolveDone = r;
+      });
+      let baseUrl = '';
+      let authHeader = '';
+      let doneEmitted = false;
+
+      const emit = (event: OpencodeEvent) => {
+        options.onEvent(event);
+      };
+
+      const appendText = (chunk: string) => {
+        if (!chunk) return;
+        text += chunk;
+        const last = timeline[timeline.length - 1];
+        if (last?.type === 'text') last.content += chunk;
+        else timeline.push({ type: 'text', content: chunk });
+        emit({ type: 'delta', content: chunk });
+      };
+
+      const appendReasoning = (chunk: string) => {
+        if (!chunk) return;
+        const last = timeline[timeline.length - 1];
+        if (last?.type === 'reasoning') last.content += chunk;
+        else timeline.push({ type: 'reasoning', content: chunk });
+        emit({ type: 'reasoning', content: chunk });
+      };
+
+      const getReasoning = () =>
+        reasoningKeys
+          .map((key) => reasoningParts.get(key) ?? '')
+          .filter(Boolean)
+          .join('\n\n');
+
+      const ensureReasoningKey = (key: string) => {
+        if (reasoningParts.has(key)) return;
+        const hasPrevious = reasoningKeys.some(
+          (existing) => (reasoningParts.get(existing) ?? '').length > 0,
+        );
+        reasoningParts.set(key, '');
+        reasoningKeys.push(key);
+        if (hasPrevious) appendReasoning('\n\n');
+      };
+
+      const complete = (error?: string) => {
+        if (completed) return;
+        completed = true;
+        if (error && !errorText) errorText = error;
+        resolveDone();
+      };
+
+      const upsertAction = (action: OpencodeAction) => {
+        const index = actionIndex.get(action.id);
+        if (index === undefined) {
+          actionIndex.set(action.id, actions.length);
+          actions.push(action);
+          timeline.push({ type: 'action', actionId: action.id });
+        } else {
+          actions[index] = action;
+        }
+        emit({ type: 'tool', content: action.title || action.tool, action });
+      };
+
+      const apiRequest = async (
+        endpoint: string,
+        method = 'GET',
+        body?: unknown,
+      ): Promise<unknown> => {
+        const response = await fetch(`${baseUrl}${endpoint}`, {
+          method,
+          headers: {
+            Authorization: authHeader,
+            Accept: 'application/json',
+            ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+          },
+          body: body !== undefined ? JSON.stringify(body) : undefined,
+          signal: AbortSignal.timeout(30000),
+        });
+        const raw = await response.text();
+        let parsed: unknown = null;
+        if (raw) {
+          try {
+            parsed = JSON.parse(raw);
+          } catch {
+            parsed = raw;
+          }
+        }
+        if (!response.ok) {
+          throw new Error(this.extractApiError(parsed, response.status));
+        }
+        return parsed;
+      };
+
+      const getPartKey = (data: Record<string, any>) =>
+        `${String(data.assistantMessageID ?? '')}:${String(data.ordinal ?? 0)}`;
+
+      const handleEvent = (event: OpencodeSseEvent) => {
+        if (completed) return;
+        const type = event.type ?? '';
+        if (!type) return;
+
+        if (type === 'permission.asked') {
+          const data = (event.data ?? {}) as Record<string, any>;
+          const permissionSession = typeof data.sessionID === 'string' ? data.sessionID : null;
+          if (permissionSession && permissionSession !== sessionId) return;
+          const requestID = typeof data.id === 'string' ? data.id : null;
+          if (permissionSession && requestID) {
+            void apiRequest(
+              `/api/session/${encodeURIComponent(permissionSession)}/permission/${encodeURIComponent(requestID)}/reply`,
+              'POST',
+              {
+                decision: 'reject',
+                message:
+                  'This non-interactive run cannot ask the user for permission, so the request was rejected. Continue without this action.',
+              },
+            ).catch(() => undefined);
+          }
+          return;
+        }
+
+        if (type === 'form.created') {
+          const data = (event.data ?? {}) as Record<string, any>;
+          const form = (data.form ?? {}) as Record<string, any>;
+          const formSession = typeof form.sessionID === 'string' ? form.sessionID : null;
+          if (formSession && formSession !== sessionId) return;
+          const formID = typeof form.id === 'string' ? form.id : null;
+          if (formSession && formID) {
+            const reason =
+              'This non-interactive run cannot ask the user questions, so the question was cancelled. Continue without an answer; make reasonable assumptions and state them.';
+            void apiRequest(
+              `/api/session/${encodeURIComponent(formSession)}/form/${encodeURIComponent(formID)}?message=${encodeURIComponent(reason)}`,
+              'DELETE',
+            ).catch(() => undefined);
+          }
+          return;
+        }
+
+        const data = (event.data ?? {}) as Record<string, any>;
+        const sid = typeof data.sessionID === 'string' ? data.sessionID : null;
+        if (!sid || sid !== sessionId) return;
+
+        switch (type) {
+          case 'session.step.started': {
+            emit({ type: 'step', content: 'Шаг OpenCode' });
+            emit({ type: 'status', content: 'Модель приступила к работе…' });
+            break;
+          }
+          case 'session.step.first-token': {
+            emit({ type: 'status', content: 'Модель формирует ответ…' });
+            break;
+          }
+          case 'session.step.ended': {
+            steps += 1;
+            if (!usage) {
+              usage = { cost: 0, input: 0, output: 0, reasoning: 0, cacheRead: 0, cacheWrite: 0 };
+            }
+            const tokens = (data.tokens ?? {}) as Record<string, any>;
+            const cache = (tokens.cache ?? {}) as Record<string, any>;
+            usage.cost += Number(data.cost ?? 0) || 0;
+            usage.input += Number(tokens.input ?? 0) || 0;
+            usage.output += Number(tokens.output ?? 0) || 0;
+            usage.reasoning += Number(tokens.reasoning ?? 0) || 0;
+            usage.cacheRead += Number(cache.read ?? 0) || 0;
+            usage.cacheWrite += Number(cache.write ?? 0) || 0;
+            break;
+          }
+          case 'session.text.started': {
+            const key = getPartKey(data);
+            if (!textParts.has(key)) textParts.set(key, '');
+            emit({ type: 'status', content: 'Модель генерирует ответ…' });
+            break;
+          }
+          case 'session.text.delta': {
+            const key = getPartKey(data);
+            const delta = typeof data.delta === 'string' ? data.delta : '';
+            if (!delta) break;
+            if (!textParts.has(key)) textParts.set(key, '');
+            textParts.set(key, (textParts.get(key) ?? '') + delta);
+            appendText(delta);
+            break;
+          }
+          case 'session.text.ended': {
+            const key = getPartKey(data);
+            const full = typeof data.text === 'string' ? data.text : '';
+            const current = textParts.get(key) ?? '';
+            if (full && current.length < full.length && full.startsWith(current)) {
+              const suffix = full.slice(current.length);
+              textParts.set(key, full);
+              appendText(suffix);
+            } else if (full && !textParts.has(key)) {
+              textParts.set(key, full);
+              appendText(full);
+            }
+            break;
+          }
+          case 'session.reasoning.started': {
+            ensureReasoningKey(getPartKey(data));
+            emit({ type: 'status', content: 'Модель рассуждает…' });
+            break;
+          }
+          case 'session.reasoning.delta': {
+            const key = getPartKey(data);
+            const delta = typeof data.delta === 'string' ? data.delta : '';
+            if (!delta) break;
+            ensureReasoningKey(key);
+            reasoningParts.set(key, (reasoningParts.get(key) ?? '') + delta);
+            appendReasoning(delta);
+            break;
+          }
+          case 'session.reasoning.ended': {
+            const key = getPartKey(data);
+            const full = typeof data.text === 'string' ? data.text : '';
+            ensureReasoningKey(key);
+            const current = reasoningParts.get(key) ?? '';
+            if (full && current.length < full.length && full.startsWith(current)) {
+              const suffix = full.slice(current.length);
+              reasoningParts.set(key, full);
+              appendReasoning(suffix);
+            } else if (full && !current) {
+              reasoningParts.set(key, full);
+              appendReasoning(full);
+            }
+            break;
+          }
+          case 'session.tool.input.started': {
+            const id = typeof data.id === 'string' ? data.id : null;
+            if (!id) break;
+            const name = typeof data.name === 'string' && data.name ? data.name : 'tool';
+            const startedAt = event.created ?? Date.now();
+            pendingTools.set(id, { name, input: {}, startedAt });
+            emit({ type: 'status', content: `Подготовка инструмента: ${name}` });
+            upsertAction({
+              id,
+              tool: name,
+              status: 'running',
+              title: name,
+              input: {},
+              startedAt,
+            });
+            break;
+          }
+          case 'session.tool.input.delta':
+          case 'session.tool.input.ended': {
+            const id = typeof data.id === 'string' ? data.id : null;
+            if (!id) break;
+            const existing = pendingTools.get(id);
+            if (!existing) break;
+            const rawInput =
+              type === 'session.tool.input.ended'
+                ? typeof data.text === 'string'
+                  ? data.text
+                  : existing.rawInput
+                : `${existing.rawInput ?? ''}${typeof data.delta === 'string' ? data.delta : ''}`;
+            pendingTools.set(id, { ...existing, rawInput });
+            upsertAction({
+              id,
+              tool: existing.name,
+              status: 'running',
+              title: existing.name,
+              input: rawInput || existing.input,
+              startedAt: existing.startedAt,
+            });
+            break;
+          }
+          case 'session.tool.called': {
+            const id = typeof data.id === 'string' ? data.id : null;
+            if (!id) break;
+            const existing = pendingTools.get(id);
+            const name = existing?.name ?? 'tool';
+            const input = data.input ?? {};
+            const startedAt = existing?.startedAt ?? event.created ?? Date.now();
+            pendingTools.set(id, {
+              name,
+              input,
+              rawInput: existing?.rawInput,
+              metadata: existing?.metadata,
+              startedAt,
+            });
+            emit({ type: 'status', content: `Выполняется инструмент: ${name}` });
+            upsertAction({
+              id,
+              tool: name,
+              status: 'running',
+              title: name,
+              input,
+              startedAt,
+            });
+            break;
+          }
+          case 'session.tool.progress': {
+            const id = typeof data.id === 'string' ? data.id : null;
+            if (!id) break;
+            const existing = pendingTools.get(id);
+            if (!existing) break;
+            const metadata =
+              data.metadata && typeof data.metadata === 'object'
+                ? (data.metadata as Record<string, unknown>)
+                : existing.metadata;
+            pendingTools.set(id, { ...existing, metadata });
+            upsertAction({
+              id,
+              tool: existing.name,
+              status: 'running',
+              title: existing.name,
+              input: existing.input,
+              metadata,
+              startedAt: existing.startedAt,
+            });
+            break;
+          }
+          case 'session.tool.success':
+          case 'session.tool.failed': {
+            const id = typeof data.id === 'string' ? data.id : null;
+            if (!id) break;
+            const existing = pendingTools.get(id);
+            const name = existing?.name ?? 'tool';
+            const input = existing?.input ?? {};
+            const metadata =
+              data.metadata && typeof data.metadata === 'object'
+                ? (data.metadata as Record<string, unknown>)
+                : existing?.metadata;
+            const output = this.contentToText(data.content);
+            const startedAt = existing?.startedAt ?? event.created ?? Date.now();
+            const finishedAt = event.created ?? Date.now();
+            emit({
+              type: 'status',
+              content:
+                type === 'session.tool.success'
+                  ? `Инструмент ${name} завершён`
+                  : `Ошибка инструмента: ${name}`,
+            });
+            if (type === 'session.tool.success') {
+              upsertAction({
+                id,
+                tool: name,
+                status: 'completed',
+                title: name,
+                input,
+                output,
+                metadata,
+                startedAt,
+                finishedAt,
+              });
+            } else {
+              const err = data.error as unknown;
+              const errorMessage =
+                typeof err === 'string'
+                  ? err
+                  : err &&
+                      typeof err === 'object' &&
+                      typeof (err as Record<string, unknown>).message === 'string'
+                    ? String((err as Record<string, unknown>).message)
+                    : err
+                      ? JSON.stringify(err)
+                      : 'Ошибка инструмента';
+              upsertAction({
+                id,
+                tool: name,
+                status: 'error',
+                title: name,
+                input,
+                output,
+                error: errorMessage,
+                metadata,
+                startedAt,
+                finishedAt,
+              });
+            }
+            break;
+          }
+          case 'session.step.failed': {
+            const message =
+              typeof data.error === 'object' &&
+              data.error &&
+              typeof (data.error as Record<string, unknown>).message === 'string'
+                ? String((data.error as Record<string, unknown>).message)
+                : null;
+            if (message) emit({ type: 'error', content: message });
+            break;
+          }
+          case 'session.retry.scheduled': {
+            const attempt = String(data.attempt ?? '').trim();
+            emit({
+              type: 'status',
+              content: attempt
+                ? `Повторная попытка OpenCode №${attempt}…`
+                : 'Повторная попытка OpenCode…',
+            });
+            break;
+          }
+          case 'session.execution.succeeded': {
+            if (promptStarted) complete();
+            break;
+          }
+          case 'session.execution.failed': {
+            if (!promptStarted) break;
+            const err = data.error as unknown;
+            const message =
+              err &&
+              typeof err === 'object' &&
+              typeof (err as Record<string, unknown>).message === 'string'
+                ? String((err as Record<string, unknown>).message)
+                : typeof err === 'string'
+                  ? err
+                  : 'Ошибка OpenCode';
+            errorText = errorText ?? message;
+            emit({ type: 'error', content: message });
+            complete();
+            break;
+          }
+          case 'session.execution.interrupted': {
+            if (!promptStarted) break;
+            const message = 'Выполнение OpenCode было прервано';
+            errorText = errorText ?? message;
+            emit({ type: 'error', content: message });
+            complete();
+            break;
+          }
+          default:
+            break;
+        }
+      };
+
+      const cleanup = () => {
+        stopping = true;
+        sseAbort?.abort();
+        sseAbort = null;
+        if (child && !child.killed) {
+          try {
+            child.kill();
+          } catch {
+            // ignore
+          }
+        }
+      };
+
+      const execute = async () => {
+        try {
+          const serverInfo = await new Promise<{ url: string; password: string }>(
+            (resolveStart, rejectStart) => {
+              let stdoutBuffer = '';
+              let stderrTail = '';
+              let url = '';
+              let password = '';
+              let started = false;
+              const timer = setTimeout(() => {
+                if (started) return;
+                started = true;
+                rejectStart(new Error('OpenCode сервер не запустился за отведённое время'));
+              }, 20000);
+
+              const args = ['serve', '--hostname', '127.0.0.1', '--port', '0'];
+              let serverChild: ChildProcess;
+              try {
+                const isWindowsCmd =
+                  process.platform === 'win32' && bin.toLowerCase().endsWith('.cmd');
+                if (isWindowsCmd) {
+                  const quoted = [bin, ...args]
+                    .map((arg) => `"${arg.replace(/"/g, '""')}"`)
+                    .join(' ');
+                  serverChild = spawn(
+                    process.env.ComSpec || 'cmd.exe',
+                    ['/d', '/s', '/c', `"${quoted}"`],
+                    { cwd, shell: false, stdio: ['ignore', 'pipe', 'pipe'], env },
+                  );
+                } else {
+                  serverChild = spawn(bin, args, {
+                    cwd,
+                    shell: false,
+                    stdio: ['ignore', 'pipe', 'pipe'],
+                    env,
+                  });
+                }
+              } catch (error) {
+                clearTimeout(timer);
+                rejectStart(error instanceof Error ? error : new Error(String(error)));
+                return;
+              }
+              child = serverChild;
+
+              const handleLine = (line: string) => {
+                const listenMatch = /server listening on (https?:\/\/\S+)/i.exec(line);
+                if (listenMatch) url = listenMatch[1];
+                const passwordMatch = /server password (\S+)/i.exec(line);
+                if (passwordMatch) password = passwordMatch[1];
+                if (!started && url && password) {
+                  started = true;
+                  clearTimeout(timer);
+                  resolveStart({ url, password });
+                }
+              };
+
+              serverChild.stdout?.on('data', (chunk: Buffer) => {
+                stdoutBuffer += chunk.toString('utf8');
+                const lines = stdoutBuffer.split('\n');
+                stdoutBuffer = lines.pop() ?? '';
+                for (const line of lines) handleLine(line.trim());
+              });
+              serverChild.stderr?.on('data', (chunk: Buffer) => {
+                stderrTail = (stderrTail + chunk.toString('utf8')).slice(-4000);
+              });
+              serverChild.on('error', (error) => {
+                if (!started) {
+                  started = true;
+                  clearTimeout(timer);
+                  rejectStart(error);
+                  return;
+                }
+                if (!stopping && !completed) {
+                  const message = `OpenCode недоступен: ${error.message}`;
+                  errorText = errorText ?? message;
+                  emit({ type: 'error', content: message });
+                  complete();
+                }
+              });
+              serverChild.on('exit', (code, signal) => {
+                if (!started) {
+                  started = true;
+                  clearTimeout(timer);
+                  const detail = stderrTail.trim();
+                  rejectStart(
+                    new Error(
+                      detail || `OpenCode сервер завершился (${code ?? signal ?? 'unknown'})`,
+                    ),
+                  );
+                  return;
+                }
+                if (!stopping && !completed) {
+                  const detail = stderrTail.trim();
+                  const message = `OpenCode сервер завершился (код ${code ?? signal ?? 'unknown'})${detail ? `: ${detail.slice(-500)}` : ''}`;
+                  errorText = errorText ?? message;
+                  emit({ type: 'error', content: message });
+                  complete();
+                }
+              });
+            },
+          );
+
+          baseUrl = serverInfo.url.replace(/\/+$/, '');
+          authHeader = `Basic ${Buffer.from(`opencode:${serverInfo.password}`).toString('base64')}`;
+          emit({ type: 'step', content: `OpenCode запущен в директории ${cwd}` });
+
+          const sseController = new AbortController();
+          sseAbort = sseController;
+          const sseResponse = await fetch(`${baseUrl}/api/event`, {
+            headers: {
+              Authorization: authHeader,
+              Accept: 'text/event-stream',
+            },
+            signal: sseController.signal,
+          });
+          if (!sseResponse.ok || !sseResponse.body) {
+            throw new Error(`Поток событий OpenCode недоступен (${sseResponse.status})`);
+          }
+
+          void (async () => {
+            const reader = sseResponse.body!.getReader();
+            const decoder = new TextDecoder();
+            let buffer = '';
+            let dataLines: string[] = [];
+            try {
+              while (true) {
+                const { done, value } = await reader.read();
+                if (done) break;
+                buffer += decoder.decode(value, { stream: true });
+                let newline = -1;
+                while ((newline = buffer.indexOf('\n')) >= 0) {
+                  const line = buffer.slice(0, newline).replace(/\r$/, '');
+                  buffer = buffer.slice(newline + 1);
+                  if (line === '') {
+                    if (dataLines.length > 0) {
+                      const payload = dataLines.join('\n');
+                      dataLines = [];
+                      try {
+                        handleEvent(JSON.parse(payload) as OpencodeSseEvent);
+                      } catch {
+                        // ignore malformed event
+                      }
+                    }
+                  } else if (line.startsWith('data:')) {
+                    dataLines.push(line.slice(5).trimStart());
+                  }
+                }
+              }
+              if (dataLines.length > 0) {
+                try {
+                  handleEvent(JSON.parse(dataLines.join('\n')) as OpencodeSseEvent);
+                } catch {
+                  // ignore malformed event
+                }
+              }
+            } catch (error) {
+              if (!sseController.signal.aborted && !completed) {
+                const message = `Поток событий OpenCode прерван: ${error instanceof Error ? error.message : String(error)}`;
+                errorText = errorText ?? message;
+                emit({ type: 'error', content: message });
+                complete();
+              }
+            }
+          })();
+
+          const sessionBody: Record<string, unknown> = { location: { directory: cwd } };
+          if (options.sessionId) sessionBody.id = options.sessionId;
+          if (modelRef) sessionBody.model = modelRef;
+          if (agent) sessionBody.agent = agent;
+          const created = (await apiRequest('/api/session', 'POST', sessionBody)) as Record<
+            string,
+            any
+          > | null;
+          const createdData = (created?.data ?? created) as Record<string, any> | null;
+          const createdSessionId =
+            createdData && typeof createdData.id === 'string' ? createdData.id : null;
+          if (!createdSessionId) throw new Error('OpenCode не вернул идентификатор сессии');
+          if (createdSessionId !== sessionId) {
+            sessionId = createdSessionId;
+            options.onSessionId?.(createdSessionId);
+          }
+
+          const sessionPath = `/api/session/${encodeURIComponent(createdSessionId)}`;
+          if (modelRef) {
+            await apiRequest(`${sessionPath}/model`, 'POST', { model: modelRef });
+          }
+          if (agent) {
+            await apiRequest(`${sessionPath}/agent`, 'POST', { agent });
+          }
+
+          promptStarted = true;
+          await apiRequest(`${sessionPath}/prompt`, 'POST', { text: prompt });
+          await donePromise;
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error);
+          if (!errorText) errorText = message;
+          emit({ type: 'error', content: message });
+        } finally {
+          cleanup();
+          if (beforeManifest) {
+            try {
+              const afterManifest = await this.collectProjectManifest(cwd);
+              files = this.diffProjectManifests(beforeManifest, afterManifest);
+            } catch {
+              files = [];
+            }
+          }
+          if (!doneEmitted) {
+            doneEmitted = true;
+            emit({ type: 'done', content: 'OpenCode завершён' });
+          }
+          if (!resultResolved) {
+            resultResolved = true;
+            resolve({
+              text,
+              reasoning: getReasoning(),
+              sessionId,
+              actions,
+              timeline,
+              usage,
+              steps,
+              files,
+              error: errorText,
+            });
+          }
+        }
+      };
+
+      void execute();
+    });
+  }
+}

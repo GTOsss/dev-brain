@@ -1,0 +1,278 @@
+import { useEffect, useRef, useState } from 'react';
+import { Check, FileCode2, FolderOpen, MessageSquare, Settings, Sparkles } from 'lucide-react';
+import { useAuthStore } from '@/modules/auth';
+import { useProjectsStore } from '@/modules/projects';
+import { useSessionsStore } from '@/modules/sessions';
+import { SessionComposer } from '@/modules/sessions/components/SessionComposer';
+import { SessionMessageList } from '@/modules/sessions/components/SessionMessageList';
+import { useWorkspaceStore } from '@/modules/workspace/store';
+
+export function WorkspacePage() {
+  const user = useAuthStore((s) => s.user);
+  const { projects, activeProjectId, error, pickAndOpenProject, setActiveProject } =
+    useProjectsStore();
+  const {
+    sessions,
+    activeSessionId,
+    messages,
+    messagesLoading,
+    harnessPresets,
+    defaultPresetId,
+    streaming,
+    reasoningStreaming,
+    liveStatus,
+    pending,
+    liveActions,
+    liveTimeline,
+    connected,
+    error: sessionError,
+    sendMessage,
+    setHarnessPreset,
+  } = useSessionsStore();
+  const setPanel = useWorkspaceStore((s) => s.setPanel);
+  const activePanel = useWorkspaceStore((s) => s.activePanel);
+  const [picking, setPicking] = useState(false);
+  const [presetMenuOpen, setPresetMenuOpen] = useState(false);
+  const presetMenuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!presetMenuOpen) return;
+    const handlePointerDown = (event: MouseEvent) => {
+      if (!presetMenuRef.current?.contains(event.target as Node)) {
+        setPresetMenuOpen(false);
+      }
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setPresetMenuOpen(false);
+    };
+    document.addEventListener('mousedown', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [presetMenuOpen]);
+
+  const openViaDialog = async () => {
+    setPicking(true);
+    try {
+      await pickAndOpenProject();
+    } finally {
+      setPicking(false);
+    }
+  };
+
+  const activeProject = projects.find((p) => p.id === activeProjectId) ?? null;
+  const activeSession =
+    sessions.find((s) => s.id === activeSessionId && s.projectId === activeProject?.id) ?? null;
+
+  if (!activeProject) {
+    return (
+      <div className="flex h-full items-center justify-center overflow-y-auto bg-[#1e1f22] p-6 text-slate-300">
+        <div className="w-full max-w-xl">
+          <div className="mb-5 flex items-center gap-3">
+            <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-blue-600/20 text-blue-400">
+              <Sparkles size={22} />
+            </div>
+            <div>
+              <h1 className="text-xl font-semibold text-white">AI IDE</h1>
+              <p className="text-sm text-slate-400">
+                Здравствуйте, {user?.displayName || user?.username}. Откройте проект, чтобы начать работу.
+              </p>
+            </div>
+          </div>
+
+          <div className="mb-5 flex flex-col items-center gap-3 rounded-xl border border-slate-700/70 bg-[#2b2d30] p-6 text-center">
+            <p className="text-sm text-slate-400">
+              Выберите папку проекта в системном проводнике Windows.
+            </p>
+            <button
+              type="button"
+              disabled={picking}
+              onClick={() => void openViaDialog()}
+              className="inline-flex items-center gap-2 rounded-lg bg-blue-600 px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-blue-500 disabled:cursor-default disabled:opacity-50"
+            >
+              <FolderOpen size={17} />
+              {picking ? 'Ожидание выбора папки…' : 'Открыть проект'}
+            </button>
+          </div>
+
+          {error && (
+            <div className="mb-4 rounded-lg border border-red-500/40 bg-red-950/40 px-3 py-2 text-sm text-red-300">
+              {error}
+            </div>
+          )}
+
+          {projects.length > 0 && (
+            <div>
+              <div className="mb-2 text-xs font-semibold uppercase tracking-wider text-slate-500">
+                Недавние проекты
+              </div>
+              <ul className="flex flex-col gap-1.5">
+                {projects.map((project) => (
+                  <li key={project.id}>
+                    <button
+                      type="button"
+                      onClick={() => setActiveProject(project.id)}
+                      className="flex w-full items-center gap-3 rounded-lg border border-transparent bg-[#2b2d30] px-3 py-2 text-left transition hover:border-blue-500/50 hover:bg-[#32353a]"
+                    >
+                      <FolderOpen size={16} className="shrink-0 text-blue-400" />
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-sm text-slate-200">{project.name}</span>
+                        <span className="block truncate text-xs text-slate-500">{project.path}</span>
+                      </span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  // Пока открыт обзор проекта (панель «Проект», Alt+1), чат AI-сессии не показываем.
+  if (!activeSession || activePanel !== 'ai') {
+    return (
+      <div className="flex h-full items-center justify-center overflow-y-auto bg-[#1e1f22] p-6">
+        <div className="w-full max-w-lg text-center">
+          <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-[#2b2d30] text-slate-400">
+            <FileCode2 size={26} />
+          </div>
+          <h2 className="text-lg font-semibold text-white">{activeProject.name}</h2>
+          <p className="mt-1 break-all text-xs text-slate-500">{activeProject.path}</p>
+          <p className="mt-4 text-sm leading-relaxed text-slate-400">
+            {activePanel !== 'ai'
+              ? 'Обзор проекта. Чтобы открыть чат с OpenCode harness, переключитесь на панель «AI-сессии» (Alt+2).'
+              : 'Проект открыт. Создайте AI-сессию в панели «AI-сессии» (Alt+2), чтобы начать работу с OpenCode harness.'}
+          </p>
+          <button
+            type="button"
+            onClick={() => setPanel('ai')}
+            className="mt-5 inline-flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-blue-500"
+          >
+            <MessageSquare size={16} />
+            Перейти к AI-сессиям
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  const activePresetId =
+    activeSession.harnessPresetId || defaultPresetId || harnessPresets[0]?.id || null;
+  const activePreset = harnessPresets.find((preset) => preset.id === activePresetId) ?? null;
+  const hasChatContent =
+    messages.length > 0 ||
+    pending ||
+    Boolean(streaming || reasoningStreaming || liveTimeline.length > 0 || sessionError);
+
+  return (
+    <div className="flex h-full min-w-0 flex-col bg-[#1e1f22]">
+      <div className="flex h-10 shrink-0 items-center justify-between gap-3 border-b border-black/40 bg-[#2b2d30] px-4">
+        <div className="flex min-w-0 items-center gap-2">
+          <MessageSquare size={15} className="shrink-0 text-blue-400" />
+          <span className="truncate text-sm font-medium text-slate-200">{activeSession.title}</span>
+          <span className="truncate text-xs text-slate-500">{activeProject.name}</span>
+        </div>
+
+        <div className="relative shrink-0" ref={presetMenuRef}>
+          <button
+            type="button"
+            title="Пресет harness"
+            aria-label="Пресет harness"
+            aria-expanded={presetMenuOpen}
+            onClick={() => setPresetMenuOpen((open) => !open)}
+            className={`flex items-center gap-1.5 rounded-md border px-2 py-1 text-xs transition ${
+              presetMenuOpen
+                ? 'border-blue-500/50 bg-blue-600/20 text-blue-300'
+                : 'border-slate-700 bg-[#1e1f22] text-slate-400 hover:border-slate-600 hover:text-slate-200'
+            }`}
+          >
+            <Settings size={13} />
+            <span className="max-w-[180px] truncate">{activePreset?.name || 'Пресет harness'}</span>
+          </button>
+
+          {presetMenuOpen && (
+            <div className="absolute right-0 top-full z-20 mt-1.5 w-72 rounded-xl border border-slate-700 bg-[#2b2d30] p-2 shadow-xl">
+              <div className="px-2 pb-1.5 pt-1 text-xs font-semibold text-slate-400">
+                Пресет harness
+              </div>
+              <div className="flex flex-col gap-1">
+                {harnessPresets.map((preset) => {
+                  const selected = preset.id === activePresetId;
+                  return (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      onClick={() => {
+                        void setHarnessPreset(preset.id);
+                        setPresetMenuOpen(false);
+                      }}
+                      className={`flex w-full items-start gap-2 rounded-lg px-2 py-2 text-left text-xs transition ${
+                        selected
+                          ? 'bg-blue-600/20 text-blue-200'
+                          : 'text-slate-300 hover:bg-white/5'
+                      }`}
+                    >
+                      <span className="mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center">
+                        {selected && <Check size={13} />}
+                      </span>
+                      <span className="min-w-0 flex-1">
+                        <span className="block font-semibold">{preset.name}</span>
+                        {preset.description && (
+                          <span className="mt-0.5 block text-slate-400">{preset.description}</span>
+                        )}
+                        <span className="mt-0.5 block truncate font-mono text-[10px] text-slate-500">
+                          {preset.model}
+                        </span>
+                      </span>
+                    </button>
+                  );
+                })}
+                {harnessPresets.length === 0 && (
+                  <div className="px-2 py-1.5 text-xs text-slate-500">Пресеты не найдены</div>
+                )}
+              </div>
+              {activePreset && (
+                <div className="mt-1 border-t border-slate-700/60 px-2 pt-1.5 text-[11px] text-slate-500">
+                  Активный пресет: {activePreset.name}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      </div>
+
+      {messagesLoading ? (
+        <div className="min-h-0 flex-1 overflow-y-auto p-5 text-sm text-slate-500">
+          Загрузка сообщений…
+        </div>
+      ) : hasChatContent ? (
+        <SessionMessageList
+          sessionId={activeSession.id}
+          messages={messages}
+          streaming={streaming}
+          reasoningStreaming={reasoningStreaming}
+          liveStatus={liveStatus}
+          pending={pending}
+          liveActions={liveActions}
+          liveTimeline={liveTimeline}
+          error={sessionError}
+        />
+      ) : (
+        <div className="min-h-0 flex-1 overflow-y-auto p-5">
+          <div className="mx-auto max-w-xl rounded-xl border border-slate-700/60 bg-[#2b2d30] p-5 text-sm leading-relaxed text-slate-400">
+            <div className="mb-2 font-medium text-slate-200">Сессия готова</div>
+            Опишите задачу ниже — OpenCode harness выполнит её в корне проекта
+            <span className="mx-1 font-mono text-xs text-slate-500">{activeProject.path}</span>
+            и покажет рассуждения, действия и список созданных или изменённых файлов.
+          </div>
+        </div>
+      )}
+
+      <SessionComposer disabled={pending || !connected} onSend={sendMessage} />
+    </div>
+  );
+}

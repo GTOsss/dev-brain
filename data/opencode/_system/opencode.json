@@ -1,0 +1,20 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": {},
+  "provider": {
+    "lmstudio": {
+      "npm": "@ai-sdk/openai-compatible",
+      "name": "LM Studio",
+      "options": {
+        "baseURL": "http://localhost:1235/v1",
+        "apiKey": "lm-studio"
+      },
+      "models": {
+        "local-model": {
+          "name": "Локальная модель"
+        }
+      }
+    }
+  },
+  "model": "lmstudio/local-model"
+}

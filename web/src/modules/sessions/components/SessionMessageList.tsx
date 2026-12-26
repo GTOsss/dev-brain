@@ -1,0 +1,223 @@
+import { useLayoutEffect, useRef, type ReactNode } from 'react';
+import { FileCode2, Loader2 } from 'lucide-react';
+import type { Message, MessageAction, MessageTimelineSegment } from '@/shared/types';
+import { ActionTimeline } from './ActionTimeline';
+import { ReasoningBlock } from './ReasoningBlock';
+
+interface SessionMessageListProps {
+  sessionId: string | null;
+  messages: Message[];
+  streaming: string;
+  reasoningStreaming: string;
+  liveStatus: string | null;
+  pending: boolean;
+  liveActions: MessageAction[];
+  liveTimeline: MessageTimelineSegment[];
+  error: string | null;
+}
+
+function ChangedFiles({ files }: { files: string[] }) {
+  return (
+    <div className="mt-3 border-t border-slate-700/60 pt-2.5">
+      <div className="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+        Созданные и изменённые файлы ({files.length})
+      </div>
+      <div className="flex flex-col gap-1">
+        {files.map((file) => (
+          <div
+            key={file}
+            className="flex items-center gap-2 rounded-lg border border-slate-700/50 bg-[#1e1f22] px-2 py-1.5 text-xs text-slate-300"
+          >
+            <FileCode2 size={14} className="shrink-0 text-blue-400" />
+            <span className="min-w-0 flex-1 truncate font-mono text-[11px]" title={file}>
+              {file}
+            </span>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function TimelineContent({
+  segments,
+  actions,
+  streamingReasoning = false,
+}: {
+  segments: MessageTimelineSegment[];
+  actions: MessageAction[];
+  streamingReasoning?: boolean;
+}) {
+  const actionsById = new Map(actions.map((action) => [action.id, action]));
+  const nodes: ReactNode[] = [];
+  let pendingActions: MessageAction[] = [];
+
+  const flushActions = (key: number) => {
+    if (pendingActions.length === 0) return;
+    nodes.push(<ActionTimeline key={`actions-${key}`} actions={pendingActions} />);
+    pendingActions = [];
+  };
+
+  segments.forEach((segment, index) => {
+    if (segment.type === 'action') {
+      const action = actionsById.get(segment.actionId);
+      if (action) pendingActions.push(action);
+      return;
+    }
+
+    flushActions(index);
+
+    if (segment.type === 'reasoning') {
+      if (!segment.content.trim()) return;
+      const isActive = streamingReasoning && index === segments.length - 1;
+      nodes.push(
+        <ReasoningBlock key={`reasoning-${index}`} content={segment.content} streaming={isActive} />,
+      );
+    } else {
+      if (!segment.content.trim()) return;
+      nodes.push(
+        <div
+          key={`text-${index}`}
+          className="whitespace-pre-wrap break-words text-sm leading-relaxed text-slate-200"
+        >
+          {segment.content}
+        </div>,
+      );
+    }
+  });
+
+  flushActions(segments.length);
+  if (nodes.length === 0) return null;
+  return <div className="flex flex-col gap-3">{nodes}</div>;
+}
+
+function MessageBubble({ message }: { message: Message }) {
+  const role = String(message.role).toLowerCase();
+  const isUser = role === 'user';
+  const reasoning = message.meta?.reasoning ?? '';
+  const timeline = message.meta?.timeline ?? [];
+  const generatedFiles = message.meta?.files ?? [];
+  const actions = message.actions ?? [];
+
+  if (isUser) {
+    return (
+      <div className="max-w-[85%] self-end rounded-xl rounded-br-md border border-blue-500/30 bg-blue-600/20 px-4 py-2.5 text-slate-100">
+        <div className="mb-1 text-[11px] font-semibold uppercase tracking-wider text-blue-300">
+          Вы
+        </div>
+        <div className="whitespace-pre-wrap break-words text-sm leading-relaxed">
+          {message.content}
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="w-full self-start rounded-xl border border-slate-700/60 bg-[#2b2d30] px-4 py-3 text-slate-300">
+      <div className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+        {role === 'assistant' ? 'AI' : message.role}
+      </div>
+      {timeline.length > 0 ? (
+        <TimelineContent segments={timeline} actions={actions} />
+      ) : (
+        <div className="flex flex-col gap-3">
+          {reasoning && <ReasoningBlock content={reasoning} />}
+          {actions.length > 0 && <ActionTimeline actions={actions} />}
+          <div className="whitespace-pre-wrap break-words text-sm leading-relaxed text-slate-200">
+            {message.content}
+          </div>
+        </div>
+      )}
+      {generatedFiles.length > 0 && <ChangedFiles files={generatedFiles} />}
+    </div>
+  );
+}
+
+export function SessionMessageList({
+  sessionId,
+  messages,
+  streaming,
+  reasoningStreaming,
+  liveStatus,
+  pending,
+  liveActions,
+  liveTimeline,
+  error,
+}: SessionMessageListProps) {
+  const bottomRef = useRef<HTMLDivElement>(null);
+  const lastSessionRef = useRef<string | null>(null);
+
+  useLayoutEffect(() => {
+    const hasContent =
+      messages.length > 0 ||
+      Boolean(streaming || reasoningStreaming || pending || liveTimeline.length > 0 || error);
+    if (!hasContent) return;
+    const behavior: ScrollBehavior = lastSessionRef.current === sessionId ? 'smooth' : 'auto';
+    bottomRef.current?.scrollIntoView({ behavior });
+    lastSessionRef.current = sessionId;
+  }, [
+    sessionId,
+    messages,
+    streaming,
+    reasoningStreaming,
+    liveStatus,
+    liveActions,
+    liveTimeline,
+    pending,
+    error,
+  ]);
+
+  const showLive =
+    Boolean(streaming || reasoningStreaming || pending || liveTimeline.length > 0);
+
+  return (
+    <div className="min-h-0 flex-1 overflow-y-auto p-5">
+      <div className="mx-auto flex w-full max-w-3xl flex-col gap-3">
+        {messages.map((message) => (
+          <MessageBubble key={message.id} message={message} />
+        ))}
+
+        {showLive && (
+          <div className="w-full self-start rounded-xl border border-slate-700/60 bg-[#2b2d30] px-4 py-3 text-slate-300">
+            <div className="mb-2 flex items-center justify-between gap-3 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+              <span>AI</span>
+              {pending && liveStatus && (
+                <span className="flex items-center gap-1.5 normal-case tracking-normal text-blue-400">
+                  <Loader2 size={12} className="animate-spin" />
+                  <span>{liveStatus}</span>
+                </span>
+              )}
+            </div>
+            {liveTimeline.length > 0 ? (
+              <TimelineContent
+                segments={liveTimeline}
+                actions={liveActions}
+                streamingReasoning={Boolean(reasoningStreaming)}
+              />
+            ) : (
+              <div className="text-sm leading-relaxed">
+                {streaming ? (
+                  <div className="whitespace-pre-wrap break-words text-slate-200">{streaming}</div>
+                ) : reasoningStreaming ? (
+                  <span className="text-slate-400">Модель рассуждает…</span>
+                ) : (
+                  <span className="text-slate-400">
+                    {liveStatus || (pending ? 'Генерация ответа…' : '')}
+                  </span>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+
+        {error && (
+          <div className="rounded-lg border border-red-500/40 bg-red-950/40 px-3 py-2 text-sm text-red-300">
+            {error}
+          </div>
+        )}
+
+        <div ref={bottomRef} />
+      </div>
+    </div>
+  );
+}

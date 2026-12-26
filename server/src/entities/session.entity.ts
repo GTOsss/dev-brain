@@ -1,0 +1,54 @@
+import {
+  Column,
+  CreateDateColumn,
+  Entity,
+  ManyToOne,
+  OneToMany,
+  PrimaryGeneratedColumn,
+  UpdateDateColumn,
+} from 'typeorm';
+import { User } from './user.entity';
+import { Project } from './project.entity';
+import { Message } from './message.entity';
+
+/**
+ * AI-сессия (чат) внутри проекта. Соответствует рабочей сессии OpenCode harness.
+ */
+@Entity('sessions')
+export class Session {
+  @PrimaryGeneratedColumn('uuid')
+  id: string;
+
+  @Column({ default: 'Новая сессия' })
+  title: string;
+
+  @ManyToOne(() => Project, { onDelete: 'CASCADE' })
+  project: Project;
+
+  @Column({ name: 'project_id' })
+  projectId: string;
+
+  @ManyToOne(() => User, { onDelete: 'CASCADE' })
+  owner: User;
+
+  @Column({ name: 'owner_id' })
+  ownerId: string;
+
+  @OneToMany(() => Message, (message) => message.session, { cascade: true })
+  messages: Message[];
+
+  @Column({ name: 'harness_enabled', default: true })
+  harnessEnabled: boolean;
+
+  @Column({ name: 'harness_preset_id', type: 'varchar', nullable: true })
+  harnessPresetId: string | null;
+
+  @Column({ name: 'opencode_session_id', type: 'varchar', nullable: true })
+  opencodeSessionId: string | null;
+
+  @CreateDateColumn({ name: 'created_at' })
+  createdAt: Date;
+
+  @UpdateDateColumn({ name: 'updated_at' })
+  updatedAt: Date;
+}

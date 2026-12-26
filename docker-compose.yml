@@ -1,0 +1,21 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: ai-ide-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${DB_USER:-ai_ide}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-ai_ide}
+      POSTGRES_DB: ${DB_NAME:-ai_ide}
+    ports:
+      - "${DB_PORT:-5433}:5432"
+    volumes:
+      - ai_ide_postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-ai_ide} -d ${DB_NAME:-ai_ide}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  ai_ide_postgres_data:

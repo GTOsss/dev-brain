@@ -1,0 +1,486 @@
+import { create } from 'zustand';
+import { io, Socket } from 'socket.io-client';
+import { api } from '@/shared/api/client';
+import type {
+  HarnessPreset,
+  HarnessPresetsResponse,
+  Message,
+  MessageAction,
+  MessageTimelineSegment,
+  Session,
+} from '@/shared/types';
+
+let socket: Socket | null = null;
+
+const CONNECTION_LOST_ERROR = 'Соединение с сервером потеряно. Переподключение…';
+const CONNECTION_FAILED_ERROR = 'Не удалось подключиться к серверу AI-сессий';
+
+/**
+ * В dev-режиме подключаемся к API напрямую, минуя WebSocket-прокси Vite:
+ * он периодически рвёт соединение (ECONNRESET/EACCES) при перезапусках API.
+ * В production WebSocket идёт через тот же origin (static-web проксирует /socket.io).
+ */
+function resolveSocketUrl(): string | undefined {
+  const explicit = (import.meta.env.VITE_SOCKET_URL as string | undefined)?.trim();
+  if (explicit) return explicit;
+  if (!import.meta.env.DEV) return undefined;
+  const apiUrl = (import.meta.env.VITE_API_URL as string | undefined)?.trim();
+  if (apiUrl) {
+    try {
+      return new URL(apiUrl).origin;
+    } catch {
+      // некорректный URL — используем значение по умолчанию ниже
+    }
+  }
+  return `${window.location.protocol}//${window.location.hostname}:3001`;
+}
+
+function appendTextSegment(
+  timeline: MessageTimelineSegment[],
+  chunk: string,
+): MessageTimelineSegment[] {
+  const last = timeline[timeline.length - 1];
+  if (last?.type === 'text') {
+    return [...timeline.slice(0, -1), { ...last, content: last.content + chunk }];
+  }
+  return [...timeline, { type: 'text', content: chunk }];
+}
+
+function appendReasoningSegment(
+  timeline: MessageTimelineSegment[],
+  chunk: string,
+): MessageTimelineSegment[] {
+  const last = timeline[timeline.length - 1];
+  if (last?.type === 'reasoning') {
+    return [...timeline.slice(0, -1), { ...last, content: last.content + chunk }];
+  }
+  return [...timeline, { type: 'reasoning', content: chunk }];
+}
+
+function ensureActionSegment(
+  timeline: MessageTimelineSegment[],
+  actionId: string,
+): MessageTimelineSegment[] {
+  if (timeline.some((segment) => segment.type === 'action' && segment.actionId === actionId)) {
+    return timeline;
+  }
+  return [...timeline, { type: 'action', actionId }];
+}
+
+const EMPTY_LIVE = {
+  streaming: '',
+  reasoningStreaming: '',
+  liveStatus: null as string | null,
+  liveActions: [] as MessageAction[],
+  liveTimeline: [] as MessageTimelineSegment[],
+};
+
+interface SessionsState {
+  projectId: string | null;
+  sessions: Session[];
+  activeSessionId: string | null;
+  messages: Message[];
+  loading: boolean;
+  messagesLoading: boolean;
+  error: string | null;
+  harnessPresets: HarnessPreset[];
+  defaultPresetId: string | null;
+  streaming: string;
+  reasoningStreaming: string;
+  liveStatus: string | null;
+  pending: boolean;
+  liveActions: MessageAction[];
+  liveTimeline: MessageTimelineSegment[];
+  connected: boolean;
+  connect: (token: string) => void;
+  disconnect: () => void;
+  loadHarnessPresets: () => Promise<void>;
+  load: (projectId: string) => Promise<void>;
+  create: (projectId: string) => Promise<void>;
+  remove: (id: string) => Promise<void>;
+  select: (id: string) => Promise<void>;
+  sendMessage: (content: string) => Promise<void>;
+  setHarness: (enabled: boolean) => Promise<void>;
+  setHarnessPreset: (presetId: string) => Promise<void>;
+  reset: () => void;
+}
+
+export const useSessionsStore = create<SessionsState>((set, get) => ({
+  projectId: null,
+  sessions: [],
+  activeSessionId: null,
+  messages: [],
+  loading: false,
+  messagesLoading: false,
+  error: null,
+  harnessPresets: [],
+  defaultPresetId: null,
+  streaming: '',
+  reasoningStreaming: '',
+  liveStatus: null,
+  pending: false,
+  liveActions: [],
+  liveTimeline: [],
+  connected: false,
+
+  connect: (token) => {
+    if (socket) socket.disconnect();
+    const currentSocket = io(resolveSocketUrl(), {
+      auth: { token },
+      transports: ['polling', 'websocket'],
+      reconnection: true,
+      reconnectionAttempts: Infinity,
+      reconnectionDelay: 500,
+      reconnectionDelayMax: 5000,
+      randomizationFactor: 0.5,
+      timeout: 20000,
+    });
+    socket = currentSocket;
+
+    currentSocket.on('connect', () => {
+      set({ connected: true });
+      const { error } = get();
+      if (error === CONNECTION_LOST_ERROR || error === CONNECTION_FAILED_ERROR) {
+        set({ error: null });
+      }
+      const sessionId = get().activeSessionId;
+      if (!sessionId) return;
+      currentSocket.emit('session:join', { sessionId });
+      // После переподключения подтягиваем сообщения, которые могли прийти,
+      // пока сокет был разорван (например, ответ, завершившийся без нас).
+      void api<Message[]>(`/sessions/${sessionId}/messages`)
+        .then((messages) => {
+          if (get().activeSessionId !== sessionId) return;
+          set({ messages });
+        })
+        .catch(() => undefined);
+    });
+
+    currentSocket.on('disconnect', () => {
+      if (socket !== currentSocket) return;
+      set({
+        connected: false,
+        pending: false,
+        ...EMPTY_LIVE,
+        error: CONNECTION_LOST_ERROR,
+      });
+    });
+
+    currentSocket.on('connect_error', () => {
+      if (socket !== currentSocket) return;
+      set({ connected: false, error: CONNECTION_FAILED_ERROR, pending: false });
+    });
+
+    currentSocket.on(
+      'session:state',
+      (payload: {
+        sessionId: string;
+        pending: boolean;
+        streaming?: string;
+        reasoningStreaming?: string;
+        liveStatus?: string | null;
+        liveActions?: MessageAction[];
+        liveTimeline?: MessageTimelineSegment[];
+      }) => {
+        if (payload.sessionId !== get().activeSessionId) return;
+        if (!payload.pending) {
+          set({
+            pending: false,
+            ...EMPTY_LIVE,
+          });
+          return;
+        }
+        set({
+          pending: true,
+          ...(typeof payload.streaming === 'string' ? { streaming: payload.streaming } : {}),
+          ...(typeof payload.reasoningStreaming === 'string'
+            ? { reasoningStreaming: payload.reasoningStreaming }
+            : {}),
+          ...(payload.liveStatus !== undefined ? { liveStatus: payload.liveStatus } : {}),
+          ...(Array.isArray(payload.liveActions) ? { liveActions: payload.liveActions } : {}),
+          ...(Array.isArray(payload.liveTimeline) ? { liveTimeline: payload.liveTimeline } : {}),
+        });
+      },
+    );
+
+    currentSocket.on('message:created', (message: Message) => {
+      if (message.sessionId !== get().activeSessionId) return;
+      set((state) => ({
+        messages: state.messages.some((item) => item.id === message.id)
+          ? state.messages
+          : [...state.messages, message],
+      }));
+    });
+
+    currentSocket.on('message:delta', (payload: { sessionId: string; delta: string }) => {
+      if (payload.sessionId !== get().activeSessionId) return;
+      set((state) => ({
+        streaming: state.streaming + payload.delta,
+        liveTimeline: appendTextSegment(state.liveTimeline, payload.delta),
+        pending: true,
+      }));
+    });
+
+    currentSocket.on('message:reasoning', (payload: { sessionId: string; delta: string }) => {
+      if (payload.sessionId !== get().activeSessionId) return;
+      set((state) => ({
+        reasoningStreaming: state.reasoningStreaming + payload.delta,
+        liveTimeline: appendReasoningSegment(state.liveTimeline, payload.delta),
+        pending: true,
+      }));
+    });
+
+    currentSocket.on('message:status', (payload: { sessionId: string; status: string }) => {
+      if (payload.sessionId !== get().activeSessionId) return;
+      set({ liveStatus: payload.status || null, pending: true });
+    });
+
+    currentSocket.on('message:done', (message: Message) => {
+      if (message.sessionId !== get().activeSessionId) return;
+      set((state) => ({
+        messages: state.messages.some((item) => item.id === message.id)
+          ? state.messages
+          : [...state.messages, message],
+        ...EMPTY_LIVE,
+        pending: false,
+        sessions: state.sessions.map((session) =>
+          session.id === message.sessionId
+            ? { ...session, updatedAt: new Date().toISOString() }
+            : session,
+        ),
+      }));
+    });
+
+    currentSocket.on(
+      'tool:event',
+      (payload: { sessionId: string; type: string; content: string; action?: MessageAction }) => {
+        if (payload.sessionId !== get().activeSessionId) return;
+        if (payload.action) {
+          const action = payload.action;
+          set((state) => {
+            const index = state.liveActions.findIndex((item) => item.id === action.id);
+            const liveActions =
+              index === -1
+                ? [...state.liveActions, action]
+                : state.liveActions.map((item, itemIndex) =>
+                    itemIndex === index ? action : item,
+                  );
+            return {
+              liveActions,
+              liveTimeline: ensureActionSegment(state.liveTimeline, action.id),
+            };
+          });
+        } else if (payload.type === 'error') {
+          set({ error: payload.content });
+        }
+      },
+    );
+
+    currentSocket.on('session:updated', (payload: { sessionId: string; title: string }) => {
+      set((state) => ({
+        sessions: state.sessions.map((session) =>
+          session.id === payload.sessionId ? { ...session, title: payload.title } : session,
+        ),
+      }));
+    });
+
+    currentSocket.on('session:error', (payload: { sessionId?: string; message: string }) => {
+      if (payload.sessionId && payload.sessionId !== get().activeSessionId) return;
+      set({
+        error: payload.message,
+        pending: false,
+        ...EMPTY_LIVE,
+      });
+    });
+  },
+
+  disconnect: () => {
+    const currentSocket = socket;
+    socket = null;
+    currentSocket?.disconnect();
+    set({
+      connected: false,
+      pending: false,
+      ...EMPTY_LIVE,
+    });
+  },
+
+  loadHarnessPresets: async () => {
+    try {
+      const data = await api<HarnessPresetsResponse>('/harness/presets');
+      set({ harnessPresets: data.presets, defaultPresetId: data.defaultPresetId });
+    } catch {
+      // список пресетов не критичен для отображения сессий
+    }
+  },
+
+  load: async (projectId) => {
+    const previous = get().activeSessionId;
+    if (previous) socket?.emit('session:leave', { sessionId: previous });
+    set({
+      projectId,
+      sessions: [],
+      activeSessionId: null,
+      messages: [],
+      loading: true,
+      messagesLoading: false,
+      error: null,
+      pending: false,
+      ...EMPTY_LIVE,
+    });
+    try {
+      const sessions = await api<Session[]>(`/sessions?projectId=${encodeURIComponent(projectId)}`);
+      if (get().projectId !== projectId) return;
+      const first = sessions[0] ?? null;
+      set({ sessions, activeSessionId: first?.id ?? null, loading: false });
+      if (first) void get().select(first.id);
+    } catch (error) {
+      if (get().projectId !== projectId) return;
+      set({
+        loading: false,
+        error: error instanceof Error ? error.message : 'Не удалось загрузить сессии',
+      });
+    }
+  },
+
+  create: async (projectId) => {
+    set({ error: null });
+    try {
+      const session = await api<Session>('/sessions', {
+        method: 'POST',
+        body: JSON.stringify({ projectId }),
+      });
+      if (get().projectId !== projectId) return;
+      const previous = get().activeSessionId;
+      if (previous && previous !== session.id) {
+        socket?.emit('session:leave', { sessionId: previous });
+      }
+      set((state) => ({
+        sessions: [session, ...state.sessions],
+        activeSessionId: session.id,
+        messages: [],
+        messagesLoading: false,
+        pending: false,
+        ...EMPTY_LIVE,
+      }));
+      if (socket?.connected) socket.emit('session:join', { sessionId: session.id });
+    } catch (error) {
+      set({ error: error instanceof Error ? error.message : 'Не удалось создать сессию' });
+    }
+  },
+
+  remove: async (id) => {
+    set({ error: null });
+    try {
+      await api(`/sessions/${id}`, { method: 'DELETE' });
+      const wasActive = get().activeSessionId === id;
+      if (wasActive) socket?.emit('session:leave', { sessionId: id });
+      const rest = get().sessions.filter((s) => s.id !== id);
+      const nextActive = wasActive ? rest[0]?.id ?? null : get().activeSessionId;
+      set({
+        sessions: rest,
+        activeSessionId: nextActive,
+        ...(wasActive ? { messages: [], messagesLoading: false, pending: false, ...EMPTY_LIVE } : {}),
+      });
+      if (wasActive && nextActive) void get().select(nextActive);
+    } catch (error) {
+      set({ error: error instanceof Error ? error.message : 'Не удалось удалить сессию' });
+    }
+  },
+
+  select: async (id) => {
+    const previous = get().activeSessionId;
+    if (previous && previous !== id) {
+      socket?.emit('session:leave', { sessionId: previous });
+    }
+    set({
+      activeSessionId: id,
+      messages: [],
+      messagesLoading: true,
+      error: null,
+      pending: false,
+      ...EMPTY_LIVE,
+    });
+    if (socket?.connected) socket.emit('session:join', { sessionId: id });
+    try {
+      const messages = await api<Message[]>(`/sessions/${id}/messages`);
+      if (get().activeSessionId !== id) return;
+      set({ messages, messagesLoading: false });
+    } catch (error) {
+      if (get().activeSessionId !== id) return;
+      set({
+        messagesLoading: false,
+        error: error instanceof Error ? error.message : 'Не удалось загрузить сообщения',
+      });
+    }
+  },
+
+  sendMessage: async (content) => {
+    const sessionId = get().activeSessionId;
+    const trimmed = content.trim();
+    const currentSocket = socket;
+    if (!sessionId || !trimmed || get().pending) return;
+    if (!currentSocket || !currentSocket.connected) {
+      set({ error: CONNECTION_LOST_ERROR });
+      throw new Error('Нет соединения с сервером');
+    }
+    set({
+      pending: true,
+      ...EMPTY_LIVE,
+      error: null,
+    });
+    currentSocket.emit('session:send', { sessionId, content: trimmed });
+  },
+
+  setHarness: async (enabled) => {
+    const sessionId = get().activeSessionId;
+    if (!sessionId) return;
+    try {
+      const updated = await api<Session>(`/sessions/${sessionId}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ harnessEnabled: enabled }),
+      });
+      set((state) => ({
+        sessions: state.sessions.map((session) =>
+          session.id === sessionId ? { ...session, ...updated } : session,
+        ),
+      }));
+    } catch (error) {
+      set({ error: error instanceof Error ? error.message : 'Не удалось переключить harness' });
+    }
+  },
+
+  setHarnessPreset: async (presetId) => {
+    const sessionId = get().activeSessionId;
+    if (!sessionId) return;
+    try {
+      const updated = await api<Session>(`/sessions/${sessionId}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ harnessPresetId: presetId }),
+      });
+      set((state) => ({
+        sessions: state.sessions.map((session) =>
+          session.id === sessionId ? { ...session, ...updated } : session,
+        ),
+      }));
+    } catch (error) {
+      set({ error: error instanceof Error ? error.message : 'Не удалось выбрать пресет harness' });
+    }
+  },
+
+  reset: () => {
+    const previous = get().activeSessionId;
+    if (previous) socket?.emit('session:leave', { sessionId: previous });
+    set({
+      projectId: null,
+      sessions: [],
+      activeSessionId: null,
+      messages: [],
+      loading: false,
+      messagesLoading: false,
+      error: null,
+      pending: false,
+      ...EMPTY_LIVE,
+    });
+  },
+}));

@@ -1,0 +1,31 @@
+{
+  "defaultPresetId": "local",
+  "presets": [
+    {
+      "id": "local",
+      "name": "Локальный",
+      "description": "Локальная модель LM Studio (http://localhost:1235/v1)",
+      "model": "lmstudio/local-model",
+      "provider": {
+        "id": "lmstudio",
+        "npm": "@ai-sdk/openai-compatible",
+        "name": "LM Studio",
+        "options": {
+          "baseURL": "http://localhost:1235/v1",
+          "apiKey": "lm-studio"
+        },
+        "models": {
+          "local-model": {
+            "name": "Локальная модель"
+          }
+        }
+      }
+    },
+    {
+      "id": "cloud",
+      "name": "Облачный",
+      "description": "DeepSeek v4.1 Flash 1214",
+      "model": "opencode-go/deepseek-v4.1-flash"
+    }
+  ]
+}
