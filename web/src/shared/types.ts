@@ -180,6 +180,7 @@ export interface MessageMeta {
   reasoning?: string | null;
   timeline?: MessageTimelineSegment[] | null;
   files?: string[] | null;
+  error?: string | null;
 }
 
 export interface Message {

@@ -25,15 +25,31 @@ if (!jobPath) {
 const runDir = path.dirname(jobPath);
 const eventsPath = path.join(runDir, 'events.jsonl');
 const resultPath = path.join(runDir, 'result.json');
+const statePath = path.join(runDir, 'state.json');
 const pidPath = path.join(runDir, 'worker.pid');
 
 let seq = 0;
 let job: HarnessJob | undefined;
+let opencodeSessionId: string | null = null;
 
 const writeEvent = (event: HarnessLogEvent) => {
   seq += 1;
   try {
     appendFileSync(eventsPath, JSON.stringify({ seq, ts: Date.now(), event }) + '\n', 'utf8');
+  } catch {
+    // ignore
+  }
+};
+
+const writeState = () => {
+  try {
+    const tmpPath = `${statePath}.tmp`;
+    writeFileSync(
+      tmpPath,
+      JSON.stringify({ opencodeSessionId, updatedAt: Date.now() }, null, 2),
+      'utf8',
+    );
+    renameSync(tmpPath, statePath);
   } catch {
     // ignore
   }
@@ -48,7 +64,7 @@ const writeResult = (result: OpencodeResult) => {
 const failResult = (message: string): OpencodeResult => ({
   text: '',
   reasoning: '',
-  sessionId: job?.opencodeSessionId ?? null,
+  sessionId: opencodeSessionId,
   actions: [],
   timeline: [],
   usage: null,
@@ -60,6 +76,8 @@ const failResult = (message: string): OpencodeResult => ({
 const main = async () => {
   const parsed = JSON.parse(readFileSync(jobPath, 'utf8')) as HarnessJob;
   job = parsed;
+  opencodeSessionId = parsed.opencodeSessionId ?? null;
+  writeState();
   writeFileSync(pidPath, String(process.pid), 'utf8');
 
   const cfg = parsed.config ?? ({} as HarnessJob['config']);
@@ -85,9 +103,17 @@ const main = async () => {
     sessionId: parsed.opencodeSessionId ?? null,
     model: parsed.model ?? null,
     onEvent: (event) => writeEvent(event),
-    onSessionId: (sessionId) => writeEvent({ type: 'session', sessionId }),
+    onSessionId: (sessionId) => {
+      opencodeSessionId = sessionId;
+      writeEvent({ type: 'session', sessionId });
+      writeState();
+    },
   });
 
+  if (result.sessionId) {
+    opencodeSessionId = result.sessionId;
+    writeState();
+  }
   writeResult(result);
 };
 

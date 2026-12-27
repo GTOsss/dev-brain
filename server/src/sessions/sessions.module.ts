@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { Session } from '../entities/session.entity';
 import { Message } from '../entities/message.entity';
+import { SessionRun } from '../entities/session-run.entity';
 import { Project } from '../entities/project.entity';
 import { User } from '../entities/user.entity';
 import { AuthModule } from '../auth/auth.module';
@@ -13,7 +14,7 @@ import { SessionsGateway } from './sessions.gateway';
 
 @Module({
   imports: [
-    TypeOrmModule.forFeature([Session, Message, Project, User]),
+    TypeOrmModule.forFeature([Session, Message, SessionRun, Project, User]),
     AuthModule,
     HarnessModule,
     OpencodeModule,

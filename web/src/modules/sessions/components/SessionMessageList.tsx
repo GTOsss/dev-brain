@@ -93,6 +93,14 @@ function MessageBubble({ message }: { message: Message }) {
   const timeline = message.meta?.timeline ?? [];
   const generatedFiles = message.meta?.files ?? [];
   const actions = message.actions ?? [];
+  const messageError = (message.meta?.error ?? '').trim();
+  const contentMatchesError =
+    Boolean(messageError) && message.content.trim() === messageError;
+  const showBody =
+    timeline.length > 0 ||
+    actions.length > 0 ||
+    Boolean(reasoning) ||
+    (Boolean(message.content.trim()) && !contentMatchesError);
 
   if (isUser) {
     return (
@@ -112,21 +120,27 @@ function MessageBubble({ message }: { message: Message }) {
       <div className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
         {role === 'assistant' ? 'AI' : message.role}
       </div>
-      {timeline.length > 0 ? (
-        <TimelineContent segments={timeline} actions={actions} />
-      ) : (
-        <div className="flex flex-col gap-3">
-          {reasoning && <ReasoningBlock content={reasoning} />}
-          {actions.length > 0 && <ActionTimeline actions={actions} />}
-          {role === 'assistant' ? (
-            <MarkdownContent content={message.content} />
-          ) : (
-            <div className="whitespace-pre-wrap break-words text-sm leading-relaxed text-slate-200">
-              {message.content}
-            </div>
-          )}
+      {messageError && (
+        <div className="mb-3 rounded-lg border border-red-500/40 bg-red-950/40 px-3 py-2 text-xs leading-relaxed text-red-300">
+          {messageError}
         </div>
       )}
+      {showBody &&
+        (timeline.length > 0 ? (
+          <TimelineContent segments={timeline} actions={actions} />
+        ) : (
+          <div className="flex flex-col gap-3">
+            {reasoning && <ReasoningBlock content={reasoning} />}
+            {actions.length > 0 && <ActionTimeline actions={actions} />}
+            {role === 'assistant' ? (
+              <MarkdownContent content={message.content} />
+            ) : (
+              <div className="whitespace-pre-wrap break-words text-sm leading-relaxed text-slate-200">
+                {message.content}
+              </div>
+            )}
+          </div>
+        ))}
       {generatedFiles.length > 0 && <ChangedFiles files={generatedFiles} />}
     </div>
   );

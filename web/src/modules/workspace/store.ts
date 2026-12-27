@@ -5,6 +5,7 @@ export type WorkspacePanel = 'explorer' | 'ai' | 'commit';
 type RegularWorkspacePanel = 'explorer' | 'ai';
 
 const AUTO_SCROLL_KEY = 'ai-ide:auto-scroll';
+const ACTIVE_PANEL_KEY = 'ai-ide:active-panel';
 
 function readAutoScroll(): boolean {
   try {
@@ -17,6 +18,25 @@ function readAutoScroll(): boolean {
 function writeAutoScroll(value: boolean) {
   try {
     localStorage.setItem(AUTO_SCROLL_KEY, value ? 'true' : 'false');
+  } catch {
+    // localStorage может быть недоступен
+  }
+}
+
+function readActivePanel(): WorkspacePanel {
+  try {
+    const raw = localStorage.getItem(ACTIVE_PANEL_KEY);
+    return raw === 'ai' || raw === 'explorer' ? raw : 'explorer';
+  } catch {
+    return 'explorer';
+  }
+}
+
+/** Сохраняем только обычные панели, чтобы после F5 открывался тот же экран. */
+function writeActivePanel(panel: WorkspacePanel) {
+  if (panel !== 'ai' && panel !== 'explorer') return;
+  try {
+    localStorage.setItem(ACTIVE_PANEL_KEY, panel);
   } catch {
     // localStorage может быть недоступен
   }
@@ -41,7 +61,7 @@ interface WorkspaceState {
 }
 
 export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
-  activePanel: 'explorer',
+  activePanel: readActivePanel(),
   sidebarVisible: true,
   commitReturn: null,
   autoScroll: readAutoScroll(),
@@ -60,6 +80,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
       get().openCommitPanel();
       return;
     }
+    writeActivePanel(panel);
     set({ activePanel: panel, sidebarVisible: true, commitReturn: null });
   },
 
@@ -77,6 +98,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     if (activePanel === panel && sidebarVisible) {
       set({ sidebarVisible: false });
     } else {
+      writeActivePanel(panel);
       set({ activePanel: panel, sidebarVisible: true, commitReturn: null });
     }
   },
@@ -101,6 +123,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     const state = get();
     const target = state.commitReturn;
     if (target) {
+      writeActivePanel(target.panel);
       set({
         activePanel: target.panel,
         sidebarVisible: target.sidebarVisible,
@@ -108,6 +131,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
       });
       return;
     }
+    writeActivePanel('explorer');
     set({ activePanel: 'explorer', sidebarVisible: true, commitReturn: null });
   },
 }));

@@ -93,6 +93,12 @@ export class OpencodeService {
     return path.join(this.serviceDir, '_temp');
   }
 
+  private readPositiveNumber(key: string, fallback: number): number {
+    const raw = this.config.get<string | number>(key);
+    const value = Number(raw);
+    return Number.isFinite(value) && value > 0 ? value : fallback;
+  }
+
   private resolveWindowsCmdShim(cmdPath: string): string | null {
     try {
       const content = readFileSync(cmdPath, 'utf8');
@@ -553,8 +559,22 @@ export class OpencodeService {
       let baseUrl = '';
       let authHeader = '';
       let doneEmitted = false;
+      let retryCount = 0;
+      const overallTimeoutMs = this.readPositiveNumber(
+        'OPENCODE_RUN_TIMEOUT_MS',
+        60 * 60 * 1000,
+      );
+      const idleTimeoutMs = this.readPositiveNumber(
+        'OPENCODE_IDLE_TIMEOUT_MS',
+        10 * 60 * 1000,
+      );
+      const maxRetries = this.readPositiveNumber('OPENCODE_MAX_RETRIES', 5);
+      const startedAt = Date.now();
+      let lastActivityAt = startedAt;
+      let watchdogTimer: NodeJS.Timeout | null = null;
 
       const emit = (event: OpencodeEvent) => {
+        lastActivityAt = Date.now();
         options.onEvent(event);
       };
 
@@ -594,9 +614,32 @@ export class OpencodeService {
       const complete = (error?: string) => {
         if (completed) return;
         completed = true;
+        if (watchdogTimer) {
+          clearInterval(watchdogTimer);
+          watchdogTimer = null;
+        }
         if (error && !errorText) errorText = error;
         resolveDone();
       };
+
+      watchdogTimer = setInterval(() => {
+        if (completed) return;
+        const now = Date.now();
+        if (now - lastActivityAt > idleTimeoutMs) {
+          const message = `OpenCode не отвечает более ${Math.round(idleTimeoutMs / 1000)} с — выполнение остановлено`;
+          if (!errorText) errorText = message;
+          emit({ type: 'error', content: message });
+          complete(message);
+          return;
+        }
+        if (now - startedAt > overallTimeoutMs) {
+          const message = `Превышено время выполнения OpenCode (${Math.round(overallTimeoutMs / 60000)} мин)`;
+          if (!errorText) errorText = message;
+          emit({ type: 'error', content: message });
+          complete(message);
+        }
+      }, 5000);
+      watchdogTimer.unref?.();
 
       const upsertAction = (action: OpencodeAction) => {
         const index = actionIndex.get(action.id);
@@ -695,6 +738,7 @@ export class OpencodeService {
             break;
           }
           case 'session.step.first-token': {
+            retryCount = 0;
             emit({ type: 'status', content: 'Модель формирует ответ…' });
             break;
           }
@@ -928,12 +972,25 @@ export class OpencodeService {
             break;
           }
           case 'session.retry.scheduled': {
-            const attempt = String(data.attempt ?? '').trim();
+            retryCount += 1;
+            const attemptNumber = Number(data.attempt);
+            const effectiveAttempt =
+              Number.isFinite(attemptNumber) && attemptNumber > 0
+                ? Math.max(retryCount, Math.floor(attemptNumber))
+                : retryCount;
+            if (effectiveAttempt > maxRetries) {
+              const message = `OpenCode не смог подключиться к модели после ${effectiveAttempt} попыток. Проверьте соединение и доступность LLM, затем отправьте сообщение ещё раз.`;
+              if (!errorText) errorText = message;
+              emit({ type: 'error', content: message });
+              complete(message);
+              break;
+            }
             emit({
               type: 'status',
-              content: attempt
-                ? `Повторная попытка OpenCode №${attempt}…`
-                : 'Повторная попытка OpenCode…',
+              content:
+                effectiveAttempt > 0
+                  ? `Повторная попытка OpenCode №${effectiveAttempt}…`
+                  : 'Повторная попытка OpenCode…',
             });
             break;
           }
@@ -972,6 +1029,10 @@ export class OpencodeService {
 
       const cleanup = () => {
         stopping = true;
+        if (watchdogTimer) {
+          clearInterval(watchdogTimer);
+          watchdogTimer = null;
+        }
         sseAbort?.abort();
         sseAbort = null;
         if (child && !child.killed) {

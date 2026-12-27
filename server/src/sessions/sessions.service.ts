@@ -1,8 +1,9 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { In, Repository } from 'typeorm';
 import { Session } from '../entities/session.entity';
 import { Message, MessageRole } from '../entities/message.entity';
+import { SessionRun, SessionRunStatus } from '../entities/session-run.entity';
 import { Project } from '../entities/project.entity';
 import { User } from '../entities/user.entity';
 import { CreateSessionDto } from './dto/create-session.dto';
@@ -15,6 +16,7 @@ export class SessionsService {
   constructor(
     @InjectRepository(Session) private readonly sessions: Repository<Session>,
     @InjectRepository(Message) private readonly messages: Repository<Message>,
+    @InjectRepository(SessionRun) private readonly runs: Repository<SessionRun>,
     @InjectRepository(Project) private readonly projects: Repository<Project>,
     @InjectRepository(User) private readonly users: Repository<User>,
     private readonly harnessPresets: HarnessPresetsService,
@@ -23,7 +25,7 @@ export class SessionsService {
   findAll(ownerId: string, projectId?: string) {
     return this.sessions.find({
       where: projectId ? { ownerId, projectId } : { ownerId },
-      order: { updatedAt: 'DESC' },
+      order: { createdAt: 'DESC' },
     });
   }
 
@@ -128,6 +130,67 @@ export class SessionsService {
 
   async setOpencodeSession(sessionId: string, opencodeSessionId: string) {
     await this.sessions.update({ id: sessionId }, { opencodeSessionId });
+  }
+
+  async createRun(input: {
+    id: string;
+    sessionId: string;
+    assistantMessageId: string;
+    opencodeSessionId?: string | null;
+  }) {
+    const run = this.runs.create({
+      id: input.id,
+      sessionId: input.sessionId,
+      assistantMessageId: input.assistantMessageId,
+      opencodeSessionId: input.opencodeSessionId ?? null,
+      status: SessionRunStatus.STARTING,
+      error: null,
+      finishedAt: null,
+    });
+    return this.runs.save(run);
+  }
+
+  async updateRun(
+    id: string,
+    patch: Partial<
+      Pick<SessionRun, 'status' | 'error' | 'opencodeSessionId' | 'finishedAt'>
+    >,
+  ) {
+    await this.runs.update({ id }, patch);
+  }
+
+  async finishRun(id: string, status: SessionRunStatus, error: string | null = null) {
+    await this.runs.update({ id }, { status, error, finishedAt: new Date() });
+  }
+
+  async listActiveRuns() {
+    return this.runs.find({
+      where: { status: In([SessionRunStatus.STARTING, SessionRunStatus.RUNNING]) },
+      order: { createdAt: 'ASC' },
+    });
+  }
+
+  async findActiveRunBySession(sessionId: string) {
+    return this.runs.findOne({
+      where: {
+        sessionId,
+        status: In([SessionRunStatus.STARTING, SessionRunStatus.RUNNING]),
+      },
+      order: { createdAt: 'DESC' },
+    });
+  }
+
+  /**
+   * Сохраняет id сессии OpenCode и в самой AI-сессии, и в строке прогона.
+   * Вызывается синхронно (с await) из gateway, чтобы id не терялся при F5/рестарте.
+   */
+  async setOpencodeSessionForRun(
+    runId: string,
+    sessionId: string,
+    opencodeSessionId: string,
+  ) {
+    await this.sessions.update({ id: sessionId }, { opencodeSessionId });
+    await this.runs.update({ id: runId }, { opencodeSessionId });
   }
 
   async touchTitle(sessionId: string, title: string) {

@@ -48,6 +48,8 @@ export interface MessageMeta {
   timeline?: OpencodeTimelineSegment[] | null;
   /** Файлы, созданные или изменённые ассистентом в проекте. */
   files?: string[] | null;
+  /** Ошибка прогона, сохранённая вместе с сообщением (чтобы не терять её после F5). */
+  error?: string | null;
 }
 
 export type OpencodeEvent =

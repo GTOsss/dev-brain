@@ -35,6 +35,38 @@ function resolveSocketUrl(): string | undefined {
   return `${window.location.protocol}//${window.location.hostname}:3001`;
 }
 
+const ACTIVE_SESSION_KEY_PREFIX = 'ai-ide:active-session:';
+
+function readStoredSessionId(projectId: string): string | null {
+  try {
+    return localStorage.getItem(`${ACTIVE_SESSION_KEY_PREFIX}${projectId}`);
+  } catch {
+    return null;
+  }
+}
+
+function persistActiveSession(projectId: string | null, sessionId: string | null) {
+  if (!projectId) return;
+  try {
+    const key = `${ACTIVE_SESSION_KEY_PREFIX}${projectId}`;
+    if (sessionId) localStorage.setItem(key, sessionId);
+    else localStorage.removeItem(key);
+  } catch {
+    // localStorage может быть недоступен
+  }
+}
+
+/** Объединяет сообщения по id, не теряя пришедшее по сокету при запоздавшем HTTP-ответе. */
+function mergeMessages(existing: Message[], incoming: Message[]): Message[] {
+  const byId = new Map<string, Message>();
+  for (const message of existing) byId.set(message.id, message);
+  for (const message of incoming) byId.set(message.id, message);
+  return [...byId.values()].sort((a, b) => {
+    const diff = new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime();
+    return diff !== 0 ? diff : a.id.localeCompare(b.id);
+  });
+}
+
 function appendTextSegment(
   timeline: MessageTimelineSegment[],
   chunk: string,
@@ -151,7 +183,7 @@ export const useSessionsStore = create<SessionsState>((set, get) => ({
       void api<Message[]>(`/sessions/${sessionId}/messages`)
         .then((messages) => {
           if (get().activeSessionId !== sessionId) return;
-          set({ messages });
+          set((state) => ({ messages: mergeMessages(state.messages, messages) }));
         })
         .catch(() => undefined);
     });
@@ -176,6 +208,7 @@ export const useSessionsStore = create<SessionsState>((set, get) => ({
       (payload: {
         sessionId: string;
         pending: boolean;
+        messages?: Message[];
         streaming?: string;
         reasoningStreaming?: string;
         liveStatus?: string | null;
@@ -183,22 +216,30 @@ export const useSessionsStore = create<SessionsState>((set, get) => ({
         liveTimeline?: MessageTimelineSegment[];
       }) => {
         if (payload.sessionId !== get().activeSessionId) return;
-        if (!payload.pending) {
-          set({
-            pending: false,
-            ...EMPTY_LIVE,
-          });
-          return;
-        }
-        set({
-          pending: true,
-          ...(typeof payload.streaming === 'string' ? { streaming: payload.streaming } : {}),
-          ...(typeof payload.reasoningStreaming === 'string'
-            ? { reasoningStreaming: payload.reasoningStreaming }
-            : {}),
-          ...(payload.liveStatus !== undefined ? { liveStatus: payload.liveStatus } : {}),
-          ...(Array.isArray(payload.liveActions) ? { liveActions: payload.liveActions } : {}),
-          ...(Array.isArray(payload.liveTimeline) ? { liveTimeline: payload.liveTimeline } : {}),
+        set((state) => {
+          const merged = Array.isArray(payload.messages)
+            ? mergeMessages(state.messages, payload.messages)
+            : state.messages;
+          if (!payload.pending) {
+            return {
+              messages: merged,
+              messagesLoading: false,
+              pending: false,
+              ...EMPTY_LIVE,
+            };
+          }
+          return {
+            messages: merged,
+            messagesLoading: false,
+            pending: true,
+            ...(typeof payload.streaming === 'string' ? { streaming: payload.streaming } : {}),
+            ...(typeof payload.reasoningStreaming === 'string'
+              ? { reasoningStreaming: payload.reasoningStreaming }
+              : {}),
+            ...(payload.liveStatus !== undefined ? { liveStatus: payload.liveStatus } : {}),
+            ...(Array.isArray(payload.liveActions) ? { liveActions: payload.liveActions } : {}),
+            ...(Array.isArray(payload.liveTimeline) ? { liveTimeline: payload.liveTimeline } : {}),
+          };
         });
       },
     );
@@ -241,6 +282,7 @@ export const useSessionsStore = create<SessionsState>((set, get) => ({
         messages: state.messages.some((item) => item.id === message.id)
           ? state.messages
           : [...state.messages, message],
+        error: null,
         ...EMPTY_LIVE,
         pending: false,
         sessions: state.sessions.map((session) =>
@@ -331,7 +373,9 @@ export const useSessionsStore = create<SessionsState>((set, get) => ({
     try {
       const sessions = await api<Session[]>(`/sessions?projectId=${encodeURIComponent(projectId)}`);
       if (get().projectId !== projectId) return;
-      const first = sessions[0] ?? null;
+      const storedId = readStoredSessionId(projectId);
+      const first = sessions.find((session) => session.id === storedId) ?? sessions[0] ?? null;
+      persistActiveSession(projectId, first?.id ?? null);
       set({ sessions, activeSessionId: first?.id ?? null, loading: false });
       if (first) void get().select(first.id);
     } catch (error) {
@@ -355,6 +399,7 @@ export const useSessionsStore = create<SessionsState>((set, get) => ({
       if (previous && previous !== session.id) {
         socket?.emit('session:leave', { sessionId: previous });
       }
+      persistActiveSession(projectId, session.id);
       set((state) => ({
         sessions: [session, ...state.sessions],
         activeSessionId: session.id,
@@ -377,6 +422,7 @@ export const useSessionsStore = create<SessionsState>((set, get) => ({
       if (wasActive) socket?.emit('session:leave', { sessionId: id });
       const rest = get().sessions.filter((s) => s.id !== id);
       const nextActive = wasActive ? rest[0]?.id ?? null : get().activeSessionId;
+      if (wasActive) persistActiveSession(get().projectId, nextActive);
       set({
         sessions: rest,
         activeSessionId: nextActive,
@@ -393,6 +439,7 @@ export const useSessionsStore = create<SessionsState>((set, get) => ({
     if (previous && previous !== id) {
       socket?.emit('session:leave', { sessionId: previous });
     }
+    persistActiveSession(get().projectId, id);
     set({
       activeSessionId: id,
       messages: [],
@@ -405,7 +452,10 @@ export const useSessionsStore = create<SessionsState>((set, get) => ({
     try {
       const messages = await api<Message[]>(`/sessions/${id}/messages`);
       if (get().activeSessionId !== id) return;
-      set({ messages, messagesLoading: false });
+      set((state) => ({
+        messages: mergeMessages(state.messages, messages),
+        messagesLoading: false,
+      }));
     } catch (error) {
       if (get().activeSessionId !== id) return;
       set({

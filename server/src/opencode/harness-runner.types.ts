@@ -34,9 +34,15 @@ export interface HarnessLogRecord {
   event: HarnessLogEvent;
 }
 
+/** Мутабельное состояние прогона, которое воркер обновляет по ходу работы. */
+export interface HarnessRunState {
+  opencodeSessionId: string | null;
+  updatedAt: number;
+}
+
 export type HarnessFollowHandlers = {
-  onEvent: (event: OpencodeEvent) => void;
-  onSessionId: (sessionId: string) => void;
+  onEvent: (event: OpencodeEvent) => void | Promise<void>;
+  onSessionId: (sessionId: string) => void | Promise<void>;
 };
 
 export type HarnessRunResult = OpencodeResult;

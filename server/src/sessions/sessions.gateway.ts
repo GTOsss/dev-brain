@@ -1,4 +1,4 @@
-import { OnModuleInit } from '@nestjs/common';
+import { Logger, OnModuleInit } from '@nestjs/common';
 import {
   ConnectedSocket,
   MessageBody,
@@ -14,6 +14,8 @@ import { SessionsService } from './sessions.service';
 import { HarnessRunnerService } from '../opencode/harness-runner.service';
 import { HarnessPresetsService } from '../harness/harness-presets.service';
 import { MessageRole } from '../entities/message.entity';
+import { UserRole } from '../entities/user.entity';
+import { SessionRun, SessionRunStatus } from '../entities/session-run.entity';
 import { JwtUser } from '../auth/jwt-user';
 import type { HarnessJob } from '../opencode/harness-runner.types';
 import type {
@@ -34,6 +36,19 @@ interface LiveSessionState {
   actions: OpencodeAction[];
   timeline: OpencodeTimelineSegment[];
 }
+
+interface RunRef {
+  runId: string;
+  sessionId: string;
+  assistantMessageId: string;
+  /** true, если строка session_runs уже создана в БД */
+  persisted: boolean;
+}
+
+const LOST_RUN_ERROR =
+  'Не удалось синхронизировать запуск harness: данные прогона потеряны или не были созданы. Попробуйте отправить сообщение ещё раз.';
+const WORKER_LOST_ERROR =
+  'Не удалось синхронизировать запуск harness: процесс OpenCode завершился, не сохранив результат. Попробуйте отправить сообщение ещё раз.';
 
 function createLiveState(): LiveSessionState {
   return {
@@ -58,6 +73,10 @@ function appendLiveSegment(
   }
 }
 
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
 /**
  * Потоковая синхронизация AI-сессий с UI.
  *
@@ -67,14 +86,18 @@ function appendLiveSegment(
  * восстановиться без потери уже полученных данных.
  *
  * Запуск OpenCode вынесен в detached-процесс (HarnessRunnerService), поэтому
- * перезапуск NestJS-сервера не прерывает генерацию: при старте gateway
- * подхватывает незавершённые прогоны и продолжает их вести.
+ * перезапуск NestJS-сервера не прерывает генерацию. Дополнительно каждый
+ * запуск фиксируется в БД (session_runs) до старта воркера, а id сессии
+ * OpenCode сохраняется в БД и в state.json синхронно — чтобы после F5 или
+ * рестарта сервера бэкенд всегда знал, что именно он запускал, а потерянный
+ * прогон превращался в понятное сообщение об ошибке в чате.
  */
 @WebSocketGateway({ cors: { origin: true, credentials: true } })
 export class SessionsGateway implements OnGatewayConnection, OnModuleInit {
   @WebSocketServer()
   server: Server;
 
+  private readonly logger = new Logger(SessionsGateway.name);
   private readonly activeSessions = new Set<string>();
   private readonly liveSessions = new Map<string, LiveSessionState>();
 
@@ -86,6 +109,40 @@ export class SessionsGateway implements OnGatewayConnection, OnModuleInit {
   ) {}
 
   async onModuleInit() {
+    let activeRuns: SessionRun[] = [];
+    try {
+      activeRuns = await this.sessions.listActiveRuns();
+    } catch (error) {
+      this.logger.error(`Не удалось загрузить активные прогоны: ${errorMessage(error)}`);
+    }
+
+    const handledSessions = new Set<string>();
+    for (const run of activeRuns) {
+      handledSessions.add(run.sessionId);
+      try {
+        const job = await this.harnessRuns.getJob(run.sessionId);
+        if (job) {
+          if (!this.activeSessions.has(run.sessionId)) {
+            this.resumeRun(run.sessionId);
+          }
+        } else {
+          await this.failRun(
+            {
+              runId: run.id,
+              sessionId: run.sessionId,
+              assistantMessageId: run.assistantMessageId,
+              persisted: true,
+            },
+            LOST_RUN_ERROR,
+          );
+        }
+      } catch (error) {
+        this.logger.error(
+          `Не удалось восстановить прогон ${run.id}: ${errorMessage(error)}`,
+        );
+      }
+    }
+
     let pending: string[] = [];
     try {
       pending = await this.harnessRuns.listPendingSessions();
@@ -93,19 +150,27 @@ export class SessionsGateway implements OnGatewayConnection, OnModuleInit {
       pending = [];
     }
     for (const sessionId of pending) {
-      if (this.activeSessions.has(sessionId)) continue;
+      if (this.activeSessions.has(sessionId) || handledSessions.has(sessionId)) continue;
       this.resumeRun(sessionId);
     }
   }
 
-  async handleConnection(client: AuthenticatedSocket) {
+  /**
+   * Проверяем JWT синхронно: клиент может отправить `session:join` сразу после
+   * connect, и асинхронная проверка успевала пропустить первое событие.
+   */
+  handleConnection(client: AuthenticatedSocket) {
     const token: string | undefined = client.handshake.auth?.token;
     if (!token) {
       client.disconnect();
       return;
     }
     try {
-      const payload = await this.jwt.verifyAsync(token);
+      const payload = this.jwt.verify(token) as {
+        sub: string;
+        username: string;
+        role: UserRole;
+      };
       client.data.user = { id: payload.sub, username: payload.username, role: payload.role };
     } catch {
       client.disconnect();
@@ -122,10 +187,14 @@ export class SessionsGateway implements OnGatewayConnection, OnModuleInit {
     try {
       await this.sessions.findOwned(user.id, body.sessionId);
       await client.join(`session:${body.sessionId}`);
+      // Сначала вступаем в комнату, потом читаем сообщения, потом отдаём снимок:
+      // всё, что сохранится после чтения, придёт по сокету уже после session:state.
+      const messages = await this.sessions.getMessages(user.id, body.sessionId);
       const live = this.liveSessions.get(body.sessionId);
       client.emit('session:state', {
         sessionId: body.sessionId,
         pending: this.activeSessions.has(body.sessionId),
+        messages,
         ...(live
           ? {
               streaming: live.text,
@@ -189,6 +258,13 @@ export class SessionsGateway implements OnGatewayConnection, OnModuleInit {
     const live = createLiveState();
     this.liveSessions.set(sessionId, live);
 
+    const runRef: RunRef = {
+      runId: randomUUID(),
+      sessionId,
+      assistantMessageId: randomUUID(),
+      persisted: false,
+    };
+
     try {
       // Гарантируем, что отправитель в комнате сессии, даже если session:join ещё не выполнился.
       await client.join(room);
@@ -227,12 +303,22 @@ export class SessionsGateway implements OnGatewayConnection, OnModuleInit {
           }
         }
 
+        // Фиксируем прогон в БД ДО запуска воркера: после F5/рестарта бэкенд
+        // сможет либо подхватить его, либо явно сообщить в чат, что он потерян.
+        await this.sessions.createRun({
+          id: runRef.runId,
+          sessionId,
+          assistantMessageId: runRef.assistantMessageId,
+          opencodeSessionId: session.opencodeSessionId,
+        });
+        runRef.persisted = true;
+
         const preset = this.harnessPresets.findPreset(session.harnessPresetId) ?? null;
         const model = await this.harnessPresets.resolveModel(preset);
-        const assistantMessageId = randomUUID();
         const job = await this.harnessRuns.startRun({
+          runId: runRef.runId,
           sessionId,
-          assistantMessageId,
+          assistantMessageId: runRef.assistantMessageId,
           projectPath: project.path,
           prompt: opencodePrompt,
           opencodeSessionId: session.opencodeSessionId,
@@ -240,14 +326,19 @@ export class SessionsGateway implements OnGatewayConnection, OnModuleInit {
         });
         await this.consumeRun(job, live);
       } catch (error) {
-        const text = `Ошибка при обращении к OpenCode: ${error instanceof Error ? error.message : String(error)}`;
-        const assistantMessage = await this.sessions.addMessage(
-          sessionId,
-          MessageRole.ASSISTANT,
-          text,
-        );
-        this.server.to(room).emit('message:done', assistantMessage);
+        const message = `Не удалось запустить harness: ${errorMessage(error)}`;
+        this.logger.error(`Не удалось запустить harness для сессии ${sessionId}: ${errorMessage(error)}`);
+        await this.failRun(runRef, message);
       }
+    } catch (error) {
+      this.logger.error(`Ошибка отправки сообщения в сессии ${sessionId}: ${errorMessage(error)}`);
+      // Если не удалось даже записать user-сообщение (например, БД недоступна),
+      // отправляем ошибку в UI обычным событием.
+      this.emitToRoom(room, 'tool:event', {
+        sessionId,
+        type: 'error',
+        content: `Не удалось сохранить сообщение: ${errorMessage(error)}`,
+      });
     } finally {
       this.activeSessions.delete(sessionId);
       this.liveSessions.delete(sessionId);
@@ -264,14 +355,45 @@ export class SessionsGateway implements OnGatewayConnection, OnModuleInit {
       try {
         const job = await this.harnessRuns.getJob(sessionId);
         const session = await this.sessions.findById(sessionId);
+        const activeRun = await this.sessions.findActiveRunBySession(sessionId).catch(() => null);
         if (!job || !session) {
-          await this.harnessRuns.cleanupRun(sessionId);
+          if (activeRun) {
+            await this.failRun(
+              {
+                runId: activeRun.id,
+                sessionId: activeRun.sessionId,
+                assistantMessageId: activeRun.assistantMessageId,
+                persisted: true,
+              },
+              LOST_RUN_ERROR,
+            );
+          }
+          await this.harnessRuns.cleanupRun(sessionId).catch(() => undefined);
           return;
         }
+
+        if (!activeRun) {
+          // Прогон остался на диске без строки в БД (например, после сбоя до создания run).
+          await this.sessions
+            .createRun({
+              id: job.runId,
+              sessionId,
+              assistantMessageId: job.assistantMessageId,
+              opencodeSessionId: job.opencodeSessionId ?? null,
+            })
+            .catch(() => undefined);
+        }
+
+        const state = await this.harnessRuns.getRunState(sessionId).catch(() => null);
+        const knownOpencodeSessionId =
+          state?.opencodeSessionId ?? job.opencodeSessionId ?? null;
+        if (knownOpencodeSessionId) {
+          await this.persistOpencodeSession(job, knownOpencodeSessionId, false);
+        }
+
         await this.consumeRun(job, live);
-      } catch {
-        // Если не удалось сохранить результат, каталог прогона остаётся для
-        // повторной попытки при следующем старте сервера.
+      } catch (error) {
+        this.logger.error(`Не удалось восстановить прогон сессии ${sessionId}: ${errorMessage(error)}`);
       } finally {
         this.activeSessions.delete(sessionId);
         this.liveSessions.delete(sessionId);
@@ -284,58 +406,167 @@ export class SessionsGateway implements OnGatewayConnection, OnModuleInit {
     const sessionId = job.sessionId;
     const room = `session:${sessionId}`;
 
-    const result = await this.harnessRuns.followRun(sessionId, {
-      onSessionId: (opencodeSessionId) => {
-        void this.sessions
-          .setOpencodeSession(sessionId, opencodeSessionId)
-          .catch(() => undefined);
-      },
-      onEvent: (event) => this.applyLiveEvent(sessionId, live, event),
-    });
+    await this.sessions
+      .updateRun(job.runId, { status: SessionRunStatus.RUNNING })
+      .catch(() => undefined);
 
-    let full = result?.text ?? live.text;
+    let result: Awaited<ReturnType<HarnessRunnerService['followRun']>> = null;
+    try {
+      result = await this.harnessRuns.followRun(sessionId, {
+        onSessionId: async (opencodeSessionId) => {
+          await this.persistOpencodeSession(job, opencodeSessionId, false);
+        },
+        onEvent: (event) => this.applyLiveEvent(sessionId, live, event),
+      });
+    } catch (error) {
+      const message = `Не удалось прочитать состояние harness: ${errorMessage(error)}`;
+      this.logger.error(`Сессия ${sessionId}: ${message}`);
+      await this.failRun(
+        {
+          runId: job.runId,
+          sessionId,
+          assistantMessageId: job.assistantMessageId,
+          persisted: true,
+        },
+        message,
+      );
+      return;
+    }
+
+    const full = result?.text ?? live.text;
     const actions = result?.actions ?? live.actions;
 
+    let errorText: string | null = result?.error ?? null;
     if (!result) {
-      const message = 'Процесс OpenCode завершился неожиданно';
+      errorText = WORKER_LOST_ERROR;
       this.emitToRoom(room, 'tool:event', {
         sessionId,
         type: 'error',
-        content: message,
+        content: WORKER_LOST_ERROR,
       });
-      if (!full) full = `Ошибка OpenCode: ${message}`;
     }
 
-    const meta: MessageMeta = result
-      ? {
-          sessionId: result.sessionId,
-          usage: result.usage,
-          steps: result.steps,
-          reasoning: result.reasoning || null,
-          timeline: result.timeline.length > 0 ? result.timeline : null,
-          files: result.files.length > 0 ? result.files : null,
-        }
-      : {
-          timeline: live.timeline.length > 0 ? live.timeline : null,
-        };
+    const meta: MessageMeta = {
+      ...(result
+        ? {
+            sessionId: result.sessionId,
+            usage: result.usage,
+            steps: result.steps,
+            reasoning: result.reasoning || null,
+            timeline: result.timeline.length > 0 ? result.timeline : null,
+            files: result.files.length > 0 ? result.files : null,
+          }
+        : {
+            timeline: live.timeline.length > 0 ? live.timeline : null,
+          }),
+      ...(errorText ? { error: errorText } : {}),
+    };
 
-    if (result?.error && !full) {
-      full = `Ошибка OpenCode: ${result.error}`;
-    }
+    try {
+      // Идемпотентность: если сообщение уже успели записать до падения
+      // сервера, повторно его не создаём (id выделен заранее в job.json).
+      let assistantMessage = await this.sessions.findMessageById(job.assistantMessageId);
+      if (!assistantMessage) {
+        assistantMessage = await this.sessions.addMessage(
+          sessionId,
+          MessageRole.ASSISTANT,
+          full || (errorText ? '' : 'Пустой ответ'),
+          { id: job.assistantMessageId, actions, meta },
+        );
+      }
+      this.emitToRoom(room, 'message:done', assistantMessage);
 
-    // Идемпотентность: если сообщение уже успели записать до падения
-    // сервера, повторно его не создаём (id выделен заранее в job.json).
-    let assistantMessage = await this.sessions.findMessageById(job.assistantMessageId);
-    if (!assistantMessage) {
-      assistantMessage = await this.sessions.addMessage(
+      // Перед удалением каталога прогона гарантированно фиксируем id OpenCode-сессии
+      // и итоговый статус. Если это не удалось, каталог остаётся для повтора при старте.
+      const state = await this.harnessRuns.getRunState(sessionId).catch(() => null);
+      const opencodeSessionId = result?.sessionId ?? state?.opencodeSessionId ?? null;
+      if (opencodeSessionId) {
+        await this.persistOpencodeSession(job, opencodeSessionId, true);
+      }
+      await this.sessions.finishRun(
+        job.runId,
+        errorText ? SessionRunStatus.FAILED : SessionRunStatus.COMPLETED,
+        errorText,
+      );
+      await this.harnessRuns.cleanupRun(sessionId).catch((error) => {
+        this.logger.warn(
+          `Не удалось удалить каталог прогона ${sessionId}: ${errorMessage(error)}`,
+        );
+      });
+    } catch (error) {
+      // Каталог прогона не удаляем: после перезапуска сервера прогон
+      // восстановится и повторит сохранение результата (идемпотентно).
+      this.logger.error(
+        `Не удалось сохранить результат прогона ${job.runId}: ${errorMessage(error)}`,
+      );
+      this.emitToRoom(room, 'tool:event', {
         sessionId,
-        MessageRole.ASSISTANT,
-        full || 'Пустой ответ',
-        { id: job.assistantMessageId, actions, meta },
+        type: 'error',
+        content: `Не удалось сохранить результат harness: ${errorMessage(error)}`,
+      });
+    }
+  }
+
+  private async persistOpencodeSession(
+    job: HarnessJob,
+    opencodeSessionId: string,
+    strict: boolean,
+  ): Promise<boolean> {
+    try {
+      await this.sessions.setOpencodeSessionForRun(
+        job.runId,
+        job.sessionId,
+        opencodeSessionId,
+      );
+      return true;
+    } catch (error) {
+      this.logger.warn(
+        `Не удалось сохранить opencodeSessionId ${opencodeSessionId} для сессии ${job.sessionId}: ${errorMessage(error)}`,
+      );
+      if (strict) throw error;
+      return false;
+    }
+  }
+
+  /** Фиксирует провал/потерю прогона и гарантирует сообщение об ошибке в чате. */
+  private async failRun(run: RunRef, message: string): Promise<void> {
+    const room = `session:${run.sessionId}`;
+    let assistantMessage = null as Awaited<
+      ReturnType<SessionsService['findMessageById']>
+    > | null;
+    try {
+      assistantMessage = await this.sessions.findMessageById(run.assistantMessageId);
+      if (!assistantMessage) {
+        assistantMessage = await this.sessions.addMessage(
+          run.sessionId,
+          MessageRole.ASSISTANT,
+          message,
+          { id: run.assistantMessageId, meta: { error: message } },
+        );
+      }
+    } catch (error) {
+      this.logger.error(
+        `Не удалось сохранить сообщение об ошибке для сессии ${run.sessionId}: ${errorMessage(error)}`,
       );
     }
-    this.emitToRoom(room, 'message:done', assistantMessage);
-    await this.harnessRuns.cleanupRun(sessionId);
+
+    if (run.persisted) {
+      await this.sessions
+        .finishRun(run.runId, SessionRunStatus.FAILED, message)
+        .catch((error) => {
+          this.logger.warn(`Не удалось обновить статус прогона ${run.runId}: ${errorMessage(error)}`);
+        });
+    }
+
+    if (assistantMessage) {
+      this.emitToRoom(room, 'message:done', assistantMessage);
+    } else {
+      this.emitToRoom(room, 'tool:event', {
+        sessionId: run.sessionId,
+        type: 'error',
+        content: message,
+      });
+    }
   }
 
   private applyLiveEvent(sessionId: string, live: LiveSessionState, event: OpencodeEvent) {

@@ -6,4 +6,5 @@ dist/
 .DS_Store
 .vite/
 coverage/
-data/opencode/_temp/
+data/opencode/
+/temp

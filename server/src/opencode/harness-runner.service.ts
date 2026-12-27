@@ -3,7 +3,6 @@ import { ConfigService } from '@nestjs/config';
 import { spawn } from 'child_process';
 import { promises as fs } from 'fs';
 import * as path from 'path';
-import { randomUUID } from 'crypto';
 import { HarnessPresetsService } from '../harness/harness-presets.service';
 import type { OpencodeResult } from './opencode.types';
 import type {
@@ -12,6 +11,7 @@ import type {
   HarnessLogEvent,
   HarnessLogRecord,
   HarnessRunConfig,
+  HarnessRunState,
 } from './harness-runner.types';
 
 function sleep(ms: number) {
@@ -75,6 +75,7 @@ export class HarnessRunnerService {
 
   /** Создаёт задание и запускает для него отдельный detached-процесс. */
   async startRun(input: {
+    runId: string;
     sessionId: string;
     assistantMessageId: string;
     projectPath: string;
@@ -87,7 +88,7 @@ export class HarnessRunnerService {
     await fs.mkdir(dir, { recursive: true });
 
     const job: HarnessJob = {
-      runId: randomUUID(),
+      runId: input.runId,
       sessionId: input.sessionId,
       assistantMessageId: input.assistantMessageId,
       projectPath: input.projectPath,
@@ -124,6 +125,21 @@ export class HarnessRunnerService {
     try {
       const raw = await fs.readFile(path.join(this.runDir(sessionId), 'job.json'), 'utf8');
       return JSON.parse(raw) as HarnessJob;
+    } catch {
+      return null;
+    }
+  }
+
+  /** Читает мутабельное состояние прогона (создаётся воркером сразу после создания сессии OpenCode). */
+  async getRunState(sessionId: string): Promise<HarnessRunState | null> {
+    try {
+      const raw = await fs.readFile(path.join(this.runDir(sessionId), 'state.json'), 'utf8');
+      const parsed = JSON.parse(raw) as Partial<HarnessRunState>;
+      return {
+        opencodeSessionId:
+          typeof parsed.opencodeSessionId === 'string' ? parsed.opencodeSessionId : null,
+        updatedAt: typeof parsed.updatedAt === 'number' ? parsed.updatedAt : 0,
+      };
     } catch {
       return null;
     }
@@ -184,9 +200,9 @@ export class HarnessRunnerService {
           const record = JSON.parse(line) as HarnessLogRecord;
           const event = record.event as HarnessLogEvent;
           if (event.type === 'session') {
-            handlers.onSessionId(event.sessionId);
+            await handlers.onSessionId(event.sessionId);
           } else {
-            handlers.onEvent(event);
+            await handlers.onEvent(event);
           }
         } catch {
           // ignore malformed line
