@@ -7,6 +7,7 @@ import {
   Param,
   ParseUUIDPipe,
   Post,
+  Put,
   Query,
   UseGuards,
 } from '@nestjs/common';
@@ -20,6 +21,8 @@ import { ProjectGitService } from './project-git.service';
 import { CreateProjectDto } from './dto/create-project.dto';
 import { GitCommitDto } from './dto/git-commit.dto';
 import { GitRollbackDto } from './dto/git-rollback.dto';
+import { SaveFileDto } from './dto/save-file.dto';
+import { FileOperationDto } from './dto/file-operation.dto';
 
 @Controller('projects')
 @UseGuards(AuthGuard)
@@ -66,6 +69,41 @@ export class ProjectsController {
     return this.projectFiles.readFile(user.id, id, relativePath ?? '');
   }
 
+  @Get(':id/file-index')
+  fileIndex(
+    @CurrentUser() user: JwtUser,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    return this.projectFiles.listFileIndex(user.id, id);
+  }
+
+  @Put(':id/file')
+  saveFile(
+    @CurrentUser() user: JwtUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: SaveFileDto,
+  ) {
+    return this.projectFiles.writeFile(user.id, id, dto.path, dto.content, {
+      baseMtimeMs: dto.baseMtimeMs,
+      force: dto.force,
+      create: dto.create,
+    });
+  }
+
+  @Post(':id/file-operation')
+  @HttpCode(200)
+  fileOperation(
+    @CurrentUser() user: JwtUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: FileOperationDto,
+  ) {
+    return this.projectFiles.fileOperation(user.id, id, dto.operation, dto.path, {
+      newPath: dto.newPath,
+      content: dto.content,
+      overwrite: dto.overwrite,
+    });
+  }
+
   @Get(':id/git-status')
   gitStatus(
     @CurrentUser() user: JwtUser,
@@ -89,6 +127,15 @@ export class ProjectsController {
     @Query('path') relativePath?: string,
   ) {
     return this.projectGit.getFileDiff(user.id, id, relativePath ?? '');
+  }
+
+  @Get(':id/git-diff-contents')
+  gitDiffContents(
+    @CurrentUser() user: JwtUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Query('path') relativePath?: string,
+  ) {
+    return this.projectGit.getFileDiffContents(user.id, id, relativePath ?? '');
   }
 
   @Post(':id/git-commit')

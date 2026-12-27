@@ -70,6 +70,8 @@ if ($result -eq [System.Windows.Forms.DialogResult]::OK) {
 
       let stdout = '';
       let stderr = '';
+      child.stdout.on('error', () => undefined);
+      child.stderr.on('error', () => undefined);
       child.stdout.on('data', (chunk: Buffer) => {
         stdout += chunk.toString('utf8');
       });

@@ -1,0 +1,25 @@
+{
+  "name": "@ai-ide/language-core",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Общие контракты языкового интеллекта AI IDE: схема манифеста пака, DTO реестра, детект языка, канонический LSP-протокол",
+  "main": "./src/index.cjs",
+  "module": "./src/index.mjs",
+  "types": "./src/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./src/index.d.ts",
+      "import": "./src/index.mjs",
+      "require": "./src/index.cjs"
+    }
+  },
+  "files": [
+    "src"
+  ],
+  "scripts": {
+    "build": "node -e \"process.exit(0)\""
+  },
+  "dependencies": {
+    "zod": "^3.24.4"
+  }
+}

@@ -1,0 +1,36 @@
+import core from './index.cjs';
+
+export const {
+  LANGUAGE_CORE_PROTOCOL_VERSION,
+  CURRENT_ENGINE_VERSION,
+  DEFAULT_ENGINE,
+  CUSTOM_NOTIFICATIONS,
+  CUSTOM_REQUESTS,
+  CAPABILITY_KEYS,
+  EMPTY_CAPABILITIES,
+  SEMANTIC_TOKEN_TYPES,
+  SEMANTIC_TOKEN_MODIFIERS,
+  semanticTokenTypes,
+  semanticTokenModifiers,
+  languageConfigurationSchema,
+  treeSitterSchema,
+  docsSchema,
+  languageSchema,
+  grammarSchema,
+  snippetSchema,
+  serverSchema,
+  packSchema,
+  validatePackManifest,
+  isEngineCompatible,
+  detectLanguage,
+  globToRegExp,
+  registerLanguageAlias,
+  resolveLanguageAlias,
+  emptyCapabilities,
+  capabilitiesFromFlags,
+  mergeCapabilities,
+  remapSemanticTokens,
+  normalizeFileUri,
+} = core;
+
+export default core;

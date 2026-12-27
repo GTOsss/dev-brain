@@ -200,6 +200,11 @@ export class OpencodeService {
         return;
       }
 
+      // Пайпы завершившегося процесса могут эмитить ECONNRESET/EPIPE —
+      // без обработчика 'error' это уронит процесс сервера.
+      child.stdin?.on('error', () => undefined);
+      child.stdout?.on('error', () => undefined);
+      child.stderr?.on('error', () => undefined);
       child.stdout?.on('data', (chunk: Buffer) => {
         stdout += chunk.toString('utf8');
       });
@@ -1034,6 +1039,8 @@ export class OpencodeService {
                 }
               };
 
+              serverChild.stdout?.on('error', () => undefined);
+              serverChild.stderr?.on('error', () => undefined);
               serverChild.stdout?.on('data', (chunk: Buffer) => {
                 stdoutBuffer += chunk.toString('utf8');
                 const lines = stdoutBuffer.split('\n');

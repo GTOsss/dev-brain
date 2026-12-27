@@ -1,0 +1,63 @@
+{
+  "id": "markdown",
+  "name": "Markdown",
+  "version": "1.0.0",
+  "description": "Подсветка и встроенный провайдер vscode-markdown-languageservice: outline, ссылки, диагностика, подсказки путей",
+  "engine": ">=1.0.0",
+  "languages": [
+    {
+      "id": "markdown",
+      "aliases": ["Markdown", "markdown"],
+      "extensions": [".md", ".mkd", ".mkdn", ".mdwn", ".mdown", ".markdown", ".markdn", ".mdtxt", ".mdtext", ".litcoffee", ".ron", ".ronn", ".workbook"],
+      "configuration": "language-configuration.json",
+      "grammar": "syntaxes/markdown.tmLanguage.json",
+      "snippets": ["snippets/markdown.code-snippets"],
+      "comments": { "blockComment": ["<!--", "-->"] },
+      "embeddedLanguages": {
+        "meta.embedded.block.html": "html",
+        "source.js": "javascript",
+        "source.css": "css",
+        "meta.embedded.block.javascript": "javascript",
+        "meta.embedded.block.typescript": "typescript",
+        "meta.embedded.block.typescriptreact": "typescriptreact",
+        "meta.embedded.block.json": "json",
+        "meta.embedded.block.jsonc": "jsonc",
+        "meta.embedded.block.markdown": "markdown"
+      }
+    }
+  ],
+  "grammars": [
+    {
+      "language": "markdown",
+      "scopeName": "text.html.markdown",
+      "path": "syntaxes/markdown.tmLanguage.json",
+      "embeddedLanguages": {
+        "source.js": "javascript",
+        "source.css": "css",
+        "meta.embedded.block.javascript": "javascript",
+        "meta.embedded.block.typescript": "typescript",
+        "meta.embedded.block.typescriptreact": "typescriptreact",
+        "meta.embedded.block.json": "json",
+        "meta.embedded.block.jsonc": "jsonc",
+        "meta.embedded.block.markdown": "markdown"
+      }
+    }
+  ],
+  "snippets": [
+    { "language": "markdown", "path": "snippets/markdown.code-snippets" }
+  ],
+  "servers": [
+    {
+      "id": "markdown-builtin",
+      "name": "Markdown Language Service",
+      "provider": "markdown",
+      "languages": ["markdown"],
+      "command": "builtin",
+      "capabilities": [
+        "diagnostics", "completion", "hover", "symbols", "workspaceSymbols",
+        "folding", "selectionRange", "documentLinks", "references", "definition",
+        "rename", "codeActions"
+      ]
+    }
+  ]
+}

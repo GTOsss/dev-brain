@@ -1,7 +1,11 @@
+import { useEffect, useState } from 'react';
 import { AlertCircle, FileText, Loader2, RefreshCw } from 'lucide-react';
 import { FileTypeIcon } from '@/modules/projects/components/FileTypeIcon';
 import { useGitCommitStore } from '@/modules/git/store';
 import { GIT_STATUS_LABELS, GIT_STATUS_LETTERS, GIT_STATUS_TEXT_CLASS } from '@/modules/git/status';
+import { useProjectsStore } from '@/modules/projects/store';
+import { api } from '@/shared/api/client';
+import { MonacoDiffViewer } from '@/modules/editor/components/MonacoDiffViewer';
 
 function basename(relativePath: string): string {
   const index = relativePath.lastIndexOf('/');
@@ -15,6 +19,42 @@ export function CommitDiffViewer() {
   const diffLoading = useGitCommitStore((s) => s.diffLoading);
   const diffError = useGitCommitStore((s) => s.diffError);
   const loadDiff = useGitCommitStore((s) => s.loadDiff);
+  const activeProjectId = useProjectsStore((s) => s.activeProjectId);
+  const [monacoMode, setMonacoMode] = useState(false);
+  const [contents, setContents] = useState<{
+    oldContent: string;
+    newContent: string;
+    binary: boolean;
+    path: string;
+  } | null>(null);
+  const [contentsError, setContentsError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setMonacoMode(false);
+    setContents(null);
+    setContentsError(null);
+  }, [activePath]);
+
+  useEffect(() => {
+    if (!monacoMode || !activePath || !activeProjectId) return;
+    let cancelled = false;
+    setContents(null);
+    setContentsError(null);
+    api<{ oldContent: string; newContent: string; binary: boolean; path: string }>(
+      `/projects/${activeProjectId}/git-diff-contents?path=${encodeURIComponent(activePath)}`,
+    )
+      .then((result) => {
+        if (!cancelled) setContents(result);
+      })
+      .catch((error) => {
+        if (!cancelled) {
+          setContentsError(error instanceof Error ? error.message : 'Не удалось загрузить diff');
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [monacoMode, activePath, activeProjectId]);
 
   const entry = activePath
     ? status?.entries.find((item) => item.path === activePath) ?? null
@@ -69,6 +109,16 @@ export function CommitDiffViewer() {
             <span className="text-red-400">−{currentDiff.deletions}</span>
           </span>
         )}
+        {currentDiff && !currentDiff.binary && (
+          <button
+            type="button"
+            onClick={() => setMonacoMode((value) => !value)}
+            className="ml-2 shrink-0 rounded border border-slate-600 px-2 py-0.5 text-[10px] text-slate-300 transition hover:bg-white/10"
+            title="Переключить представление diff"
+          >
+            {monacoMode ? 'Текстовый diff' : 'Monaco Diff'}
+          </button>
+        )}
       </div>
 
       {showInitialLoader ? (
@@ -114,7 +164,30 @@ export function CommitDiffViewer() {
               {currentDiff.notice}
             </div>
           )}
-          {currentDiff.hunks.length === 0 ? (
+          {monacoMode && !currentDiff.binary ? (
+            <div className="flex min-h-0 flex-1 flex-col">
+              {contentsError ? (
+                <div className="flex min-h-0 flex-1 items-center justify-center p-6 text-xs text-red-300">
+                  {contentsError}
+                </div>
+              ) : !contents ? (
+                <div className="flex min-h-0 flex-1 items-center justify-center gap-2 text-sm text-slate-500">
+                  <Loader2 size={16} className="animate-spin" />
+                  Загрузка Monaco Diff…
+                </div>
+              ) : contents.binary ? (
+                <div className="flex min-h-0 flex-1 items-center justify-center p-6 text-xs text-slate-400">
+                  Бинарный файл нельзя показать в Diff-редакторе.
+                </div>
+              ) : (
+                <MonacoDiffViewer
+                  oldContent={contents.oldContent}
+                  newContent={contents.newContent}
+                  path={activePath}
+                />
+              )}
+            </div>
+          ) : currentDiff.hunks.length === 0 ? (
             <div className="flex min-h-0 flex-1 items-center justify-center p-6">
               <div className="max-w-sm text-center text-xs leading-relaxed text-slate-500">
                 {currentDiff.truncated

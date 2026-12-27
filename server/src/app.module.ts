@@ -8,6 +8,7 @@ import { ProjectsModule } from './projects/projects.module';
 import { SessionsModule } from './sessions/sessions.module';
 import { OpencodeModule } from './opencode/opencode.module';
 import { HarnessModule } from './harness/harness.module';
+import { LanguagesModule } from './languages/languages.module';
 
 @Module({
   imports: [
@@ -36,6 +37,7 @@ import { HarnessModule } from './harness/harness.module';
     SessionsModule,
     OpencodeModule,
     HarnessModule,
+    LanguagesModule,
   ],
   controllers: [AppController],
 })

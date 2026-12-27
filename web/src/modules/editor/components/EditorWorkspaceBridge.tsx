@@ -1,0 +1,32 @@
+import { useEffect } from 'react';
+import { useProjectsStore } from '@/modules/projects/store';
+import { languageRuntime } from '@/modules/editor/languages/languageRuntime';
+
+/**
+ * Связывает активный проект с реестром языков, LSP-шлюзом и TextMate-воркером.
+ * Компонент живёт на уровне layout, поэтому языковые сервисы не зависят от
+ * того, открыта ли сейчас панель редактора или AI-чата.
+ */
+export function EditorWorkspaceBridge() {
+  const activeProjectId = useProjectsStore((state) => state.activeProjectId);
+  const activeProjectPath = useProjectsStore(
+    (state) => state.projects.find((project) => project.id === state.activeProjectId)?.path ?? null,
+  );
+
+  useEffect(() => {
+    if (activeProjectId && activeProjectPath) {
+      void languageRuntime.setActiveProject(activeProjectId);
+    } else if (!activeProjectId) {
+      void languageRuntime.setActiveProject(null);
+    }
+  }, [activeProjectId, activeProjectPath]);
+
+  useEffect(
+    () => () => {
+      void languageRuntime.stop();
+    },
+    [],
+  );
+
+  return null;
+}

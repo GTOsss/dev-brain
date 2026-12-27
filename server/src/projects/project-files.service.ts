@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
@@ -28,7 +29,7 @@ export interface ProjectFileContent {
   mtimeMs: number;
 }
 
-const MAX_FILE_SIZE = 1024 * 1024;
+const MAX_FILE_SIZE = 2 * 1024 * 1024;
 const MAX_DIRECTORY_ENTRIES = 5000;
 const BINARY_PROBE_BYTES = 8192;
 
@@ -205,5 +206,233 @@ export class ProjectFilesService {
       truncated: stat.size > MAX_FILE_SIZE,
       mtimeMs: stat.mtimeMs,
     };
+  }
+
+  /**
+   * Безопасно резолвит путь для записи (файл может ещё не существовать).
+   * Ближайший существующий предок и сам файл (если есть) проверяются на выход
+   * за пределы корня проекта, включая симлинки.
+   */
+  private async resolveForWrite(projectPath: string, relativePath: string) {
+    const input = (relativePath ?? '').trim();
+    if (!input) throw new BadRequestException('Не указан путь к файлу');
+    if (input.includes('\0')) throw new BadRequestException('Некорректный путь');
+    const normalizedInput = input.replace(/\\/g, '/');
+    if (path.isAbsolute(input) || /^[a-zA-Z]:/.test(normalizedInput) || normalizedInput.startsWith('/')) {
+      throw new BadRequestException('Путь должен быть относительным');
+    }
+    const rootAbsolute = path.resolve(projectPath);
+    let rootReal: string;
+    try {
+      rootReal = await fs.realpath(rootAbsolute);
+    } catch {
+      throw new NotFoundException('Директория проекта недоступна');
+    }
+    const candidate = path.resolve(rootAbsolute, normalizedInput);
+    const relativeFromRoot = path.relative(rootAbsolute, candidate);
+    if (isOutsideRoot(relativeFromRoot)) {
+      throw new BadRequestException('Путь выходит за пределы проекта');
+    }
+
+    // Проверяем реальный путь самого файла, если он существует.
+    try {
+      const realTarget = await fs.realpath(candidate);
+      const realRelative = path.relative(rootReal, realTarget);
+      if (isOutsideRoot(realRelative)) {
+        throw new BadRequestException('Путь выходит за пределы проекта');
+      }
+      return { absolute: realTarget, relative: realRelative.split(path.sep).join('/') };
+    } catch (error) {
+      if (error instanceof BadRequestException) throw error;
+      // Файла ещё нет — проверяем ближайший существующий предок.
+    }
+
+    let ancestor = path.dirname(candidate);
+    while (ancestor !== path.dirname(ancestor)) {
+      try {
+        const realAncestor = await fs.realpath(ancestor);
+        const realRelative = path.relative(rootReal, realAncestor);
+        if (isOutsideRoot(realRelative)) {
+          throw new BadRequestException('Путь выходит за пределы проекта');
+        }
+        break;
+      } catch (error) {
+        if (error instanceof BadRequestException) throw error;
+        ancestor = path.dirname(ancestor);
+      }
+    }
+    const relative = path.relative(rootAbsolute, candidate).split(path.sep).join('/');
+    return { absolute: candidate, relative };
+  }
+
+  async listFileIndex(ownerId: string, projectId: string, limit = 10000) {
+    const project = await this.projects.findOne(ownerId, projectId);
+    const root = await fs.realpath(path.resolve(project.path)).catch(() => path.resolve(project.path));
+    const ignored = new Set([
+      'node_modules',
+      '.git',
+      'dist',
+      'build',
+      'out',
+      'coverage',
+      '.next',
+      '.nuxt',
+      '.turbo',
+      '.ai-ide',
+      '.idea',
+      '.cache',
+    ]);
+    const files: Array<{ path: string; name: string }> = [];
+    const walk = async (dir: string, relativeDir: string) => {
+      if (files.length >= limit) return;
+      let entries;
+      try {
+        entries = await fs.readdir(dir, { withFileTypes: true });
+      } catch {
+        return;
+      }
+      for (const entry of entries) {
+        if (files.length >= limit) return;
+        if (entry.isSymbolicLink()) continue;
+        const relative = relativeDir ? `${relativeDir}/${entry.name}` : entry.name;
+        if (entry.isDirectory()) {
+          if (ignored.has(entry.name)) continue;
+          await walk(path.join(dir, entry.name), relative);
+        } else if (entry.isFile()) {
+          files.push({ path: relative, name: entry.name });
+        }
+      }
+    };
+    await walk(root, '');
+    return { files };
+  }
+
+  async writeFile(
+    ownerId: string,
+    projectId: string,
+    relativePath: string,
+    content: string,
+    options: { baseMtimeMs?: number; force?: boolean; create?: boolean } = {},
+  ) {
+    if (typeof content !== 'string') {
+      throw new BadRequestException('Содержимое файла должно быть строкой');
+    }
+    const project = await this.projects.findOne(ownerId, projectId);
+    const target = await this.resolveForWrite(project.path, relativePath);
+
+    let stat: import('fs').Stats | null = null;
+    try {
+      stat = await fs.stat(target.absolute);
+    } catch {
+      stat = null;
+    }
+    if (stat?.isDirectory()) {
+      throw new BadRequestException('Путь указывает на директорию, а не на файл');
+    }
+    if (!stat && options.create !== true) {
+      throw new NotFoundException('Файл не найден');
+    }
+    if (!stat) {
+      await fs.mkdir(path.dirname(target.absolute), { recursive: true });
+    }
+    if (
+      stat &&
+      !options.force &&
+      typeof options.baseMtimeMs === 'number' &&
+      Math.abs(stat.mtimeMs - options.baseMtimeMs) > 1
+    ) {
+      const bytesToRead = Math.min(stat.size, MAX_FILE_SIZE);
+      let currentContent: string | null = null;
+      if (bytesToRead > 0) {
+        const buffer = Buffer.alloc(bytesToRead);
+        const handle = await fs.open(target.absolute, 'r');
+        try {
+          const result = await handle.read(buffer, 0, bytesToRead, 0);
+          const chunk = buffer.subarray(0, result.bytesRead);
+          currentContent = isBinaryBuffer(chunk) ? null : chunk.toString('utf8');
+        } finally {
+          await handle.close();
+        }
+      }
+      throw new ConflictException({
+        message: 'Файл изменён на диске после открытия',
+        code: 'FILE_CONFLICT',
+        path: target.relative,
+        currentMtimeMs: stat.mtimeMs,
+        currentSize: stat.size,
+        currentContent,
+        truncated: stat.size > MAX_FILE_SIZE,
+      });
+    }
+
+    await fs.mkdir(path.dirname(target.absolute), { recursive: true });
+    const temp = `${target.absolute}.${process.pid}.${Date.now()}.tmp`;
+    try {
+      await fs.writeFile(temp, content, 'utf8');
+      await fs.rename(temp, target.absolute);
+    } catch (error) {
+      await fs.rm(temp, { force: true }).catch(() => undefined);
+      // Fallback для файловых систем, не поддерживающих atomic rename поверх файла.
+      await fs.writeFile(target.absolute, content, 'utf8');
+      void error;
+    }
+    const nextStat = await fs.stat(target.absolute);
+    return {
+      ok: true,
+      path: target.relative,
+      name: path.posix.basename(target.relative) || path.basename(target.absolute),
+      size: nextStat.size,
+      mtimeMs: nextStat.mtimeMs,
+    };
+  }
+
+  async fileOperation(
+    ownerId: string,
+    projectId: string,
+    operation: 'create' | 'rename' | 'delete',
+    relativePath: string,
+    options: { newPath?: string; content?: string; overwrite?: boolean } = {},
+  ) {
+    const project = await this.projects.findOne(ownerId, projectId);
+    if (operation === 'create') {
+      const target = await this.resolveForWrite(project.path, relativePath);
+      const exists = await fs
+        .stat(target.absolute)
+        .then(() => true)
+        .catch(() => false);
+      if (exists && !options.overwrite) {
+        throw new ConflictException({ message: 'Файл уже существует', code: 'FILE_EXISTS' });
+      }
+      await fs.mkdir(path.dirname(target.absolute), { recursive: true });
+      await fs.writeFile(target.absolute, options.content ?? '', 'utf8');
+      return { ok: true, operation, path: target.relative };
+    }
+    if (operation === 'rename') {
+      if (!options.newPath) throw new BadRequestException('Не указан новый путь');
+      const from = await this.resolveTarget(project.path, relativePath);
+      const to = await this.resolveForWrite(project.path, options.newPath);
+      const toExists = await fs
+        .stat(to.absolute)
+        .then(() => true)
+        .catch(() => false);
+      if (toExists && !options.overwrite) {
+        throw new ConflictException({ message: 'Целевой файл уже существует', code: 'FILE_EXISTS' });
+      }
+      await fs.mkdir(path.dirname(to.absolute), { recursive: true });
+      await fs.rename(from.absolute, to.absolute);
+      return { ok: true, operation, path: from.relative, newPath: to.relative };
+    }
+    if (operation === 'delete') {
+      if (!relativePath?.trim()) throw new BadRequestException('Не указан путь для удаления');
+      const target = await this.resolveTarget(project.path, relativePath);
+      const stat = await fs.lstat(target.absolute);
+      if (stat.isDirectory()) {
+        await fs.rm(target.absolute, { recursive: true, force: false });
+      } else {
+        await fs.unlink(target.absolute);
+      }
+      return { ok: true, operation, path: target.relative };
+    }
+    throw new BadRequestException('Неизвестная файловая операция');
   }
 }

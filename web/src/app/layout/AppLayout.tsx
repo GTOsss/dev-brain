@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
 import { Outlet, useNavigate } from 'react-router-dom';
-import { FolderTree, GitCommitHorizontal, LogOut, Settings, Sparkles } from 'lucide-react';
+import { FolderTree, GitCommitHorizontal, Globe2, LogOut, Settings, Sparkles } from 'lucide-react';
 import { useAuthStore } from '@/modules/auth';
 import {
   ProjectExplorer,
@@ -10,6 +10,11 @@ import {
 import { AiSessionsPanel, useSessionsStore } from '@/modules/sessions';
 import { CommitChangesPanel, useGitCommitStore } from '@/modules/git';
 import { useWorkspaceStore } from '@/modules/workspace';
+import {
+  EditorWorkspaceBridge,
+  LanguageSettingsDialog,
+  useLanguageSettingsDialogStore,
+} from '@/modules/editor';
 
 export function AppLayout() {
   const user = useAuthStore((s) => s.user);
@@ -19,6 +24,7 @@ export function AppLayout() {
   const activeProjectId = useProjectsStore((s) => s.activeProjectId);
   const sessionsCount = useSessionsStore((s) => s.sessions.length);
   const { activePanel, sidebarVisible, togglePanel } = useWorkspaceStore();
+  const toggleLanguageSettings = useLanguageSettingsDialogStore((s) => s.toggle);
   const commitModeOpen = activePanel === 'commit' && sidebarVisible;
   const commitModeChangeCount = useGitCommitStore((s) =>
     commitModeOpen && s.status?.isGitRepository ? s.status.entries.length : null,
@@ -145,6 +151,8 @@ export function AppLayout() {
 
   return (
     <div className="flex h-full overflow-hidden bg-[#1e1f22] text-slate-200">
+      <EditorWorkspaceBridge />
+      <LanguageSettingsDialog />
       <nav className="flex w-12 shrink-0 flex-col items-center gap-1 border-r border-black/40 bg-[#2b2d30] py-2">
         <button
           type="button"
@@ -215,6 +223,16 @@ export function AppLayout() {
         </button>
 
         <div className="mt-auto flex flex-col items-center gap-1">
+          <button
+            type="button"
+            title="Языки и языковые серверы"
+            aria-label="Языки"
+            disabled={!activeProjectId}
+            onClick={toggleLanguageSettings}
+            className="flex h-10 w-10 items-center justify-center rounded-lg text-slate-400 transition hover:bg-white/5 hover:text-slate-100 disabled:cursor-default disabled:opacity-40"
+          >
+            <Globe2 size={18} />
+          </button>
           {user?.role === 'admin' && (
             <button
               type="button"

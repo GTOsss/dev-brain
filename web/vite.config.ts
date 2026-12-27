@@ -12,6 +12,16 @@ const apiTarget = (
 
 export default defineConfig({
   plugins: [react(), tailwindcss()],
+  optimizeDeps: {
+    // Workspace-пакет отдаёт ESM-обёртку над CJS: без предсборки Vite
+    // раздаёт index.cjs как есть, и импорт default в index.mjs падает.
+    include: ['@ai-ide/language-core'],
+  },
+  build: {
+    commonjsOptions: {
+      include: [/node_modules/, /packages[\\/]language-core/],
+    },
+  },
   resolve: {
     alias: {
       '@': fileURLToPath(new URL('./src', import.meta.url)),
@@ -27,6 +37,11 @@ export default defineConfig({
         changeOrigin: true,
       },
       '/socket.io': {
+        target: apiTarget,
+        ws: true,
+        changeOrigin: true,
+      },
+      '/ws': {
         target: apiTarget,
         ws: true,
         changeOrigin: true,

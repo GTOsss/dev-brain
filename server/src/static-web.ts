@@ -13,7 +13,7 @@ export function startWebServer(webPort: number, apiPort: number) {
   const indexPath = path.join(distDir, 'index.html');
 
   app.use(
-    ['/api', '/socket.io'],
+    ['/api', '/socket.io', '/ws'],
     createProxyMiddleware({
       target: `http://127.0.0.1:${apiPort}`,
       changeOrigin: true,

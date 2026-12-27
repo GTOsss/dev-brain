@@ -598,6 +598,56 @@ export class ProjectGitService {
     };
   }
 
+  async getFileDiffContents(
+    ownerId: string,
+    projectId: string,
+    rawPath: string,
+  ) {
+    const relativePath = normalizeRelativePath(rawPath);
+    const project = await this.projects.findOne(ownerId, projectId);
+    const status = await this.runCommitStatus(project.path);
+    if (!status.isGitRepository) {
+      throw new BadRequestException('Проект не является Git-репозиторием');
+    }
+    const entry = status.entries.find((item) => item.path === relativePath);
+    if (!entry) {
+      throw new NotFoundException('Файл не найден среди изменений Git');
+    }
+    const hasHead = await hasHeadCommit(project.path);
+    let oldContent = '';
+    if (hasHead) {
+      const oldPath = entry.oldPath ?? entry.path;
+      try {
+        oldContent = await execGit(
+          ['-c', 'core.quotePath=false', 'show', `HEAD:${oldPath}`],
+          project.path,
+        );
+      } catch {
+        oldContent = '';
+      }
+    }
+    let newContent = '';
+    try {
+      const absolute = path.resolve(project.path, entry.path);
+      const relativeCheck = path.relative(path.resolve(project.path), absolute);
+      if (!relativeCheck.startsWith('..') && !path.isAbsolute(relativeCheck)) {
+        newContent = await fs.readFile(absolute, 'utf8');
+      }
+    } catch {
+      newContent = '';
+    }
+    const binary =
+      oldContent.includes('\u0000') || newContent.includes('\u0000');
+    return {
+      path: entry.path,
+      oldPath: entry.oldPath,
+      status: entry.status,
+      binary,
+      oldContent: binary ? '' : oldContent,
+      newContent: binary ? '' : newContent,
+    };
+  }
+
   async commit(
     ownerId: string,
     projectId: string,

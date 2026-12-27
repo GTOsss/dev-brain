@@ -106,5 +106,18 @@ ai-ide/
 
 Следующие этапы:
 
-- редактирование и сохранение файлов в редакторе кода;
 - предпросмотр изменённых файлов прямо из сообщения ассистента.
+
+## Языковой интеллект
+
+Текстовые файлы открываются в редакторе Monaco с вкладками, сохранением, обработкой внешних изменений и конфликтов. Языковая поддержка полностью декларативная и описана в `docs/language-packs.md`:
+
+- **встроенные паки** (`language-packs/`): `js-ts` (JS/TS/JSX/TSX + `vtsls`), `json` (JSON/JSONC на `vscode-json-languageservice` со схемами), `markdown` (на `vscode-markdown-languageservice`); пользовательские паки ставятся в `DATA_DIR/language-packs`;
+- **TextMate-подсветка** в Web Worker (`vscode-textmate` + `vscode-oniguruma`), semantic tokens поверх неё;
+- **LSP-шлюз** `/ws/languages?ticket=...`: одноразовый тикет через `POST /api/projects/:id/language-session`, агрегация провайдеров, маршрутизация по `languageId`, зеркало документов, `workspace/applyEdit`, файловый watcher → `workspace/didChangeWatchedFiles`;
+- **клиент LSP** и Monaco-провайдеры: completion (с resolve и auto-import), hover, signature help, definition/implementation/type definition, references, rename, code actions, formatting, semantic tokens, inlay hints, code lens, folding, selection range, linked editing, document links, outline/breadcrumbs, workspace symbols (`Ctrl+T`), панель проблем, quick open (`Ctrl+P`), конфликты буферов и внешних изменений;
+- **AI-интеграция**: `LanguageIntelligenceService` и REST `/api/projects/:id/intelligence/{diagnostics,outline,symbols,hover,references,definition}` (видят несохранённые буферы активной сессии);
+- **управление языками** в UI (кнопка Globe в левой панели): паки, установка из папки/zip, удаление, матрица возможностей, статусы серверов, `files.associations`, установка известных серверов в `DATA_DIR/language-servers`;
+- **baseline**: `web-tree-sitter` на сервере даёт outline/folding/selectionRange для языков без LSP.
+
+Документация: `docs/language-packs.md`. Ручной чек-лист приёмки: `docs/qa-language-ts.md`.

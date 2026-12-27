@@ -1,0 +1,46 @@
+{
+  "id": "json",
+  "name": "JSON и JSONC",
+  "version": "1.0.0",
+  "description": "Подсветка и встроенный провайдер vscode-json-languageservice: схемы, валидация, автодополнение, символы, ссылки",
+  "engine": ">=1.0.0",
+  "languages": [
+    {
+      "id": "json",
+      "aliases": ["JSON", "json"],
+      "extensions": [".json", ".bowerrc", ".jscsrc", ".webmanifest", ".js.map", ".css.map", ".ts.map", ".har", ".jslintrc", ".jsonld", ".geojson", ".ipynb", ".vuerc"],
+      "filenames": ["composer.lock", ".watchmanconfig"],
+      "mimetypes": ["application/json", "application/manifest+json"],
+      "configuration": "language-configuration.json",
+      "grammar": "syntaxes/JSON.tmLanguage.json",
+      "comments": { "lineComment": "//", "blockComment": ["/*", "*/"] }
+    },
+    {
+      "id": "jsonc",
+      "aliases": ["JSON with Comments"],
+      "extensions": [".jsonc", ".eslintrc", ".eslintrc.json", ".jsfmtrc", ".jshintrc", ".swcrc", ".hintrc", ".babelrc", ".toolset.jsonc", ".tsbuildinfo"],
+      "filenames": ["tsconfig.json", "jsconfig.json", "babel.config.json", "bun.lock", ".babelrc.json", ".ember-cli", "typedoc.json"],
+      "filenamePatterns": ["tsconfig.*.json", "jsconfig.*.json", "tsconfig-*.json", "jsconfig-*.json"],
+      "configuration": "language-configuration.json",
+      "grammar": "syntaxes/JSONC.tmLanguage.json",
+      "comments": { "lineComment": "//", "blockComment": ["/*", "*/"] }
+    }
+  ],
+  "grammars": [
+    { "language": "json", "scopeName": "source.json", "path": "syntaxes/JSON.tmLanguage.json" },
+    { "language": "jsonc", "scopeName": "source.json.comments", "path": "syntaxes/JSONC.tmLanguage.json" }
+  ],
+  "servers": [
+    {
+      "id": "json-builtin",
+      "name": "JSON Language Service",
+      "provider": "json",
+      "languages": ["json", "jsonc"],
+      "command": "builtin",
+      "capabilities": [
+        "diagnostics", "completion", "hover", "symbols", "folding",
+        "selectionRange", "formatting", "documentLinks"
+      ]
+    }
+  ]
+}

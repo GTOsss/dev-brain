@@ -1,0 +1,10 @@
+export { EditorArea } from './components/EditorArea';
+export { EditorWorkspaceBridge } from './components/EditorWorkspaceBridge';
+export { LanguageSettingsDialog } from './components/LanguageSettingsDialog';
+export { useLanguageSettingsDialogStore } from './languages/languageSettingsStore';
+export { useEditorStore } from './store';
+export { useProblemsStore } from './problems/store';
+export { useLanguageRegistryStore } from './languages/languageRegistryStore';
+export { languageRuntime } from './languages/languageRuntime';
+export { documentService } from './documents/documentService';
+export { editorModelService } from './monaco/modelService';
