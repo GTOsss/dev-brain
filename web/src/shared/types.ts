@@ -31,6 +31,108 @@ export interface Project {
   updatedAt: string;
 }
 
+export interface ProjectEntry {
+  name: string;
+  path: string;
+  type: 'directory' | 'file';
+}
+
+export interface ProjectDirectoryListing {
+  path: string;
+  entries: ProjectEntry[];
+}
+
+export interface ProjectFileContent {
+  path: string;
+  name: string;
+  size: number;
+  content: string | null;
+  binary: boolean;
+  truncated: boolean;
+  mtimeMs: number;
+}
+
+export type GitFileStatus =
+  | 'modified'
+  | 'added'
+  | 'deleted'
+  | 'ignored'
+  | 'conflict'
+  | 'renamed';
+
+export interface ProjectGitStatusEntry {
+  path: string;
+  status: GitFileStatus;
+}
+
+export interface ProjectGitStatus {
+  isGitRepository: boolean;
+  entries: ProjectGitStatusEntry[];
+}
+
+export interface ProjectGitChangeEntry extends ProjectGitStatusEntry {
+  oldPath?: string;
+  indexStatus: string;
+  worktreeStatus: string;
+  staged: boolean;
+  unstaged: boolean;
+  untracked: boolean;
+  conflicted: boolean;
+}
+
+export interface ProjectGitCommitStatus {
+  isGitRepository: boolean;
+  branch: string | null;
+  detached: boolean;
+  upstream: string | null;
+  ahead: number;
+  behind: number;
+  entries: ProjectGitChangeEntry[];
+  lastCommitMessage: string | null;
+  recentMessages: string[];
+}
+
+export interface GitDiffLine {
+  type: 'context' | 'add' | 'del';
+  content: string;
+  oldLine: number | null;
+  newLine: number | null;
+}
+
+export interface GitDiffHunk {
+  header: string;
+  oldStart: number;
+  newStart: number;
+  lines: GitDiffLine[];
+}
+
+export interface ProjectGitFileDiff {
+  path: string;
+  oldPath?: string;
+  status: GitFileStatus;
+  binary: boolean;
+  truncated: boolean;
+  additions: number;
+  deletions: number;
+  hunks: GitDiffHunk[];
+  notice: string | null;
+}
+
+export interface GitCommitResult {
+  ok: boolean;
+  hash: string;
+  subject: string;
+  pushed?: boolean;
+  pushError?: string;
+  status: ProjectGitCommitStatus;
+}
+
+export interface GitRollbackResult {
+  ok: boolean;
+  rolledBack: string[];
+  status: ProjectGitCommitStatus;
+}
+
 export interface Session {
   id: string;
   title: string;

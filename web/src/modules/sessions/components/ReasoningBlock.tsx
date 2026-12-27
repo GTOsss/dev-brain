@@ -1,44 +1,67 @@
 import { useEffect, useRef, useState } from 'react';
 import { Brain, ChevronRight } from 'lucide-react';
+import { useWorkspaceStore } from '@/modules/workspace/store';
 
 interface ReasoningBlockProps {
   content: string;
   streaming?: boolean;
 }
 
+/**
+ * Запоминаем раскрытые блоки рассуждений в памяти вкладки, чтобы они не
+ * сворачивались при переходе харнесса к следующим операциям и при замене
+ * live-сообщения финальным.
+ */
+const expandedReasoning = new Set<string>();
+
+function reasoningKey(content: string): string {
+  const normalized = content.trim();
+  let hash = 5381;
+  for (let i = 0; i < normalized.length; i += 1) {
+    hash = ((hash << 5) + hash) ^ normalized.charCodeAt(i);
+  }
+  return `${normalized.length}:${(hash >>> 0).toString(36)}`;
+}
+
 export function ReasoningBlock({ content, streaming = false }: ReasoningBlockProps) {
-  const [open, setOpen] = useState(false);
+  const key = reasoningKey(content);
+  const [open, setOpen] = useState(() => streaming || expandedReasoning.has(key));
   const bodyRef = useRef<HTMLDivElement>(null);
+  const wasStreamingRef = useRef(streaming);
+  const autoScroll = useWorkspaceStore((s) => s.autoScroll);
 
   useEffect(() => {
-    if (!streaming) return;
+    if (!streaming || !autoScroll || !open) return;
     const body = bodyRef.current;
     if (body) body.scrollTop = body.scrollHeight;
-  }, [content, streaming]);
+  }, [content, streaming, autoScroll, open]);
+
+  useEffect(() => {
+    if (wasStreamingRef.current && !streaming) {
+      if (open) expandedReasoning.add(reasoningKey(content));
+      else expandedReasoning.delete(reasoningKey(content));
+    }
+    wasStreamingRef.current = streaming;
+  }, [streaming, open, content]);
 
   if (!content.trim()) return null;
 
-  if (streaming) {
-    return (
-      <div className="overflow-hidden rounded-lg border border-violet-500/30 bg-violet-950/20">
-        <div className="flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] font-semibold uppercase tracking-wide text-violet-300">
-          <Brain size={12} className="shrink-0" />
-          <span>Рассуждения модели…</span>
-        </div>
-        <div
-          ref={bodyRef}
-          className="max-h-72 overflow-auto border-t border-violet-500/20 bg-black/20 px-3 py-2 text-sm leading-relaxed text-slate-300 whitespace-pre-wrap break-words"
-        >
-          {content}
-        </div>
-      </div>
-    );
-  }
+  // Сервер вставляет '\n\n' как разделитель перед новыми частями рассуждений.
+  // В UI убираем ведущие пустые строки, не меняя исходные данные.
+  const displayContent = content.replace(/^(?:\r?\n)+/, '');
+
+  const handleToggle = (nextOpen: boolean) => {
+    setOpen(nextOpen);
+    if (!streaming) {
+      if (nextOpen) expandedReasoning.add(reasoningKey(content));
+      else expandedReasoning.delete(reasoningKey(content));
+    }
+  };
 
   return (
     <details
       open={open}
-      onToggle={(event) => setOpen(event.currentTarget.open)}
+      onToggle={(event) => handleToggle(event.currentTarget.open)}
       className="group overflow-hidden rounded-lg border border-violet-500/30 bg-violet-950/20"
     >
       <summary className="flex cursor-pointer list-none items-center gap-1.5 px-2.5 py-1.5 text-[11px] font-semibold uppercase tracking-wide text-violet-300 transition hover:bg-violet-500/10">
@@ -47,10 +70,13 @@ export function ReasoningBlock({ content, streaming = false }: ReasoningBlockPro
           className="shrink-0 text-violet-400 transition-transform group-open:rotate-90"
         />
         <Brain size={12} className="shrink-0" />
-        <span>Рассуждения модели</span>
+        <span>{streaming ? 'Рассуждения модели…' : 'Рассуждения модели'}</span>
       </summary>
-      <div className="max-h-72 overflow-auto border-t border-violet-500/20 bg-black/20 px-3 py-2 text-sm leading-relaxed text-slate-300 whitespace-pre-wrap break-words">
-        {content}
+      <div
+        ref={bodyRef}
+        className="max-h-72 overflow-auto border-t border-violet-500/20 bg-black/20 px-3 py-2 text-sm leading-relaxed text-slate-300 whitespace-pre-wrap break-words"
+      >
+        {displayContent}
       </div>
     </details>
   );

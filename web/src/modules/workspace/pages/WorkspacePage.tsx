@@ -1,10 +1,15 @@
 import { useEffect, useRef, useState } from 'react';
 import { Check, FileCode2, FolderOpen, MessageSquare, Settings, Sparkles } from 'lucide-react';
 import { useAuthStore } from '@/modules/auth';
-import { useProjectsStore } from '@/modules/projects';
+import {
+  ProjectFileViewer,
+  useFileTreeStore,
+  useProjectsStore,
+} from '@/modules/projects';
 import { useSessionsStore } from '@/modules/sessions';
 import { SessionComposer } from '@/modules/sessions/components/SessionComposer';
 import { SessionMessageList } from '@/modules/sessions/components/SessionMessageList';
+import { CommitMainView } from '@/modules/git';
 import { useWorkspaceStore } from '@/modules/workspace/store';
 
 export function WorkspacePage() {
@@ -31,6 +36,11 @@ export function WorkspacePage() {
   } = useSessionsStore();
   const setPanel = useWorkspaceStore((s) => s.setPanel);
   const activePanel = useWorkspaceStore((s) => s.activePanel);
+  const sidebarVisible = useWorkspaceStore((s) => s.sidebarVisible);
+  const autoScroll = useWorkspaceStore((s) => s.autoScroll);
+  const toggleAutoScroll = useWorkspaceStore((s) => s.toggleAutoScroll);
+  const commitModeOpen = activePanel === 'commit' && sidebarVisible;
+  const openedFilePath = useFileTreeStore((s) => s.openedFilePath);
   const [picking, setPicking] = useState(false);
   const [presetMenuOpen, setPresetMenuOpen] = useState(false);
   const presetMenuRef = useRef<HTMLDivElement | null>(null);
@@ -132,8 +142,16 @@ export function WorkspacePage() {
     );
   }
 
+  if (commitModeOpen) {
+    return <CommitMainView />;
+  }
+
   // Пока открыт обзор проекта (панель «Проект», Alt+1), чат AI-сессии не показываем.
   if (!activeSession || activePanel !== 'ai') {
+    if (activePanel === 'explorer' && openedFilePath) {
+      return <ProjectFileViewer />;
+    }
+
     return (
       <div className="flex h-full items-center justify-center overflow-y-auto bg-[#1e1f22] p-6">
         <div className="w-full max-w-lg text-center">
@@ -144,7 +162,7 @@ export function WorkspacePage() {
           <p className="mt-1 break-all text-xs text-slate-500">{activeProject.path}</p>
           <p className="mt-4 text-sm leading-relaxed text-slate-400">
             {activePanel !== 'ai'
-              ? 'Обзор проекта. Чтобы открыть чат с OpenCode harness, переключитесь на панель «AI-сессии» (Alt+2).'
+              ? 'Выберите файл в дереве проекта слева, чтобы открыть его. Чтобы перейти к чату с OpenCode harness, нажмите Alt+2.'
               : 'Проект открыт. Создайте AI-сессию в панели «AI-сессии» (Alt+2), чтобы начать работу с OpenCode harness.'}
           </p>
           <button
@@ -177,71 +195,107 @@ export function WorkspacePage() {
           <span className="truncate text-xs text-slate-500">{activeProject.name}</span>
         </div>
 
-        <div className="relative shrink-0" ref={presetMenuRef}>
+        <div className="flex shrink-0 items-center gap-2">
           <button
             type="button"
-            title="Пресет harness"
-            aria-label="Пресет harness"
-            aria-expanded={presetMenuOpen}
-            onClick={() => setPresetMenuOpen((open) => !open)}
+            role="switch"
+            aria-checked={autoScroll}
+            title={
+              autoScroll
+                ? 'Автопрокрутка вкл. Нажмите, чтобы отключить'
+                : 'Автопрокрутка выкл. Нажмите, чтобы включить'
+            }
+            onClick={toggleAutoScroll}
             className={`flex items-center gap-1.5 rounded-md border px-2 py-1 text-xs transition ${
-              presetMenuOpen
+              autoScroll
                 ? 'border-blue-500/50 bg-blue-600/20 text-blue-300'
                 : 'border-slate-700 bg-[#1e1f22] text-slate-400 hover:border-slate-600 hover:text-slate-200'
             }`}
           >
-            <Settings size={13} />
-            <span className="max-w-[180px] truncate">{activePreset?.name || 'Пресет harness'}</span>
+            <span
+              className={`relative inline-flex h-3.5 w-6 shrink-0 items-center rounded-full transition-colors ${
+                autoScroll ? 'bg-blue-500' : 'bg-slate-600'
+              }`}
+            >
+              <span
+                className={`absolute h-2.5 w-2.5 rounded-full bg-white shadow transition-transform ${
+                  autoScroll ? 'translate-x-[13px]' : 'translate-x-[3px]'
+                }`}
+              />
+            </span>
+            <span>Автопрокрутка</span>
           </button>
 
-          {presetMenuOpen && (
-            <div className="absolute right-0 top-full z-20 mt-1.5 w-72 rounded-xl border border-slate-700 bg-[#2b2d30] p-2 shadow-xl">
-              <div className="px-2 pb-1.5 pt-1 text-xs font-semibold text-slate-400">
-                Пресет harness
-              </div>
-              <div className="flex flex-col gap-1">
-                {harnessPresets.map((preset) => {
-                  const selected = preset.id === activePresetId;
-                  return (
-                    <button
-                      key={preset.id}
-                      type="button"
-                      onClick={() => {
-                        void setHarnessPreset(preset.id);
-                        setPresetMenuOpen(false);
-                      }}
-                      className={`flex w-full items-start gap-2 rounded-lg px-2 py-2 text-left text-xs transition ${
-                        selected
-                          ? 'bg-blue-600/20 text-blue-200'
-                          : 'text-slate-300 hover:bg-white/5'
-                      }`}
-                    >
-                      <span className="mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center">
-                        {selected && <Check size={13} />}
-                      </span>
-                      <span className="min-w-0 flex-1">
-                        <span className="block font-semibold">{preset.name}</span>
-                        {preset.description && (
-                          <span className="mt-0.5 block text-slate-400">{preset.description}</span>
-                        )}
-                        <span className="mt-0.5 block truncate font-mono text-[10px] text-slate-500">
-                          {preset.model}
+          <div className="relative" ref={presetMenuRef}>
+            <button
+              type="button"
+              title="Пресет harness"
+              aria-label="Пресет harness"
+              aria-expanded={presetMenuOpen}
+              onClick={() => setPresetMenuOpen((open) => !open)}
+              className={`flex items-center gap-1.5 rounded-md border px-2 py-1 text-xs transition ${
+                presetMenuOpen
+                  ? 'border-blue-500/50 bg-blue-600/20 text-blue-300'
+                  : 'border-slate-700 bg-[#1e1f22] text-slate-400 hover:border-slate-600 hover:text-slate-200'
+              }`}
+            >
+              <Settings size={13} />
+              <span className="max-w-[180px] truncate">
+                {activePreset?.name || 'Пресет harness'}
+              </span>
+            </button>
+
+            {presetMenuOpen && (
+              <div className="absolute right-0 top-full z-20 mt-1.5 w-72 rounded-xl border border-slate-700 bg-[#2b2d30] p-2 shadow-xl">
+                <div className="px-2 pb-1.5 pt-1 text-xs font-semibold text-slate-400">
+                  Пресет harness
+                </div>
+                <div className="flex flex-col gap-1">
+                  {harnessPresets.map((preset) => {
+                    const selected = preset.id === activePresetId;
+                    return (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        onClick={() => {
+                          void setHarnessPreset(preset.id);
+                          setPresetMenuOpen(false);
+                        }}
+                        className={`flex w-full items-start gap-2 rounded-lg px-2 py-2 text-left text-xs transition ${
+                          selected
+                            ? 'bg-blue-600/20 text-blue-200'
+                            : 'text-slate-300 hover:bg-white/5'
+                        }`}
+                      >
+                        <span className="mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center">
+                          {selected && <Check size={13} />}
                         </span>
-                      </span>
-                    </button>
-                  );
-                })}
-                {harnessPresets.length === 0 && (
-                  <div className="px-2 py-1.5 text-xs text-slate-500">Пресеты не найдены</div>
+                        <span className="min-w-0 flex-1">
+                          <span className="block font-semibold">{preset.name}</span>
+                          {preset.description && (
+                            <span className="mt-0.5 block text-slate-400">
+                              {preset.description}
+                            </span>
+                          )}
+                          <span className="mt-0.5 block truncate font-mono text-[10px] text-slate-500">
+                            {preset.model}
+                          </span>
+                        </span>
+                      </button>
+                    );
+                  })}
+                  {harnessPresets.length === 0 && (
+                    <div className="px-2 py-1.5 text-xs text-slate-500">Пресеты не найдены</div>
+                  )}
+                </div>
+                {activePreset && (
+                  <div className="mt-1 border-t border-slate-700/60 px-2 pt-1.5 text-[11px] text-slate-500">
+                    Активный пресет: {activePreset.name}
+                  </div>
                 )}
               </div>
-              {activePreset && (
-                <div className="mt-1 border-t border-slate-700/60 px-2 pt-1.5 text-[11px] text-slate-500">
-                  Активный пресет: {activePreset.name}
-                </div>
-              )}
-            </div>
-          )}
+            )}
+          </div>
         </div>
       </div>
 

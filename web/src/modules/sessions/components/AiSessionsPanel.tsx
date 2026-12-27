@@ -13,7 +13,7 @@ export function AiSessionsPanel() {
         <span>AI-сессии</span>
         <button
           type="button"
-          title="Новая AI-сессия"
+          title="Новая AI-сессия (Ctrl+Alt+N)"
           disabled={!activeProjectId || loading}
           onClick={() => activeProjectId && void create(activeProjectId)}
           className="rounded p-1 text-slate-300 transition hover:bg-white/10 hover:text-white disabled:cursor-default disabled:opacity-40"

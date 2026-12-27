@@ -1,3 +1,4 @@
+import { OnModuleInit } from '@nestjs/common';
 import {
   ConnectedSocket,
   MessageBody,
@@ -10,13 +11,15 @@ import { JwtService } from '@nestjs/jwt';
 import { randomUUID } from 'crypto';
 import { Server, Socket } from 'socket.io';
 import { SessionsService } from './sessions.service';
-import { OpencodeService } from '../opencode/opencode.service';
+import { HarnessRunnerService } from '../opencode/harness-runner.service';
 import { HarnessPresetsService } from '../harness/harness-presets.service';
 import { MessageRole } from '../entities/message.entity';
 import { JwtUser } from '../auth/jwt-user';
+import type { HarnessJob } from '../opencode/harness-runner.types';
 import type {
   MessageMeta,
   OpencodeAction,
+  OpencodeEvent,
   OpencodeTimelineSegment,
 } from '../opencode/opencode.types';
 
@@ -30,6 +33,16 @@ interface LiveSessionState {
   status: string | null;
   actions: OpencodeAction[];
   timeline: OpencodeTimelineSegment[];
+}
+
+function createLiveState(): LiveSessionState {
+  return {
+    text: '',
+    reasoning: '',
+    status: null,
+    actions: [],
+    timeline: [],
+  };
 }
 
 function appendLiveSegment(
@@ -52,9 +65,13 @@ function appendLiveSegment(
  * `session:state` при подключении/переподключении отдаёт накопленные
  * рассуждения, текст, статус, действия и хронологию, чтобы UI мог
  * восстановиться без потери уже полученных данных.
+ *
+ * Запуск OpenCode вынесен в detached-процесс (HarnessRunnerService), поэтому
+ * перезапуск NestJS-сервера не прерывает генерацию: при старте gateway
+ * подхватывает незавершённые прогоны и продолжает их вести.
  */
 @WebSocketGateway({ cors: { origin: true, credentials: true } })
-export class SessionsGateway implements OnGatewayConnection {
+export class SessionsGateway implements OnGatewayConnection, OnModuleInit {
   @WebSocketServer()
   server: Server;
 
@@ -64,9 +81,22 @@ export class SessionsGateway implements OnGatewayConnection {
   constructor(
     private readonly jwt: JwtService,
     private readonly sessions: SessionsService,
-    private readonly opencode: OpencodeService,
+    private readonly harnessRuns: HarnessRunnerService,
     private readonly harnessPresets: HarnessPresetsService,
   ) {}
+
+  async onModuleInit() {
+    let pending: string[] = [];
+    try {
+      pending = await this.harnessRuns.listPendingSessions();
+    } catch {
+      pending = [];
+    }
+    for (const sessionId of pending) {
+      if (this.activeSessions.has(sessionId)) continue;
+      this.resumeRun(sessionId);
+    }
+  }
 
   async handleConnection(client: AuthenticatedSocket) {
     const token: string | undefined = client.handshake.auth?.token;
@@ -156,13 +186,7 @@ export class SessionsGateway implements OnGatewayConnection {
 
     this.activeSessions.add(sessionId);
     const room = `session:${sessionId}`;
-    const live: LiveSessionState = {
-      text: '',
-      reasoning: '',
-      status: null,
-      actions: [],
-      timeline: [],
-    };
+    const live = createLiveState();
     this.liveSessions.set(sessionId, live);
 
     try {
@@ -186,11 +210,6 @@ export class SessionsGateway implements OnGatewayConnection {
       }
 
       try {
-        let full = '';
-        let actions: OpencodeAction[] = [];
-        let meta: MessageMeta | null = null;
-        const assistantMessageId = randomUUID();
-
         // Если у сессии ещё нет сессии OpenCode, передаём последние сообщения как контекст.
         let opencodePrompt = content;
         if (!session.opencodeSessionId) {
@@ -210,80 +229,16 @@ export class SessionsGateway implements OnGatewayConnection {
 
         const preset = this.harnessPresets.findPreset(session.harnessPresetId) ?? null;
         const model = await this.harnessPresets.resolveModel(preset);
-        const result = await this.opencode.run(project.path, opencodePrompt, {
-          sessionId: session.opencodeSessionId,
-          model,
-          onSessionId: (opencodeSessionId) => {
-            void this.sessions
-              .setOpencodeSession(sessionId, opencodeSessionId)
-              .catch(() => undefined);
-          },
-          onEvent: (event) => {
-            if (event.type === 'delta') {
-              live.text += event.content;
-              appendLiveSegment(live.timeline, 'text', event.content);
-              this.server.to(room).emit('message:delta', {
-                sessionId,
-                delta: event.content,
-              });
-            } else if (event.type === 'reasoning') {
-              live.reasoning += event.content;
-              appendLiveSegment(live.timeline, 'reasoning', event.content);
-              this.server.to(room).emit('message:reasoning', {
-                sessionId,
-                delta: event.content,
-              });
-            } else if (event.type === 'status') {
-              live.status = event.content || null;
-              this.server.to(room).emit('message:status', {
-                sessionId,
-                status: event.content,
-              });
-            } else if (event.type === 'tool') {
-              const index = live.actions.findIndex((action) => action.id === event.action.id);
-              if (index === -1) {
-                live.actions.push(event.action);
-                live.timeline.push({ type: 'action', actionId: event.action.id });
-              } else {
-                live.actions[index] = event.action;
-              }
-              this.server.to(room).emit('tool:event', {
-                sessionId,
-                type: 'tool',
-                content: event.content,
-                action: event.action,
-              });
-            } else if (event.type === 'error') {
-              this.server.to(room).emit('tool:event', {
-                sessionId,
-                type: 'error',
-                content: event.content,
-              });
-            }
-          },
-        });
-
-        full = result.text;
-        actions = result.actions;
-        meta = {
-          sessionId: result.sessionId,
-          usage: result.usage,
-          steps: result.steps,
-          reasoning: result.reasoning || null,
-          timeline: result.timeline.length > 0 ? result.timeline : null,
-          files: result.files.length > 0 ? result.files : null,
-        };
-        if (result.error && !full) {
-          full = `Ошибка OpenCode: ${result.error}`;
-        }
-
-        const assistantMessage = await this.sessions.addMessage(
+        const assistantMessageId = randomUUID();
+        const job = await this.harnessRuns.startRun({
           sessionId,
-          MessageRole.ASSISTANT,
-          full || 'Пустой ответ',
-          { id: assistantMessageId, actions, meta },
-        );
-        this.server.to(room).emit('message:done', assistantMessage);
+          assistantMessageId,
+          projectPath: project.path,
+          prompt: opencodePrompt,
+          opencodeSessionId: session.opencodeSessionId,
+          model: model ?? null,
+        });
+        await this.consumeRun(job, live);
       } catch (error) {
         const text = `Ошибка при обращении к OpenCode: ${error instanceof Error ? error.message : String(error)}`;
         const assistantMessage = await this.sessions.addMessage(
@@ -297,5 +252,140 @@ export class SessionsGateway implements OnGatewayConnection {
       this.activeSessions.delete(sessionId);
       this.liveSessions.delete(sessionId);
     }
+  }
+
+  /** Подхватывает прогон, оставшийся на диске после перезапуска сервера. */
+  private resumeRun(sessionId: string) {
+    const live = createLiveState();
+    this.activeSessions.add(sessionId);
+    this.liveSessions.set(sessionId, live);
+
+    void (async () => {
+      try {
+        const job = await this.harnessRuns.getJob(sessionId);
+        const session = await this.sessions.findById(sessionId);
+        if (!job || !session) {
+          await this.harnessRuns.cleanupRun(sessionId);
+          return;
+        }
+        await this.consumeRun(job, live);
+      } catch {
+        // Если не удалось сохранить результат, каталог прогона остаётся для
+        // повторной попытки при следующем старте сервера.
+      } finally {
+        this.activeSessions.delete(sessionId);
+        this.liveSessions.delete(sessionId);
+      }
+    })();
+  }
+
+  /** Следит за detached-прогоном, транслирует события в UI и сохраняет ответ. */
+  private async consumeRun(job: HarnessJob, live: LiveSessionState): Promise<void> {
+    const sessionId = job.sessionId;
+    const room = `session:${sessionId}`;
+
+    const result = await this.harnessRuns.followRun(sessionId, {
+      onSessionId: (opencodeSessionId) => {
+        void this.sessions
+          .setOpencodeSession(sessionId, opencodeSessionId)
+          .catch(() => undefined);
+      },
+      onEvent: (event) => this.applyLiveEvent(sessionId, live, event),
+    });
+
+    let full = result?.text ?? live.text;
+    const actions = result?.actions ?? live.actions;
+
+    if (!result) {
+      const message = 'Процесс OpenCode завершился неожиданно';
+      this.emitToRoom(room, 'tool:event', {
+        sessionId,
+        type: 'error',
+        content: message,
+      });
+      if (!full) full = `Ошибка OpenCode: ${message}`;
+    }
+
+    const meta: MessageMeta = result
+      ? {
+          sessionId: result.sessionId,
+          usage: result.usage,
+          steps: result.steps,
+          reasoning: result.reasoning || null,
+          timeline: result.timeline.length > 0 ? result.timeline : null,
+          files: result.files.length > 0 ? result.files : null,
+        }
+      : {
+          timeline: live.timeline.length > 0 ? live.timeline : null,
+        };
+
+    if (result?.error && !full) {
+      full = `Ошибка OpenCode: ${result.error}`;
+    }
+
+    // Идемпотентность: если сообщение уже успели записать до падения
+    // сервера, повторно его не создаём (id выделен заранее в job.json).
+    let assistantMessage = await this.sessions.findMessageById(job.assistantMessageId);
+    if (!assistantMessage) {
+      assistantMessage = await this.sessions.addMessage(
+        sessionId,
+        MessageRole.ASSISTANT,
+        full || 'Пустой ответ',
+        { id: job.assistantMessageId, actions, meta },
+      );
+    }
+    this.emitToRoom(room, 'message:done', assistantMessage);
+    await this.harnessRuns.cleanupRun(sessionId);
+  }
+
+  private applyLiveEvent(sessionId: string, live: LiveSessionState, event: OpencodeEvent) {
+    const room = `session:${sessionId}`;
+
+    if (event.type === 'delta') {
+      live.text += event.content;
+      appendLiveSegment(live.timeline, 'text', event.content);
+      this.emitToRoom(room, 'message:delta', {
+        sessionId,
+        delta: event.content,
+      });
+    } else if (event.type === 'reasoning') {
+      live.reasoning += event.content;
+      appendLiveSegment(live.timeline, 'reasoning', event.content);
+      this.emitToRoom(room, 'message:reasoning', {
+        sessionId,
+        delta: event.content,
+      });
+    } else if (event.type === 'status') {
+      live.status = event.content || null;
+      this.emitToRoom(room, 'message:status', {
+        sessionId,
+        status: event.content,
+      });
+    } else if (event.type === 'tool') {
+      const index = live.actions.findIndex((action) => action.id === event.action.id);
+      if (index === -1) {
+        live.actions.push(event.action);
+        live.timeline.push({ type: 'action', actionId: event.action.id });
+      } else {
+        live.actions[index] = event.action;
+      }
+      this.emitToRoom(room, 'tool:event', {
+        sessionId,
+        type: 'tool',
+        content: event.content,
+        action: event.action,
+      });
+    } else if (event.type === 'error') {
+      this.emitToRoom(room, 'tool:event', {
+        sessionId,
+        type: 'error',
+        content: event.content,
+      });
+    }
+  }
+
+  private emitToRoom(room: string, event: string, payload: unknown) {
+    if (!this.server) return;
+    this.server.to(room).emit(event, payload);
   }
 }

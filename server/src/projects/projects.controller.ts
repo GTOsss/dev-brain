@@ -7,6 +7,7 @@ import {
   Param,
   ParseUUIDPipe,
   Post,
+  Query,
   UseGuards,
 } from '@nestjs/common';
 import { AuthGuard } from '../auth/auth.guard';
@@ -14,7 +15,11 @@ import { CurrentUser } from '../auth/current-user.decorator';
 import { JwtUser } from '../auth/jwt-user';
 import { ProjectsService } from './projects.service';
 import { FolderPickerService } from './folder-picker.service';
+import { ProjectFilesService } from './project-files.service';
+import { ProjectGitService } from './project-git.service';
 import { CreateProjectDto } from './dto/create-project.dto';
+import { GitCommitDto } from './dto/git-commit.dto';
+import { GitRollbackDto } from './dto/git-rollback.dto';
 
 @Controller('projects')
 @UseGuards(AuthGuard)
@@ -22,6 +27,8 @@ export class ProjectsController {
   constructor(
     private readonly projects: ProjectsService,
     private readonly folderPicker: FolderPickerService,
+    private readonly projectFiles: ProjectFilesService,
+    private readonly projectGit: ProjectGitService,
   ) {}
 
   @Get()
@@ -39,6 +46,78 @@ export class ProjectsController {
   async pickFolder() {
     const path = await this.folderPicker.pickFolder();
     return { path };
+  }
+
+  @Get(':id/files')
+  listFiles(
+    @CurrentUser() user: JwtUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Query('path') relativePath?: string,
+  ) {
+    return this.projectFiles.listDirectory(user.id, id, relativePath ?? '');
+  }
+
+  @Get(':id/file')
+  readFile(
+    @CurrentUser() user: JwtUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Query('path') relativePath?: string,
+  ) {
+    return this.projectFiles.readFile(user.id, id, relativePath ?? '');
+  }
+
+  @Get(':id/git-status')
+  gitStatus(
+    @CurrentUser() user: JwtUser,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    return this.projectGit.getStatus(user.id, id);
+  }
+
+  @Get(':id/git-commit-status')
+  gitCommitStatus(
+    @CurrentUser() user: JwtUser,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    return this.projectGit.getCommitStatus(user.id, id);
+  }
+
+  @Get(':id/git-diff')
+  gitDiff(
+    @CurrentUser() user: JwtUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Query('path') relativePath?: string,
+  ) {
+    return this.projectGit.getFileDiff(user.id, id, relativePath ?? '');
+  }
+
+  @Post(':id/git-commit')
+  @HttpCode(200)
+  gitCommit(
+    @CurrentUser() user: JwtUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: GitCommitDto,
+  ) {
+    return this.projectGit.commit(user.id, id, dto);
+  }
+
+  @Post(':id/git-rollback')
+  @HttpCode(200)
+  gitRollback(
+    @CurrentUser() user: JwtUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: GitRollbackDto,
+  ) {
+    return this.projectGit.rollback(user.id, id, dto);
+  }
+
+  @Post(':id/git-init')
+  @HttpCode(200)
+  gitInit(
+    @CurrentUser() user: JwtUser,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    return this.projectGit.initRepository(user.id, id);
   }
 
   @Delete(':id')

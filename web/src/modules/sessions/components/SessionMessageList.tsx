@@ -1,6 +1,8 @@
 import { useLayoutEffect, useRef, type ReactNode } from 'react';
 import { FileCode2, Loader2 } from 'lucide-react';
 import type { Message, MessageAction, MessageTimelineSegment } from '@/shared/types';
+import { MarkdownContent } from '@/shared/ui/MarkdownContent';
+import { useWorkspaceStore } from '@/modules/workspace/store';
 import { ActionTimeline } from './ActionTimeline';
 import { ReasoningBlock } from './ReasoningBlock';
 
@@ -75,14 +77,7 @@ function TimelineContent({
       );
     } else {
       if (!segment.content.trim()) return;
-      nodes.push(
-        <div
-          key={`text-${index}`}
-          className="whitespace-pre-wrap break-words text-sm leading-relaxed text-slate-200"
-        >
-          {segment.content}
-        </div>,
-      );
+      nodes.push(<MarkdownContent key={`text-${index}`} content={segment.content} />);
     }
   });
 
@@ -123,9 +118,13 @@ function MessageBubble({ message }: { message: Message }) {
         <div className="flex flex-col gap-3">
           {reasoning && <ReasoningBlock content={reasoning} />}
           {actions.length > 0 && <ActionTimeline actions={actions} />}
-          <div className="whitespace-pre-wrap break-words text-sm leading-relaxed text-slate-200">
-            {message.content}
-          </div>
+          {role === 'assistant' ? (
+            <MarkdownContent content={message.content} />
+          ) : (
+            <div className="whitespace-pre-wrap break-words text-sm leading-relaxed text-slate-200">
+              {message.content}
+            </div>
+          )}
         </div>
       )}
       {generatedFiles.length > 0 && <ChangedFiles files={generatedFiles} />}
@@ -146,8 +145,10 @@ export function SessionMessageList({
 }: SessionMessageListProps) {
   const bottomRef = useRef<HTMLDivElement>(null);
   const lastSessionRef = useRef<string | null>(null);
+  const autoScroll = useWorkspaceStore((s) => s.autoScroll);
 
   useLayoutEffect(() => {
+    if (!autoScroll) return;
     const hasContent =
       messages.length > 0 ||
       Boolean(streaming || reasoningStreaming || pending || liveTimeline.length > 0 || error);
@@ -156,6 +157,7 @@ export function SessionMessageList({
     bottomRef.current?.scrollIntoView({ behavior });
     lastSessionRef.current = sessionId;
   }, [
+    autoScroll,
     sessionId,
     messages,
     streaming,
@@ -197,7 +199,7 @@ export function SessionMessageList({
             ) : (
               <div className="text-sm leading-relaxed">
                 {streaming ? (
-                  <div className="whitespace-pre-wrap break-words text-slate-200">{streaming}</div>
+                  <MarkdownContent content={streaming} />
                 ) : reasoningStreaming ? (
                   <span className="text-slate-400">Модель рассуждает…</span>
                 ) : (

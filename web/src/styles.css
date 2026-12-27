@@ -17,3 +17,93 @@
     scrollbar-color: #4b4d51 transparent;
   }
 }
+
+/* Markdown-ответы ассистента */
+
+.markdown-body :not(pre) > code {
+  padding: 0.12em 0.4em;
+  border: 1px solid rgba(148, 163, 184, 0.18);
+  border-radius: 0.35rem;
+  background: rgba(148, 163, 184, 0.12);
+  color: #fcd34d;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.85em;
+  white-space: break-spaces;
+}
+
+.markdown-body pre code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: inherit;
+  background: transparent;
+}
+
+.markdown-body .hljs {
+  color: #cbd5e1;
+  background: transparent;
+}
+
+.markdown-body .hljs-comment,
+.markdown-body .hljs-quote {
+  color: #64748b;
+  font-style: italic;
+}
+
+.markdown-body .hljs-keyword,
+.markdown-body .hljs-selector-tag,
+.markdown-body .hljs-section,
+.markdown-body .hljs-name {
+  color: #c084fc;
+}
+
+.markdown-body .hljs-string,
+.markdown-body .hljs-regexp,
+.markdown-body .hljs-meta .hljs-string,
+.markdown-body .hljs-addition {
+  color: #86efac;
+}
+
+.markdown-body .hljs-number,
+.markdown-body .hljs-literal,
+.markdown-body .hljs-symbol,
+.markdown-body .hljs-bullet,
+.markdown-body .hljs-attr {
+  color: #7dd3fc;
+}
+
+.markdown-body .hljs-title,
+.markdown-body .hljs-title.function_,
+.markdown-body .hljs-title.class_,
+.markdown-body .hljs-built_in {
+  color: #fcd34d;
+}
+
+.markdown-body .hljs-attribute,
+.markdown-body .hljs-variable,
+.markdown-body .hljs-template-variable,
+.markdown-body .hljs-type,
+.markdown-body .hljs-params {
+  color: #fda4af;
+}
+
+.markdown-body .hljs-meta,
+.markdown-body .hljs-doctag,
+.markdown-body .hljs-tag {
+  color: #94a3b8;
+}
+
+.markdown-body .hljs-addition {
+  background: rgba(34, 197, 94, 0.1);
+}
+
+.markdown-body .hljs-deletion {
+  color: #fca5a5;
+  background: rgba(239, 68, 68, 0.1);
+}
+
+.markdown-body .hljs-emphasis {
+  font-style: italic;
+}
+
+.markdown-body .hljs-strong {
+  font-weight: 600;
+}

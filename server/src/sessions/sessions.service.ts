@@ -33,6 +33,14 @@ export class SessionsService {
     return session;
   }
 
+  findById(id: string) {
+    return this.sessions.findOne({ where: { id } });
+  }
+
+  findMessageById(id: string) {
+    return this.messages.findOne({ where: { id } });
+  }
+
   /**
    * Сессия вместе с проектом (для запуска OpenCode в директории проекта).
    * Проект загружаем отдельным запросом по `session.projectId`, не полагаясь

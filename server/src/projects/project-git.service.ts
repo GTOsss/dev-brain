@@ -1,0 +1,1107 @@
+import {
+  BadRequestException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import { execFile } from 'child_process';
+import { promises as fs } from 'fs';
+import * as path from 'path';
+import { ProjectsService } from './projects.service';
+import { GitCommitDto } from './dto/git-commit.dto';
+import { GitRollbackDto } from './dto/git-rollback.dto';
+
+export type GitFileStatus =
+  | 'modified'
+  | 'added'
+  | 'deleted'
+  | 'ignored'
+  | 'conflict'
+  | 'renamed';
+
+export interface ProjectGitStatusEntry {
+  path: string;
+  status: GitFileStatus;
+}
+
+export interface ProjectGitStatus {
+  isGitRepository: boolean;
+  entries: ProjectGitStatusEntry[];
+}
+
+export interface ProjectGitChangeEntry extends ProjectGitStatusEntry {
+  oldPath?: string;
+  indexStatus: string;
+  worktreeStatus: string;
+  staged: boolean;
+  unstaged: boolean;
+  untracked: boolean;
+  conflicted: boolean;
+}
+
+export interface ProjectGitCommitStatus {
+  isGitRepository: boolean;
+  branch: string | null;
+  detached: boolean;
+  upstream: string | null;
+  ahead: number;
+  behind: number;
+  entries: ProjectGitChangeEntry[];
+  lastCommitMessage: string | null;
+  recentMessages: string[];
+}
+
+export interface GitDiffLine {
+  type: 'context' | 'add' | 'del';
+  content: string;
+  oldLine: number | null;
+  newLine: number | null;
+}
+
+export interface GitDiffHunk {
+  header: string;
+  oldStart: number;
+  newStart: number;
+  lines: GitDiffLine[];
+}
+
+export interface ProjectGitFileDiff {
+  path: string;
+  oldPath?: string;
+  status: GitFileStatus;
+  binary: boolean;
+  truncated: boolean;
+  additions: number;
+  deletions: number;
+  hunks: GitDiffHunk[];
+  notice: string | null;
+}
+
+export interface GitCommitResult {
+  ok: true;
+  hash: string;
+  subject: string;
+  pushed?: boolean;
+  pushError?: string;
+  status: ProjectGitCommitStatus;
+}
+
+export interface GitRollbackResult {
+  ok: true;
+  rolledBack: string[];
+  status: ProjectGitCommitStatus;
+}
+
+interface GitExecError extends Error {
+  code?: string | number | null;
+  stdout?: string;
+  stderr?: string;
+}
+
+interface ExecGitOptions {
+  env?: NodeJS.ProcessEnv;
+  timeoutMs?: number;
+  maxBuffer?: number;
+}
+
+const CACHE_TTL_MS = 1500;
+const GIT_TIMEOUT_MS = 15000;
+const PUSH_TIMEOUT_MS = 60000;
+const MAX_GIT_OUTPUT_BYTES = 32 * 1024 * 1024;
+const MAX_UNTRACKED_DIFF_BYTES = 1024 * 1024;
+const MAX_UNTRACKED_DIFF_LINES = 5000;
+const MAX_DIFF_OUTPUT_CHARS = 2 * 1024 * 1024;
+const CONFLICT_CODES = new Set(['DD', 'AU', 'UD', 'UA', 'DU', 'AA', 'UU']);
+
+function classifyStatus(code: string): GitFileStatus | null {
+  const indexStatus = code[0];
+  const worktreeStatus = code[1];
+
+  if (indexStatus === '!' && worktreeStatus === '!') return 'ignored';
+  if (indexStatus === '?' && worktreeStatus === '?') return 'added';
+  if (CONFLICT_CODES.has(code)) {
+    return 'conflict';
+  }
+  if (indexStatus === 'D' || worktreeStatus === 'D') return 'deleted';
+  if (
+    indexStatus === 'R' ||
+    worktreeStatus === 'R' ||
+    indexStatus === 'C' ||
+    worktreeStatus === 'C'
+  ) {
+    return 'renamed';
+  }
+  if (indexStatus === 'A') return 'added';
+  if (
+    indexStatus === 'M' ||
+    worktreeStatus === 'M' ||
+    indexStatus === 'T' ||
+    worktreeStatus === 'T'
+  ) {
+    return 'modified';
+  }
+  return null;
+}
+
+function normalizePrefix(output: string): string {
+  const prefix = output.trim().replace(/\\/g, '/');
+  if (!prefix) return '';
+  return prefix.endsWith('/') ? prefix : `${prefix}/`;
+}
+
+function stripProjectPrefix(repoRelativePath: string, projectPrefix: string): string | null {
+  const normalized = repoRelativePath.replace(/\\/g, '/').replace(/\/+$/, '');
+  if (!normalized) return null;
+  if (!projectPrefix) return normalized;
+
+  const hasPrefix =
+    process.platform === 'win32'
+      ? normalized.toLowerCase().startsWith(projectPrefix.toLowerCase())
+      : normalized.startsWith(projectPrefix);
+  if (!hasPrefix) return null;
+
+  const stripped = normalized.slice(projectPrefix.length);
+  return stripped || null;
+}
+
+function parsePorcelainZ(output: string, projectPrefix: string): ProjectGitStatusEntry[] {
+  const entries: ProjectGitStatusEntry[] = [];
+  const tokens = output.split('\0');
+  let index = 0;
+
+  while (index < tokens.length) {
+    const token = tokens[index];
+    index += 1;
+    if (!token || token.length < 4 || token[2] !== ' ') continue;
+
+    const code = token.slice(0, 2);
+    const filePath = token.slice(3);
+
+    // В -z формате для переименований/копий после нового пути идёт старый путь.
+    if (code.includes('R') || code.includes('C')) {
+      index += 1;
+    }
+
+    // Porcelain всегда отдаёт пути от корня репозитория, даже если проект — подпапка.
+    const projectRelativePath = stripProjectPrefix(filePath, projectPrefix);
+    if (!projectRelativePath) continue;
+
+    const status = classifyStatus(code);
+    if (!status) continue;
+    entries.push({ path: projectRelativePath, status });
+  }
+
+  return entries;
+}
+
+function parseCommitPorcelainZ(
+  output: string,
+  projectPrefix: string,
+): ProjectGitChangeEntry[] {
+  const entries: ProjectGitChangeEntry[] = [];
+  const tokens = output.split('\0');
+  let index = 0;
+
+  while (index < tokens.length) {
+    const token = tokens[index];
+    index += 1;
+    if (!token || token.length < 4 || token[2] !== ' ') continue;
+
+    const code = token.slice(0, 2);
+    const filePath = token.slice(3);
+    let oldRepoPath: string | undefined;
+
+    if (code.includes('R') || code.includes('C')) {
+      oldRepoPath = tokens[index];
+      index += 1;
+    }
+
+    if (code === '!!') continue;
+
+    const projectRelativePath = stripProjectPrefix(filePath, projectPrefix);
+    if (!projectRelativePath) continue;
+
+    const status = classifyStatus(code);
+    if (!status || status === 'ignored') continue;
+
+    const indexStatus = code[0];
+    const worktreeStatus = code[1];
+    const untracked = code === '??';
+    const conflicted = CONFLICT_CODES.has(code);
+    const oldPath = oldRepoPath
+      ? stripProjectPrefix(oldRepoPath, projectPrefix) ?? undefined
+      : undefined;
+
+    entries.push({
+      path: projectRelativePath,
+      status,
+      ...(oldPath ? { oldPath } : {}),
+      indexStatus,
+      worktreeStatus,
+      staged: !untracked && !conflicted && indexStatus !== ' ' && indexStatus !== '?',
+      unstaged: untracked || (!conflicted && worktreeStatus !== ' ' && worktreeStatus !== '?'),
+      untracked,
+      conflicted,
+    });
+  }
+
+  return entries;
+}
+
+function parseUnifiedDiff(output: string): {
+  hunks: GitDiffHunk[];
+  additions: number;
+  deletions: number;
+  binary: boolean;
+  truncated: boolean;
+} {
+  const binary =
+    /^Binary files .* differ$/m.test(output) || /^GIT binary patch$/m.test(output);
+  if (binary) {
+    return { hunks: [], additions: 0, deletions: 0, binary: true, truncated: false };
+  }
+
+  let text = output;
+  let truncated = false;
+  if (text.length > MAX_DIFF_OUTPUT_CHARS) {
+    text = text.slice(0, MAX_DIFF_OUTPUT_CHARS);
+    truncated = true;
+  }
+
+  const lines = text.split('\n');
+  const hunks: GitDiffHunk[] = [];
+  let current: GitDiffHunk | null = null;
+  let oldLine = 0;
+  let newLine = 0;
+  let additions = 0;
+  let deletions = 0;
+  const hunkRe = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/;
+
+  for (const raw of lines) {
+    const line = raw.replace(/\r$/, '');
+    const match = hunkRe.exec(line);
+    if (match) {
+      if (current) hunks.push(current);
+      oldLine = Number(match[1]);
+      newLine = Number(match[3]);
+      current = {
+        header: line,
+        oldStart: oldLine,
+        newStart: newLine,
+        lines: [],
+      };
+      continue;
+    }
+
+    if (!current) continue;
+    if (line.startsWith('\\ No newline at end of file')) continue;
+    if (line === '') continue;
+
+    if (line.startsWith('+')) {
+      current.lines.push({
+        type: 'add',
+        content: line.slice(1),
+        oldLine: null,
+        newLine: newLine++,
+      });
+      additions += 1;
+    } else if (line.startsWith('-')) {
+      current.lines.push({
+        type: 'del',
+        content: line.slice(1),
+        oldLine: oldLine++,
+        newLine: null,
+      });
+      deletions += 1;
+    } else if (line.startsWith(' ')) {
+      current.lines.push({
+        type: 'context',
+        content: line.slice(1),
+        oldLine: oldLine++,
+        newLine: newLine++,
+      });
+    }
+  }
+
+  if (current) hunks.push(current);
+  return { hunks, additions, deletions, binary: false, truncated };
+}
+
+function isBinaryBuffer(buffer: Buffer): boolean {
+  const limit = Math.min(buffer.length, 8192);
+  for (let i = 0; i < limit; i += 1) {
+    if (buffer[i] === 0) return true;
+  }
+  return false;
+}
+
+function normalizeRelativePath(input: string): string {
+  const raw = (input ?? '').trim();
+  if (!raw || raw.includes('\0')) {
+    throw new BadRequestException('Некорректный путь файла');
+  }
+
+  const normalized = raw.replace(/\\/g, '/');
+  if (path.posix.isAbsolute(normalized) || /^[a-zA-Z]:/.test(normalized)) {
+    throw new BadRequestException('Путь должен быть относительным');
+  }
+
+  const clean = path.posix.normalize(normalized).replace(/\/+$/, '');
+  if (
+    !clean ||
+    clean === '.' ||
+    clean === '..' ||
+    clean.startsWith('../') ||
+    clean.includes('/../')
+  ) {
+    throw new BadRequestException('Путь выходит за пределы проекта');
+  }
+  return clean;
+}
+
+function resolveInsideProject(projectPath: string, relativePath: string): string {
+  const root = path.resolve(projectPath);
+  const target = path.resolve(root, relativePath);
+  const relative = path.relative(root, target);
+  if (
+    relative === '..' ||
+    relative.startsWith(`..${path.sep}`) ||
+    path.isAbsolute(relative)
+  ) {
+    throw new BadRequestException('Путь выходит за пределы проекта');
+  }
+  return target;
+}
+
+function describeGitError(error: unknown): string {
+  if (error && typeof error === 'object') {
+    const execError = error as GitExecError;
+    const stderr = (execError.stderr ?? '').trim();
+    const stdout = (execError.stdout ?? '').trim();
+    if (stderr || stdout) {
+      return [stderr, stdout].filter(Boolean).join('\n');
+    }
+    if (execError.message) {
+      return execError.message.replace(/^Command failed: git\s*/, '');
+    }
+  }
+  return 'Не удалось выполнить команду git';
+}
+
+function execGitRaw(
+  args: string[],
+  projectPath: string,
+  options: ExecGitOptions = {},
+): Promise<{ stdout: string; stderr: string }> {
+  return new Promise((resolve, reject) => {
+    execFile(
+      'git',
+      args,
+      {
+        cwd: projectPath,
+        encoding: 'utf8',
+        env: {
+          ...process.env,
+          GIT_OPTIONAL_LOCKS: '0',
+          GIT_TERMINAL_PROMPT: '0',
+          ...options.env,
+        },
+        maxBuffer: options.maxBuffer ?? MAX_GIT_OUTPUT_BYTES,
+        timeout: options.timeoutMs ?? GIT_TIMEOUT_MS,
+        windowsHide: true,
+      },
+      (error, stdout, stderr) => {
+        if (error) {
+          const execError = error as GitExecError;
+          execError.stdout = String(stdout ?? '');
+          execError.stderr = String(stderr ?? '');
+          reject(execError);
+          return;
+        }
+        resolve({ stdout: String(stdout ?? ''), stderr: String(stderr ?? '') });
+      },
+    );
+  });
+}
+
+function execGit(
+  args: string[],
+  projectPath: string,
+  options: ExecGitOptions = {},
+): Promise<string> {
+  return execGitRaw(args, projectPath, options).then((result) => result.stdout);
+}
+
+async function hasHeadCommit(projectPath: string): Promise<boolean> {
+  try {
+    await execGit(['rev-parse', '--verify', '--quiet', 'HEAD'], projectPath);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function hasStagedChanges(projectPath: string): Promise<boolean> {
+  try {
+    await execGit(['diff', '--cached', '--quiet'], projectPath);
+    return false;
+  } catch (error) {
+    if (Number((error as GitExecError).code) === 1) return true;
+    throw error;
+  }
+}
+
+async function pathExistsInHead(
+  projectPath: string,
+  relativePath: string,
+): Promise<boolean> {
+  try {
+    const output = await execGit(
+      [
+        '--literal-pathspecs',
+        'ls-tree',
+        '-r',
+        '--name-only',
+        '-z',
+        'HEAD',
+        '--',
+        relativePath,
+      ],
+      projectPath,
+    );
+    return output.split('\0').some((entry) => entry.length > 0);
+  } catch {
+    return false;
+  }
+}
+
+@Injectable()
+export class ProjectGitService {
+  private readonly cache = new Map<string, { expiresAt: number; data: ProjectGitStatus }>();
+  private readonly inFlight = new Map<string, Promise<ProjectGitStatus>>();
+
+  constructor(private readonly projects: ProjectsService) {}
+
+  async getStatus(ownerId: string, projectId: string): Promise<ProjectGitStatus> {
+    const project = await this.projects.findOne(ownerId, projectId);
+
+    const cached = this.cache.get(project.id);
+    if (cached && cached.expiresAt > Date.now()) {
+      return cached.data;
+    }
+
+    const pending = this.inFlight.get(project.id);
+    if (pending) return pending;
+
+    const request = this.runStatus(project.path)
+      .then((data) => {
+        this.cache.set(project.id, {
+          expiresAt: Date.now() + CACHE_TTL_MS,
+          data,
+        });
+        return data;
+      })
+      .finally(() => {
+        this.inFlight.delete(project.id);
+      });
+
+    this.inFlight.set(project.id, request);
+    return request;
+  }
+
+  async getCommitStatus(
+    ownerId: string,
+    projectId: string,
+  ): Promise<ProjectGitCommitStatus> {
+    const project = await this.projects.findOne(ownerId, projectId);
+    return this.runCommitStatus(project.path);
+  }
+
+  async getFileDiff(
+    ownerId: string,
+    projectId: string,
+    rawPath: string,
+  ): Promise<ProjectGitFileDiff> {
+    const relativePath = normalizeRelativePath(rawPath);
+    const project = await this.projects.findOne(ownerId, projectId);
+    const status = await this.runCommitStatus(project.path);
+    if (!status.isGitRepository) {
+      throw new BadRequestException('Проект не является Git-репозиторием');
+    }
+
+    const entry = status.entries.find((item) => item.path === relativePath);
+    if (!entry) {
+      throw new NotFoundException('Файл не найден среди изменений Git');
+    }
+
+    if (entry.untracked) {
+      return this.buildUntrackedDiff(project.path, relativePath);
+    }
+
+    const hasHead = await hasHeadCommit(project.path);
+    if (!hasHead) {
+      // В репозитории без коммитов все файлы считаются добавленными.
+      try {
+        return await this.buildUntrackedDiff(project.path, relativePath);
+      } catch {
+        return {
+          path: entry.path,
+          status: entry.status,
+          binary: false,
+          truncated: false,
+          additions: 0,
+          deletions: 0,
+          hunks: [],
+          notice: 'Файл отсутствует на диске.',
+        };
+      }
+    }
+
+    const base = 'HEAD';
+    const pathspec = entry.oldPath
+      ? [entry.oldPath, entry.path]
+      : [entry.path];
+
+    let output: string;
+    try {
+      output = await execGit(
+        [
+          '-c',
+          'core.quotePath=false',
+          '--literal-pathspecs',
+          'diff',
+          '--no-color',
+          '--no-ext-diff',
+          '--unified=3',
+          base,
+          '--',
+          ...pathspec,
+        ],
+        project.path,
+      );
+    } catch (error) {
+      throw new BadRequestException(describeGitError(error));
+    }
+
+    const parsed = parseUnifiedDiff(output);
+    return {
+      path: entry.path,
+      ...(entry.oldPath ? { oldPath: entry.oldPath } : {}),
+      status: entry.status,
+      binary: parsed.binary,
+      truncated: parsed.truncated,
+      additions: parsed.additions,
+      deletions: parsed.deletions,
+      hunks: parsed.hunks,
+      notice: parsed.truncated
+        ? 'Diff слишком большой — показана только часть изменений.'
+        : null,
+    };
+  }
+
+  async commit(
+    ownerId: string,
+    projectId: string,
+    dto: GitCommitDto,
+  ): Promise<GitCommitResult> {
+    const message = (dto.message ?? '').trim();
+    if (!message) {
+      throw new BadRequestException('Введите сообщение коммита');
+    }
+
+    const files = Array.from(
+      new Set((Array.isArray(dto.files) ? dto.files : []).map(normalizeRelativePath)),
+    );
+    if (files.length === 0 && !dto.amend) {
+      throw new BadRequestException('Выберите файлы для коммита');
+    }
+
+    const project = await this.projects.findOne(ownerId, projectId);
+    const status = await this.runCommitStatus(project.path);
+    if (!status.isGitRepository) {
+      throw new BadRequestException('Проект не является Git-репозиторием');
+    }
+
+    const entriesByPath = new Map(status.entries.map((entry) => [entry.path, entry]));
+    for (const file of files) {
+      if (!entriesByPath.has(file)) {
+        throw new BadRequestException(`Файл не найден среди изменений Git: ${file}`);
+      }
+    }
+
+    const conflicted = files
+      .map((file) => entriesByPath.get(file))
+      .filter((entry): entry is ProjectGitChangeEntry => Boolean(entry?.conflicted));
+    if (conflicted.length > 0) {
+      throw new BadRequestException(
+        `Есть неразрешённые конфликты: ${conflicted.map((entry) => entry.path).join(', ')}`,
+      );
+    }
+
+    const hasHead = await hasHeadCommit(project.path);
+    if (dto.amend && !hasHead) {
+      throw new BadRequestException('Нет предыдущих коммитов для amend');
+    }
+
+    const runGit = async (args: string[], options: ExecGitOptions = {}) => {
+      try {
+        return await execGit(args, project.path, options);
+      } catch (error) {
+        throw new BadRequestException(describeGitError(error));
+      }
+    };
+
+    try {
+      if (files.length > 0) {
+        await runGit(['--literal-pathspecs', 'add', '-A', '--', ...files]);
+      }
+
+      if (dto.amend) {
+        if (files.length > 0) {
+          await runGit([
+            '--literal-pathspecs',
+            'commit',
+            '--amend',
+            '-m',
+            message,
+            '--',
+            ...files,
+          ]);
+        } else {
+          if (await hasStagedChanges(project.path)) {
+            throw new BadRequestException(
+              'Выберите файлы, которые нужно включить в последний коммит',
+            );
+          }
+          await runGit(['commit', '--amend', '-m', message]);
+        }
+      } else if (!hasHead) {
+        // На пустом репозитории path-limited commit недоступен: временно убираем
+        // из индекса выбранные ранее, но не отмеченные пользователем файлы.
+        const fileSet = new Set(files);
+        const unselectedStaged = status.entries
+          .filter((entry) => entry.staged && !fileSet.has(entry.path))
+          .map((entry) => entry.path);
+        if (unselectedStaged.length > 0) {
+          await runGit([
+            '--literal-pathspecs',
+            'rm',
+            '--cached',
+            '-f',
+            '-r',
+            '--ignore-unmatch',
+            '--',
+            ...unselectedStaged,
+          ]);
+        }
+        try {
+          await runGit(['commit', '-m', message]);
+        } finally {
+          if (unselectedStaged.length > 0) {
+            try {
+              await execGit(
+                ['--literal-pathspecs', 'add', '-A', '--', ...unselectedStaged],
+                project.path,
+              );
+            } catch {
+              // Не удалось восстановить индекс невыбранных файлов — не отменяем коммит.
+            }
+          }
+        }
+      } else {
+        await runGit([
+          '--literal-pathspecs',
+          'commit',
+          '-m',
+          message,
+          '--',
+          ...files,
+        ]);
+      }
+    } catch (error) {
+      if (error instanceof BadRequestException) throw error;
+      throw new BadRequestException(describeGitError(error));
+    }
+
+    this.cache.delete(project.id);
+
+    let hash = '';
+    let subject = message.split('\n')[0];
+    try {
+      hash = (await execGit(['rev-parse', 'HEAD'], project.path)).trim();
+      subject = (await execGit(['log', '-1', '--format=%s'], project.path)).trim() || subject;
+    } catch {
+      // Коммит уже создан — метаданные не критичны.
+    }
+
+    let pushed: boolean | undefined;
+    let pushError: string | undefined;
+    if (dto.push) {
+      try {
+        await execGit(['push'], project.path, { timeoutMs: PUSH_TIMEOUT_MS });
+        pushed = true;
+      } catch (error) {
+        pushed = false;
+        pushError = describeGitError(error);
+      }
+    }
+
+    const nextStatus = await this.runCommitStatus(project.path);
+    return {
+      ok: true,
+      hash,
+      subject,
+      ...(dto.push ? { pushed, ...(pushError ? { pushError } : {}) } : {}),
+      status: nextStatus,
+    };
+  }
+
+  async rollback(
+    ownerId: string,
+    projectId: string,
+    dto: GitRollbackDto,
+  ): Promise<GitRollbackResult> {
+    const files = Array.from(
+      new Set((Array.isArray(dto.files) ? dto.files : []).map(normalizeRelativePath)),
+    );
+    if (files.length === 0) {
+      throw new BadRequestException('Выберите файлы для отката');
+    }
+
+    const project = await this.projects.findOne(ownerId, projectId);
+    const status = await this.runCommitStatus(project.path);
+    if (!status.isGitRepository) {
+      throw new BadRequestException('Проект не является Git-репозиторием');
+    }
+
+    const entriesByPath = new Map(status.entries.map((entry) => [entry.path, entry]));
+    const targets = files.map((file) => {
+      const entry = entriesByPath.get(file);
+      if (!entry) {
+        throw new BadRequestException(`Файл не найден среди изменений Git: ${file}`);
+      }
+      return entry;
+    });
+
+    const runGit = async (args: string[], options: ExecGitOptions = {}) => {
+      try {
+        return await execGit(args, project.path, options);
+      } catch (error) {
+        throw new BadRequestException(describeGitError(error));
+      }
+    };
+
+    const hasHead = await hasHeadCommit(project.path);
+    const rolledBack: string[] = [];
+
+    try {
+      for (const entry of targets) {
+        if (entry.untracked) {
+          await fs.rm(resolveInsideProject(project.path, entry.path), {
+            force: true,
+            recursive: true,
+          });
+          rolledBack.push(entry.path);
+          continue;
+        }
+
+        if (entry.oldPath) {
+          if (!hasHead || !(await pathExistsInHead(project.path, entry.path))) {
+            await runGit([
+              '--literal-pathspecs',
+              'rm',
+              '--cached',
+              '-f',
+              '-r',
+              '--ignore-unmatch',
+              '--',
+              entry.path,
+            ]);
+            await fs.rm(resolveInsideProject(project.path, entry.path), {
+              force: true,
+              recursive: true,
+            });
+          } else {
+            await runGit(['--literal-pathspecs', 'checkout', 'HEAD', '--', entry.path]);
+          }
+          if (hasHead && (await pathExistsInHead(project.path, entry.oldPath))) {
+            await runGit([
+              '--literal-pathspecs',
+              'checkout',
+              'HEAD',
+              '--',
+              entry.oldPath,
+            ]);
+          }
+          rolledBack.push(entry.path);
+          continue;
+        }
+
+        if (!hasHead || !(await pathExistsInHead(project.path, entry.path))) {
+          await runGit([
+            '--literal-pathspecs',
+            'rm',
+            '--cached',
+            '-f',
+            '-r',
+            '--ignore-unmatch',
+            '--',
+            entry.path,
+          ]);
+          await fs.rm(resolveInsideProject(project.path, entry.path), {
+            force: true,
+            recursive: true,
+          });
+        } else {
+          await runGit(['--literal-pathspecs', 'checkout', 'HEAD', '--', entry.path]);
+        }
+        rolledBack.push(entry.path);
+      }
+    } catch (error) {
+      if (error instanceof BadRequestException) throw error;
+      throw new BadRequestException(describeGitError(error));
+    }
+
+    this.cache.delete(project.id);
+    const nextStatus = await this.runCommitStatus(project.path);
+    return { ok: true, rolledBack, status: nextStatus };
+  }
+
+  async initRepository(
+    ownerId: string,
+    projectId: string,
+  ): Promise<ProjectGitCommitStatus> {
+    const project = await this.projects.findOne(ownerId, projectId);
+    const status = await this.runCommitStatus(project.path);
+    if (status.isGitRepository) return status;
+
+    try {
+      await execGit(['init'], project.path);
+    } catch (error) {
+      throw new BadRequestException(describeGitError(error));
+    }
+
+    this.cache.delete(project.id);
+    return this.runCommitStatus(project.path);
+  }
+
+  private async buildUntrackedDiff(
+    projectPath: string,
+    relativePath: string,
+  ): Promise<ProjectGitFileDiff> {
+    const target = resolveInsideProject(projectPath, relativePath);
+    let stat;
+    try {
+      stat = await fs.lstat(target);
+    } catch {
+      throw new NotFoundException('Файл не найден');
+    }
+
+    if (stat.isSymbolicLink()) {
+      return {
+        path: relativePath,
+        status: 'added',
+        binary: true,
+        truncated: false,
+        additions: 0,
+        deletions: 0,
+        hunks: [],
+        notice: 'Символическая ссылка — изменения не отображаются.',
+      };
+    }
+
+    if (!stat.isFile()) {
+      return {
+        path: relativePath,
+        status: 'added',
+        binary: true,
+        truncated: false,
+        additions: 0,
+        deletions: 0,
+        hunks: [],
+        notice: 'Изменения этого типа файлов не отображаются.',
+      };
+    }
+
+    if (stat.size > MAX_UNTRACKED_DIFF_BYTES) {
+      return {
+        path: relativePath,
+        status: 'added',
+        binary: false,
+        truncated: true,
+        additions: 0,
+        deletions: 0,
+        hunks: [],
+        notice: 'Файл больше 1 МБ — diff не показан.',
+      };
+    }
+
+    const buffer = await fs.readFile(target);
+    if (isBinaryBuffer(buffer)) {
+      return {
+        path: relativePath,
+        status: 'added',
+        binary: true,
+        truncated: false,
+        additions: 0,
+        deletions: 0,
+        hunks: [],
+        notice: null,
+      };
+    }
+
+    const text = buffer.toString('utf8').replace(/\r\n?/g, '\n');
+    const lines = text.split('\n');
+    if (lines.length > 0 && lines[lines.length - 1] === '') lines.pop();
+
+    const truncated = lines.length > MAX_UNTRACKED_DIFF_LINES;
+    const visible = truncated ? lines.slice(0, MAX_UNTRACKED_DIFF_LINES) : lines;
+    const hunk: GitDiffHunk = {
+      header: `@@ -0,0 +1,${visible.length} @@`,
+      oldStart: 0,
+      newStart: 1,
+      lines: visible.map((line, index) => ({
+        type: 'add',
+        content: line,
+        oldLine: null,
+        newLine: index + 1,
+      })),
+    };
+
+    return {
+      path: relativePath,
+      status: 'added',
+      binary: false,
+      truncated,
+      additions: visible.length,
+      deletions: 0,
+      hunks: visible.length > 0 ? [hunk] : [],
+      notice: truncated
+        ? `Файл слишком длинный — показаны первые ${MAX_UNTRACKED_DIFF_LINES} строк.`
+        : null,
+    };
+  }
+
+  private async runStatus(projectPath: string): Promise<ProjectGitStatus> {
+    try {
+      const [statusOutput, prefixOutput] = await Promise.all([
+        execGit(
+          [
+            'status',
+            '--porcelain=v1',
+            '-z',
+            '--untracked-files=all',
+            '--ignored=matching',
+          ],
+          projectPath,
+        ),
+        execGit(['rev-parse', '--show-prefix'], projectPath),
+      ]);
+
+      return {
+        isGitRepository: true,
+        entries: parsePorcelainZ(statusOutput, normalizePrefix(prefixOutput)),
+      };
+    } catch {
+      return { isGitRepository: false, entries: [] };
+    }
+  }
+
+  private async runCommitStatus(projectPath: string): Promise<ProjectGitCommitStatus> {
+    const empty: ProjectGitCommitStatus = {
+      isGitRepository: false,
+      branch: null,
+      detached: false,
+      upstream: null,
+      ahead: 0,
+      behind: 0,
+      entries: [],
+      lastCommitMessage: null,
+      recentMessages: [],
+    };
+
+    const [
+      statusPair,
+      symbolicRef,
+      shortHash,
+      upstream,
+      aheadBehind,
+      lastMessage,
+      recent,
+    ] = await Promise.allSettled([
+      Promise.all([
+        execGitRaw(['status', '--porcelain=v1', '-z', '--untracked-files=all'], projectPath),
+        execGit(['rev-parse', '--show-prefix'], projectPath),
+      ]),
+      execGit(['symbolic-ref', '--quiet', '--short', 'HEAD'], projectPath),
+      execGit(['rev-parse', '--short', 'HEAD'], projectPath),
+      execGit(
+        ['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{upstream}'],
+        projectPath,
+      ),
+      execGit(['rev-list', '--left-right', '--count', '@{upstream}...HEAD'], projectPath),
+      execGit(['log', '-1', '--format=%B'], projectPath),
+      execGit(['log', '-20', '--format=%s'], projectPath),
+    ]);
+
+    if (statusPair.status !== 'fulfilled') return empty;
+    const [statusResult, prefixOutput] = statusPair.value;
+
+    const entries = parseCommitPorcelainZ(
+      statusResult.stdout,
+      normalizePrefix(prefixOutput),
+    );
+    entries.sort((a, b) =>
+      a.path.localeCompare(b.path, undefined, { numeric: true, sensitivity: 'base' }),
+    );
+
+    let branch: string | null = null;
+    let detached = false;
+    if (symbolicRef.status === 'fulfilled') {
+      branch = symbolicRef.value.trim() || null;
+    } else if (shortHash.status === 'fulfilled') {
+      branch = shortHash.value.trim() || null;
+      detached = Boolean(branch);
+    }
+
+    const upstreamName =
+      upstream.status === 'fulfilled' ? upstream.value.trim() || null : null;
+
+    let ahead = 0;
+    let behind = 0;
+    if (aheadBehind.status === 'fulfilled') {
+      const match = /^(\d+)\s+(\d+)/.exec(aheadBehind.value.trim());
+      if (match) {
+        behind = Number(match[1]);
+        ahead = Number(match[2]);
+      }
+    }
+
+    const rawLast = lastMessage.status === 'fulfilled' ? lastMessage.value : '';
+    const lastCommitMessage =
+      rawLast.replace(/\r\n/g, '\n').replace(/\s+$/, '') || null;
+
+    const recentMessages =
+      recent.status === 'fulfilled'
+        ? Array.from(
+            new Set(
+              recent.value
+                .split(/\r?\n/)
+                .map((line) => line.trim())
+                .filter(Boolean),
+            ),
+          ).slice(0, 10)
+        : [];
+
+    return {
+      isGitRepository: true,
+      branch,
+      detached,
+      upstream: upstreamName,
+      ahead,
+      behind,
+      entries,
+      lastCommitMessage,
+      recentMessages,
+    };
+  }
+}
