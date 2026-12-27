@@ -17,6 +17,7 @@ import type { ProjectSettings } from '@ai-ide/language-core';
 import { useLanguageRegistryStore, providerStatusKey } from '../languages/languageRegistryStore';
 import { useLanguageSettingsDialogStore } from '../languages/languageSettingsStore';
 import { useEditorStore } from '../store';
+import { editorModelService } from '../monaco/modelService';
 import { languageRuntime } from '../languages/languageRuntime';
 
 const CAPABILITY_LABELS: Record<string, string> = {
@@ -62,6 +63,19 @@ export function LanguageSettingsDialog() {
   const lspState = useLanguageRegistryStore((state) => state.lspState);
   const editorSettings = useEditorStore((state) => state.settings);
   const updateSettings = useEditorStore((state) => state.updateSettings);
+  const activeUri = useEditorStore((state) => state.activeUri);
+  const setWordWrapForLanguage = useEditorStore((state) => state.setWordWrapForLanguage);
+  const activeLanguageId = useMemo(() => {
+    if (!activeUri) return null;
+    return (
+      editorModelService.getModel(activeUri)?.getLanguageId() ??
+      editorModelService.getMeta(activeUri)?.languageId ??
+      'plaintext'
+    );
+  }, [activeUri, snapshot?.version]);
+  const activeLanguageName =
+    snapshot?.languages.find((language) => language.id === activeLanguageId)?.name ??
+    activeLanguageId;
 
   const [servers, setServers] = useState<any[]>([]);
   const [serversLoading, setServersLoading] = useState(false);
@@ -389,6 +403,29 @@ export function LanguageSettingsDialog() {
                   onChange={(event) => updateSettings({ guides: event.target.checked })}
                 />
                 Направляющие отступов
+              </label>
+              <label
+                className={`flex items-center gap-2 text-slate-300 ${
+                  activeLanguageId ? 'cursor-pointer' : 'cursor-default opacity-50'
+                }`}
+              >
+                <input
+                  type="checkbox"
+                  checked={
+                    activeLanguageId
+                      ? Boolean(editorSettings.wordWrapByLanguage[activeLanguageId])
+                      : false
+                  }
+                  disabled={!activeLanguageId}
+                  onChange={(event) => {
+                    if (!activeLanguageId) return;
+                    setWordWrapForLanguage(activeLanguageId, event.target.checked);
+                  }}
+                />
+                Перенос длинных строк (Word Wrap) —{' '}
+                {activeLanguageId
+                  ? `для типа файлов «${activeLanguageName}»`
+                  : 'откройте файл'}
               </label>
               <label className="flex cursor-pointer items-center gap-2 text-slate-300">
                 <input

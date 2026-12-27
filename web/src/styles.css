@@ -107,3 +107,52 @@
 .markdown-body .hljs-strong {
   font-weight: 600;
 }
+
+/* Подсветка Git-изменений внутри редактора (в стиле WebStorm/IntelliJ) */
+
+.monaco-editor .git-diff-added-line {
+  background: rgba(98, 181, 95, 0.16);
+}
+
+.monaco-editor .git-diff-modified-line {
+  background: rgba(108, 164, 232, 0.16);
+}
+
+.monaco-editor .git-diff-added-gutter,
+.monaco-editor .git-diff-modified-gutter,
+.monaco-editor .git-diff-deleted-gutter {
+  cursor: pointer;
+}
+
+.monaco-editor .git-diff-added-gutter {
+  background: linear-gradient(
+    90deg,
+    transparent 0,
+    transparent 5px,
+    #62b55f 5px,
+    #62b55f 9px,
+    transparent 9px
+  );
+}
+
+.monaco-editor .git-diff-modified-gutter {
+  background: linear-gradient(
+    90deg,
+    transparent 0,
+    transparent 5px,
+    #6ca4e8 5px,
+    #6ca4e8 9px,
+    transparent 9px
+  );
+}
+
+.monaco-editor .git-diff-deleted-gutter {
+  background: linear-gradient(
+    90deg,
+    transparent 0,
+    transparent 4px,
+    #e06c75 4px,
+    #e06c75 8px,
+    transparent 8px
+  );
+}

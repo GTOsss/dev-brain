@@ -423,6 +423,11 @@ class LanguageRuntimeCoordinator {
     return null;
   }
 
+  /** Принудительная пересборка языковой сессии (Ctrl+S): переподключает шлюз и переоткрывает документы. */
+  rebuildLanguageServices() {
+    this.lsp?.reconnectNow();
+  }
+
   private async stopInternal() {
     if (this.refreshTimer !== null) {
       window.clearTimeout(this.refreshTimer);

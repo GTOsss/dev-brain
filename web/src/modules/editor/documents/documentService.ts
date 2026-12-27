@@ -1,7 +1,7 @@
 import { monaco } from '../monaco/setup';
 import { detectLanguage } from '@ai-ide/language-core';
-import type { LanguageDto, LanguageRegistrySnapshot } from '@ai-ide/language-core';
-import { api, ApiError, getToken } from '@/shared/api/client';
+import type { LanguageRegistrySnapshot } from '@ai-ide/language-core';
+import { api, ApiError } from '@/shared/api/client';
 import type { ProjectFileContent } from '@/shared/types';
 import { joinProjectPath } from '@/modules/projects/utils';
 import { useProjectsStore } from '@/modules/projects/store';
@@ -10,6 +10,7 @@ import { editorModelService } from '../monaco/modelService';
 import { useEditorStore, type EditorConflict, type EditorTab } from '../store';
 import { useProblemsStore } from '../problems/store';
 import { useLanguageRegistryStore } from '../languages/languageRegistryStore';
+import { removeFileDraft, readFileDraft, writeFileDraft } from './draftStore';
 
 interface ReloadEvent {
   phase: 'before' | 'after';
@@ -66,8 +67,232 @@ export function detectLanguageIdForFile(
   return detected.languageId ?? 'plaintext';
 }
 
+/** Задержка автосохранения после последнего нажатия клавиши (как idle-save в WebStorm). */
+const AUTO_SAVE_IDLE_MS = 700;
+/** Максимальная задержка при непрерывном наборе текста. */
+const AUTO_SAVE_MAX_WAIT_MS = 2600;
+/** Как часто обновлять локальный черновик (восстановление после F5/закрытия). */
+const DRAFT_WRITE_THROTTLE_MS = 200;
+
+type SaveResult = { ok: boolean; conflict?: boolean; error?: string };
+
+function isDocumentVisible() {
+  return typeof document === 'undefined' || document.visibilityState === 'visible';
+}
+
 class DocumentService {
   private readonly opening = new Map<string, Promise<string | null>>();
+  private readonly saveQueue = new Map<string, Promise<unknown>>();
+  private readonly autoSaveTimers = new Map<
+    string,
+    { idle: number | null; max: number | null }
+  >();
+  private readonly draftTimers = new Map<string, number>();
+  private readonly lastDraftWriteAt = new Map<string, number>();
+  private autoSaveStop: (() => void) | null = null;
+
+  /**
+   * Запускает автосохранение в стиле WebStorm:
+   * — буфер пишется на диск после короткой паузы в наборе (idle save), а не на каждый чих;
+   * — при непрерывном наборе сохраняется не реже MAX_WAIT;
+   * — при потере фокуса/скрытии вкладки/закрытии страницы черновики сбрасываются синхронно,
+   *   а отложенные сохранения инициируются немедленно.
+   */
+  startAutoSave(): () => void {
+    if (this.autoSaveStop) return this.autoSaveStop;
+    const offContent = editorModelService.onDidChangeContent((event) => {
+      this.handleModelContentChange(event.uri);
+    });
+    const flushDraftsAndSaves = () => {
+      this.persistAllDraftsSync();
+      this.flushPendingAutoSaves();
+    };
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') flushDraftsAndSaves();
+    };
+    const onBeforeUnload = () => {
+      this.persistAllDraftsSync();
+      this.flushPendingAutoSaves();
+    };
+    window.addEventListener('blur', flushDraftsAndSaves);
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    window.addEventListener('pagehide', onBeforeUnload);
+    window.addEventListener('beforeunload', onBeforeUnload);
+
+    const stop = () => {
+      offContent();
+      window.removeEventListener('blur', flushDraftsAndSaves);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      window.removeEventListener('pagehide', onBeforeUnload);
+      window.removeEventListener('beforeunload', onBeforeUnload);
+      this.clearAllAutoSaveTimers();
+      this.autoSaveStop = null;
+    };
+    this.autoSaveStop = stop;
+    return stop;
+  }
+
+  private handleModelContentChange(uri: string) {
+    const meta = editorModelService.getMeta(uri);
+    const model = editorModelService.getModel(uri);
+    if (!meta || !model || meta.binary || meta.truncated) return;
+
+    if (editorModelService.isDirty(uri)) {
+      this.scheduleDraftWrite(uri);
+      this.scheduleAutoSave(uri);
+    } else {
+      this.clearDraftTimer(uri);
+      removeFileDraft(meta.projectId, meta.relativePath);
+      this.clearAutoSaveTimers(uri);
+    }
+  }
+
+  /* ------------------------------- черновики ------------------------------- */
+
+  private clearDraftTimer(uri: string) {
+    const timer = this.draftTimers.get(uri);
+    if (timer !== undefined) {
+      window.clearTimeout(timer);
+      this.draftTimers.delete(uri);
+    }
+  }
+
+  private writeDraftForUri(uri: string) {
+    const meta = editorModelService.getMeta(uri);
+    const model = editorModelService.getModel(uri);
+    if (!meta || !model) return;
+    if (meta.binary || meta.truncated) return;
+    if (!editorModelService.isDirty(uri)) {
+      removeFileDraft(meta.projectId, meta.relativePath);
+      return;
+    }
+    writeFileDraft(meta.projectId, meta.relativePath, model.getValue(), meta.mtimeMs);
+    this.lastDraftWriteAt.set(uri, Date.now());
+  }
+
+  private scheduleDraftWrite(uri: string) {
+    const now = Date.now();
+    const last = this.lastDraftWriteAt.get(uri) ?? 0;
+    const elapsed = now - last;
+    if (elapsed >= DRAFT_WRITE_THROTTLE_MS) {
+      this.clearDraftTimer(uri);
+      this.writeDraftForUri(uri);
+      return;
+    }
+    if (this.draftTimers.has(uri)) return;
+    const timer = window.setTimeout(() => {
+      this.draftTimers.delete(uri);
+      this.writeDraftForUri(uri);
+    }, Math.max(10, DRAFT_WRITE_THROTTLE_MS - elapsed));
+    this.draftTimers.set(uri, timer);
+  }
+
+  private persistAllDraftsSync() {
+    for (const meta of editorModelService.listMetas()) {
+      if (meta.binary || meta.truncated) continue;
+      if (!editorModelService.isDirty(meta.uri)) continue;
+      const model = editorModelService.getModel(meta.uri);
+      if (!model) continue;
+      writeFileDraft(meta.projectId, meta.relativePath, model.getValue(), meta.mtimeMs);
+    }
+  }
+
+  /* ------------------------------ автосохранение ------------------------------ */
+
+  private clearAutoSaveTimers(uri: string) {
+    const timers = this.autoSaveTimers.get(uri);
+    if (!timers) return;
+    if (timers.idle !== null) window.clearTimeout(timers.idle);
+    if (timers.max !== null) window.clearTimeout(timers.max);
+    this.autoSaveTimers.delete(uri);
+  }
+
+  private clearAllAutoSaveTimers() {
+    for (const uri of Array.from(this.autoSaveTimers.keys())) {
+      this.clearAutoSaveTimers(uri);
+    }
+  }
+
+  private scheduleAutoSave(uri: string) {
+    const existing = this.autoSaveTimers.get(uri) ?? { idle: null, max: null };
+    if (existing.idle !== null) window.clearTimeout(existing.idle);
+    existing.idle = window.setTimeout(() => {
+      existing.idle = null;
+      this.triggerAutoSave(uri);
+    }, AUTO_SAVE_IDLE_MS);
+    if (existing.max === null) {
+      existing.max = window.setTimeout(() => {
+        existing.max = null;
+        this.triggerAutoSave(uri);
+      }, AUTO_SAVE_MAX_WAIT_MS);
+    }
+    this.autoSaveTimers.set(uri, existing);
+  }
+
+  private triggerAutoSave(uri: string) {
+    this.clearAutoSaveTimers(uri);
+    const meta = editorModelService.getMeta(uri);
+    const model = editorModelService.getModel(uri);
+    if (!meta || !model || meta.binary || meta.truncated) return;
+    if (!editorModelService.isDirty(uri)) {
+      removeFileDraft(meta.projectId, meta.relativePath);
+      return;
+    }
+    if (useEditorStore.getState().conflicts[uri]) return;
+    if (this.saveQueue.has(uri)) return;
+    void this.saveUri(meta.projectId, uri).then((result) => {
+      if (result.ok) return;
+      // Ошибку/конфликт не скрываем: конфликт покажет баннер, ошибка — баннер ошибки.
+      if (result.conflict) return;
+      const currentMeta = editorModelService.getMeta(uri);
+      if (currentMeta && isDocumentVisible() && editorModelService.isDirty(uri)) {
+        this.scheduleAutoSave(uri);
+      }
+    });
+  }
+
+  private flushPendingAutoSaves() {
+    const uris = new Set<string>(this.autoSaveTimers.keys());
+    for (const meta of editorModelService.listMetas()) {
+      if (meta.binary || meta.truncated) continue;
+      if (editorModelService.isDirty(meta.uri)) uris.add(meta.uri);
+    }
+    for (const uri of uris) {
+      this.clearAutoSaveTimers(uri);
+      this.persistDraftSync(uri);
+      this.triggerAutoSave(uri);
+    }
+  }
+
+  private persistDraftSync(uri: string) {
+    const meta = editorModelService.getMeta(uri);
+    const model = editorModelService.getModel(uri);
+    if (!meta || !model || meta.binary || meta.truncated) return;
+    if (!editorModelService.isDirty(uri)) return;
+    writeFileDraft(meta.projectId, meta.relativePath, model.getValue(), meta.mtimeMs);
+  }
+
+  private enqueueSave<T>(uri: string, task: () => Promise<T>): Promise<T> {
+    const previous = this.saveQueue.get(uri) ?? Promise.resolve();
+    const next = previous.catch(() => undefined).then(task);
+    this.saveQueue.set(uri, next);
+    const cleanup = () => {
+      if (this.saveQueue.get(uri) === next) {
+        this.saveQueue.delete(uri);
+      }
+    };
+    void next.then(cleanup, cleanup);
+    return next;
+  }
+
+  private async waitForPendingSave(uri: string): Promise<void> {
+    const pending = this.saveQueue.get(uri);
+    if (pending) {
+      await pending.catch(() => undefined);
+    }
+  }
+
+  /* --------------------------------- открытие --------------------------------- */
 
   async openFile(
     projectId: string,
@@ -97,7 +322,13 @@ class DocumentService {
           `/projects/${projectId}/file?path=${encodeURIComponent(relativePath)}`,
         );
         const snapshot = useLanguageRegistryStore.getState().snapshot;
-        const firstLine = data.content ? data.content.split(/\r?\n/, 1)[0] : undefined;
+        const draft =
+          !data.binary && !data.truncated
+            ? readFileDraft(projectId, relativePath)
+            : null;
+        const restoredDraft = Boolean(draft && draft.content !== (data.content ?? ''));
+        const content = restoredDraft ? draft!.content : (data.content ?? '');
+        const firstLine = content ? content.split(/\r?\n/, 1)[0] : undefined;
         const languageId = data.binary
           ? 'plaintext'
           : detectLanguageIdForFile(snapshot, full, firstLine);
@@ -106,19 +337,35 @@ class DocumentService {
           relativePath,
           fullPath: full,
           uri,
-          content: data.content ?? '',
+          content,
           languageId,
-          mtimeMs: data.mtimeMs,
+          mtimeMs:
+            restoredDraft && draft && draft.baseMtimeMs > 0
+              ? draft.baseMtimeMs
+              : data.mtimeMs,
           size: data.size,
           binary: data.binary,
           truncated: data.truncated,
+          markSaved: !restoredDraft,
         });
         if (!data.truncated && !data.binary) {
-          useEditorStore.getState().setDirty(uri, false);
+          if (restoredDraft) {
+            editorModelService.markUnsaved(uri);
+          } else {
+            if (draft) removeFileDraft(projectId, relativePath);
+            useEditorStore.getState().setDirty(uri, false);
+          }
         }
         useEditorStore.getState().setError(uri, null);
         const tab: EditorTab = { uri, relativePath, name: data.name };
         useEditorStore.getState().addTab(tab, options.activate !== false);
+        if (restoredDraft) {
+          useEditorStore
+            .getState()
+            .setStatusMessage(`Восстановлены несохранённые изменения: ${data.name}`);
+          this.scheduleDraftWrite(uri);
+          this.scheduleAutoSave(uri);
+        }
         return uri;
       } catch (error) {
         const message = error instanceof Error ? error.message : 'Не удалось открыть файл';
@@ -136,18 +383,50 @@ class DocumentService {
     }
   }
 
+  /** Забыть черновик и отложенные сохранения файла (например, при закрытии с отбрасыванием правок). */
+  discardDraft(uri: string) {
+    const meta = editorModelService.getMeta(uri);
+    if (meta) removeFileDraft(meta.projectId, meta.relativePath);
+    this.clearDraftTimer(uri);
+    this.clearAutoSaveTimers(uri);
+    this.lastDraftWriteAt.delete(uri);
+  }
+
   async closeTab(uri: string): Promise<void> {
     const state = useEditorStore.getState();
     const tab = state.tabs.find((item) => item.uri === uri);
     if (!tab) return;
+    const meta = editorModelService.getMeta(uri);
+
+    if (editorModelService.isDirty(uri)) {
+      this.clearAutoSaveTimers(uri);
+      const projectId = state.currentProjectId ?? meta?.projectId ?? null;
+      if (projectId && !useEditorStore.getState().conflicts[uri]) {
+        // В WebStorm закрытие вкладки не теряет изменения: сначала пробуем сохранить.
+        await this.waitForPendingSave(uri);
+        const result = await this.saveUri(projectId, uri);
+        if (result.conflict) {
+          // Конфликт уже показан баннером; спрашиваем пользователя ниже.
+        }
+      }
+    }
+
     if (editorModelService.isDirty(uri)) {
       const confirmed =
         typeof window !== 'undefined'
           ? window.confirm(`Файл «${tab.name}» изменён. Закрыть без сохранения?`)
           : true;
-      if (!confirmed) return;
+      if (!confirmed) {
+        if (meta) this.scheduleAutoSave(uri);
+        return;
+      }
+      if (meta) removeFileDraft(meta.projectId, meta.relativePath);
+      this.clearDraftTimer(uri);
     }
-    const nextTab = state.closeTab(uri);
+
+    this.clearAutoSaveTimers(uri);
+    this.clearDraftTimer(uri);
+    const nextTab = useEditorStore.getState().closeTab(uri);
     editorModelService.disposeModel(uri);
     useProblemsStore.getState().clearUri(uri);
     if (nextTab) {
@@ -157,11 +436,21 @@ class DocumentService {
     }
   }
 
+  /* --------------------------------- сохранение --------------------------------- */
+
   async saveUri(
     projectId: string,
     uri: string,
     options: { force?: boolean; create?: boolean } = {},
-  ): Promise<{ ok: boolean; conflict?: boolean; error?: string }> {
+  ): Promise<SaveResult> {
+    return this.enqueueSave(uri, () => this.performSaveUri(projectId, uri, options));
+  }
+
+  private async performSaveUri(
+    projectId: string,
+    uri: string,
+    options: { force?: boolean; create?: boolean } = {},
+  ): Promise<SaveResult> {
     const meta = editorModelService.getMeta(uri);
     const model = editorModelService.getModel(uri);
     if (!meta || !model) return { ok: false, error: 'Модель не найдена' };
@@ -169,8 +458,11 @@ class DocumentService {
       return { ok: false, error: 'Файл открыт только для чтения' };
     }
     if (!options.force && !editorModelService.isDirty(uri)) {
+      removeFileDraft(meta.projectId, meta.relativePath);
       return { ok: true };
     }
+    const content = model.getValue();
+    const altVersion = model.getAlternativeVersionId();
     try {
       const result = await api<{ ok: boolean; mtimeMs: number; size: number }>(
         `/projects/${projectId}/file`,
@@ -178,23 +470,40 @@ class DocumentService {
           method: 'PUT',
           body: JSON.stringify({
             path: meta.relativePath,
-            content: model.getValue(),
+            content,
             baseMtimeMs: meta.mtimeMs,
             force: Boolean(options.force),
             create: options.create,
           }),
         },
       );
-      editorModelService.markSaved(uri, result.mtimeMs, result.size);
+      const currentMeta = editorModelService.getMeta(uri);
+      if (!currentMeta) {
+        return { ok: true };
+      }
+      editorModelService.markSaved(uri, result.mtimeMs, result.size, altVersion);
       useEditorStore.getState().clearConflict(uri);
       useEditorStore.getState().setError(uri, null);
+
+      const currentModel = editorModelService.getModel(uri);
+      if (currentModel && editorModelService.isDirty(uri)) {
+        // Пользователь продолжил печатать, пока шло сохранение — черновик актуален,
+        // планируем следующее сохранение.
+        this.writeDraftForUri(uri);
+        this.scheduleAutoSave(uri);
+      } else {
+        removeFileDraft(currentMeta.projectId, currentMeta.relativePath);
+        this.clearDraftTimer(uri);
+        this.clearAutoSaveTimers(uri);
+      }
       void useFileTreeStore.getState().refreshGitStatus();
       return { ok: true };
     } catch (error) {
       if (error instanceof ApiError && error.data?.code === 'FILE_CONFLICT') {
+        const currentMeta = editorModelService.getMeta(uri) ?? meta;
         const conflict: EditorConflict = {
           uri,
-          relativePath: meta.relativePath,
+          relativePath: currentMeta.relativePath,
           kind: 'modified',
           message: error.data.message || 'Файл изменён на диске',
           currentMtimeMs: error.data.currentMtimeMs,
@@ -203,6 +512,7 @@ class DocumentService {
           truncated: error.data.truncated,
         };
         useEditorStore.getState().setConflict(conflict);
+        this.clearAutoSaveTimers(uri);
         return { ok: false, conflict: true };
       }
       const message = error instanceof Error ? error.message : 'Не удалось сохранить файл';
@@ -230,15 +540,24 @@ class DocumentService {
     return result.ok;
   }
 
-  async saveAll(force = false): Promise<void> {
+  async saveAll(force = false): Promise<number> {
     const { tabs, currentProjectId, conflicts } = useEditorStore.getState();
-    if (!currentProjectId) return;
+    if (!currentProjectId) return 0;
+    let saved = 0;
     for (const tab of tabs) {
       if (!editorModelService.isDirty(tab.uri)) continue;
       if (conflicts[tab.uri] && !force) continue;
-      await this.saveUri(currentProjectId, tab.uri, { force });
+      this.clearAutoSaveTimers(tab.uri);
+      const result = await this.saveUri(currentProjectId, tab.uri, { force });
+      if (result.ok) saved += 1;
     }
     void useFileTreeStore.getState().refreshGitStatus();
+    return saved;
+  }
+
+  /** Явное сохранение всех изменённых буферов (Ctrl+S / перед пересборкой). */
+  async saveAllImmediate(force = false): Promise<number> {
+    return this.saveAll(force);
   }
 
   private async fetchFile(projectId: string, relativePath: string): Promise<ProjectFileContent> {
@@ -259,7 +578,12 @@ class DocumentService {
         size: data.size,
         truncated: data.truncated,
       });
-      if (markSaved) editorModelService.markSaved(uri, data.mtimeMs, data.size);
+      if (markSaved) {
+        editorModelService.markSaved(uri, data.mtimeMs, data.size);
+        removeFileDraft(meta.projectId, meta.relativePath);
+        this.clearDraftTimer(uri);
+        this.clearAutoSaveTimers(uri);
+      }
     } finally {
       emitReload({ phase: 'after', uri, relativePath });
     }
@@ -305,6 +629,12 @@ class DocumentService {
       // Файл удалён: показываем пустой буфер как перечитанный и снимаем конфликт.
       editorModelService.replaceContentPreservingUndo(uri, '', true);
       useEditorStore.getState().clearConflict(uri);
+      const meta = editorModelService.getMeta(uri);
+      if (meta) {
+        removeFileDraft(meta.projectId, meta.relativePath);
+        this.clearDraftTimer(uri);
+        this.clearAutoSaveTimers(uri);
+      }
       return;
     }
     await this.reloadFromDisk(projectId, uri);
@@ -320,43 +650,52 @@ class DocumentService {
     if (!project) return;
     for (const event of events) {
       const uri = event.uri || uriFor(project.path, event.relativePath).uri;
-      const meta = editorModelService.getMeta(uri);
+      let meta = editorModelService.getMeta(uri);
       if (!meta) continue;
       if (meta.binary || meta.truncated) continue;
-      if (event.type === 3) {
-        if (editorModelService.isDirty(uri)) {
-          useEditorStore.getState().setConflict({
-            uri,
-            relativePath: meta.relativePath,
-            kind: 'deleted',
-            message: 'Файл удалён на диске, а в редакторе есть несохранённые изменения',
-          });
-        } else {
-          useEditorStore.getState().setConflict({
-            uri,
-            relativePath: meta.relativePath,
-            kind: 'deleted',
-            message: 'Файл удалён на диске',
-          });
-        }
-        continue;
-      }
-      let data: ProjectFileContent;
+
+      // Если прямо сейчас идёт наше собственное сохранение — дожидаемся его,
+      // чтобы событие watcher-а не приняли за внешнее изменение.
+      await this.waitForPendingSave(uri);
+      meta = editorModelService.getMeta(uri);
+      if (!meta) continue;
+
+      let data: ProjectFileContent | null = null;
       try {
         data = await this.fetchFile(projectId, meta.relativePath);
       } catch {
+        data = null;
+      }
+      const metaAfterFetch = editorModelService.getMeta(uri);
+      if (!metaAfterFetch) continue;
+
+      if (!data) {
+        // Файл реально удалён (или стал недоступен) на диске.
+        this.clearAutoSaveTimers(uri);
         useEditorStore.getState().setConflict({
           uri,
-          relativePath: meta.relativePath,
+          relativePath: metaAfterFetch.relativePath,
           kind: 'deleted',
-          message: 'Файл больше недоступен на диске',
+          message: editorModelService.isDirty(uri)
+            ? 'Файл удалён на диске, а в редакторе есть несохранённые изменения'
+            : 'Файл удалён на диске',
         });
         continue;
       }
+
+      // Диск не новее известного нам mtime — это эхо собственного сохранения
+      // (или повторное событие). Не считаем его внешним конфликтом.
+      if (data.mtimeMs <= metaAfterFetch.mtimeMs + 1) {
+        if (data.mtimeMs !== metaAfterFetch.mtimeMs || data.size !== metaAfterFetch.size) {
+          editorModelService.updateMeta(uri, { mtimeMs: data.mtimeMs, size: data.size });
+        }
+        continue;
+      }
+
       if (data.binary) {
         useEditorStore.getState().setConflict({
           uri,
-          relativePath: meta.relativePath,
+          relativePath: metaAfterFetch.relativePath,
           kind: 'modified',
           message: 'Файл на диске изменён (бинарный)',
           currentSize: data.size,
@@ -364,17 +703,23 @@ class DocumentService {
         });
         continue;
       }
+
       const model = editorModelService.getModel(uri);
       if (!model) continue;
       if (editorModelService.isDirty(uri)) {
         if (model.getValue() === (data.content ?? '')) {
-          // Диск совпадает с буфером — конфликта нет.
-          editorModelService.updateMeta(uri, { mtimeMs: data.mtimeMs, size: data.size });
+          // Диск совпадает с буфером — конфликта нет, буфер считается сохранённым.
+          editorModelService.markSaved(uri, data.mtimeMs, data.size);
+          removeFileDraft(metaAfterFetch.projectId, metaAfterFetch.relativePath);
+          this.clearDraftTimer(uri);
+          this.clearAutoSaveTimers(uri);
+          useEditorStore.getState().clearConflict(uri);
           continue;
         }
+        this.clearAutoSaveTimers(uri);
         useEditorStore.getState().setConflict({
           uri,
-          relativePath: meta.relativePath,
+          relativePath: metaAfterFetch.relativePath,
           kind: 'modified',
           message: 'Файл изменён на диске, есть несохранённые изменения',
           currentMtimeMs: data.mtimeMs,
@@ -386,7 +731,7 @@ class DocumentService {
       }
       // Чистый буфер — тихо перечитываем и сохраняем позицию курсора.
       if (model.getValue() !== (data.content ?? '')) {
-        this.applyReload(uri, meta.relativePath, data, true);
+        this.applyReload(uri, metaAfterFetch.relativePath, data, true);
       } else {
         editorModelService.updateMeta(uri, { mtimeMs: data.mtimeMs, size: data.size });
         editorModelService.markSaved(uri, data.mtimeMs, data.size);
@@ -399,6 +744,12 @@ class DocumentService {
   resetForProject(projectId: string | null) {
     const state = useEditorStore.getState();
     if (state.currentProjectId === projectId) return;
+    // Сохраняем черновики всех несохранённых буферов, чтобы они не потерялись при смене проекта.
+    this.persistAllDraftsSync();
+    this.clearAllAutoSaveTimers();
+    for (const timer of this.draftTimers.values()) window.clearTimeout(timer);
+    this.draftTimers.clear();
+    this.lastDraftWriteAt.clear();
     editorModelService.disposeAll();
     useProblemsStore.getState().clearAll();
     state.resetProjectState();

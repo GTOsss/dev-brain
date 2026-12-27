@@ -38,9 +38,13 @@ import { joinProjectPath } from '@/modules/projects/utils';
 import { FileTypeIcon } from '@/modules/projects/components/FileTypeIcon';
 import { formatFileSize } from '@/modules/projects/utils';
 import { api } from '@/shared/api/client';
+import type { ProjectGitHeadContent } from '@/shared/types';
 import { getActiveLspClient, setEditorRevealHandler } from '../lsp/context';
 import { applyWorkspaceEditClient, executeLspCodeAction, openLspUri, uriToRelative } from '../lsp/applyEdit';
 import { fireInlayHintsChanged, fireSemanticTokensChanged } from '../lsp/providers';
+import { computeGitChangeBlocks, type GitChangeBlock } from '../git/gitChanges';
+import { buildGitDecorations } from '../git/gitDecorations';
+import { rebuildProject, setExplicitSavePrepareHook } from '../commands';
 
 type QuickMode = 'files' | 'symbols' | 'outline' | 'hierarchy';
 
@@ -119,9 +123,15 @@ export function EditorArea() {
   const setDialogOpen = useLanguageSettingsDialogStore((state) => state.setOpen);
 
   const activeTab = tabs.find((tab) => tab.uri === activeUri) ?? null;
+  const activeRelativePath = activeTab?.relativePath ?? null;
+  const activeGitStatus = useFileTreeStore((state) => {
+    if (!activeRelativePath) return null;
+    return state.gitEntries.find((entry) => entry.path === activeRelativePath)?.status ?? null;
+  });
   const activeMeta = activeUri ? editorModelService.getMeta(activeUri) : undefined;
   const activeEditorModel = activeUri ? editorModelService.getModel(activeUri) : null;
   const activeLanguageId = activeEditorModel?.getLanguageId() ?? activeMeta?.languageId ?? 'plaintext';
+  const activeWordWrap = Boolean(settings.wordWrapByLanguage[activeLanguageId]);
   const languageDto = snapshot?.languages.find((language) => language.id === activeLanguageId);
   const activeLanguageCapabilities: Record<string, boolean> = languageDto?.capabilities ?? {};
 
@@ -143,6 +153,68 @@ export function EditorArea() {
   const [symbolsRevision, setSymbolsRevision] = useState(0);
   const [quick, setQuick] = useState<QuickState | null>(null);
   const [copied, setCopied] = useState(false);
+
+  /* ------------------------------ git-изменения в файле ------------------------------ */
+
+  const [gitChanges, setGitChanges] = useState<GitChangeBlock[]>([]);
+  const gitChangesRef = useRef<GitChangeBlock[]>([]);
+  const gitHeadRef = useRef<{ uri: string; content: string | null } | null>(null);
+  const gitDecorationIdsRef = useRef(new Map<string, string[]>());
+  const [gitHeadRevision, setGitHeadRevision] = useState(0);
+
+  const recomputeGitChanges = useCallback((uri: string, headContent: string | null) => {
+    if (headContent === null) {
+      gitChangesRef.current = [];
+      setGitChanges([]);
+      return;
+    }
+    const model = editorModelService.getModel(uri);
+    if (!model) {
+      gitChangesRef.current = [];
+      setGitChanges([]);
+      return;
+    }
+    try {
+      const blocks = computeGitChangeBlocks(headContent, model.getValue());
+      gitChangesRef.current = blocks;
+      setGitChanges(blocks);
+    } catch {
+      gitChangesRef.current = [];
+      setGitChanges([]);
+    }
+  }, []);
+
+  const navigateGitChange = useCallback((direction: 'next' | 'prev') => {
+    const editor = editorRef.current;
+    if (!editor) return;
+    const blocks = gitChangesRef.current;
+    if (blocks.length === 0) return;
+    const currentLine = editor.getPosition()?.lineNumber ?? 1;
+    let target: GitChangeBlock | undefined;
+    if (direction === 'next') {
+      target = blocks.find((block) => block.startLine > currentLine) ?? blocks[0];
+    } else {
+      target =
+        [...blocks].reverse().find((block) => block.startLine < currentLine) ??
+        blocks[blocks.length - 1];
+    }
+    if (!target) return;
+    const position = new monaco.Position(target.startLine, 1);
+    editor.setPosition(position);
+    editor.revealPositionInCenterIfOutsideViewport(position);
+    editor.focus();
+  }, []);
+
+  const toggleWordWrap = useCallback(() => {
+    const state = useEditorStore.getState();
+    const uri = state.activeUri;
+    if (!uri) return;
+    const model = editorModelService.getModel(uri);
+    const languageId =
+      model?.getLanguageId() ?? editorModelService.getMeta(uri)?.languageId ?? 'plaintext';
+    const next = !state.settings.wordWrapByLanguage[languageId];
+    state.setWordWrapForLanguage(languageId, next);
+  }, []);
 
   const activeConflict: EditorConflict | null = useMemo(() => {
     const openUris = new Set(tabs.map((tab) => tab.uri));
@@ -265,7 +337,7 @@ export function EditorArea() {
       tabSize: useEditorStore.getState().settings.tabSize,
       insertSpaces: useEditorStore.getState().settings.insertSpaces,
       minimap: { enabled: useEditorStore.getState().settings.minimap },
-      wordWrap: useEditorStore.getState().settings.wordWrap ? 'on' : 'off',
+      wordWrap: 'off',
       bracketPairColorization: {
         enabled: useEditorStore.getState().settings.bracketPairColorization,
       },
@@ -276,6 +348,8 @@ export function EditorArea() {
       cursorSmoothCaretAnimation: 'on',
       renderWhitespace: 'selection',
       renderLineHighlight: 'all',
+      glyphMargin: true,
+      overviewRulerLanes: 3,
       guides: {
         bracketPairs: useEditorStore.getState().settings.bracketPairColorization,
         bracketPairsHorizontal: false,
@@ -376,14 +450,14 @@ export function EditorArea() {
 
     actionsRef.current = {
       saveActive: async () => {
-        await runSaveHooks();
-        await documentService.saveActive();
-        const uri = useEditorStore.getState().activeUri;
-        if (uri) getActiveLspClient()?.didSave(uri);
+        // Ctrl+S в стиле WebStorm: явное сохранение всех буферов + пересборка языковой сессии.
+        await rebuildProject();
       },
       saveAll: async () => {
-        await documentService.saveAll();
+        await rebuildProject();
       },
+      gitNextChange: () => navigateGitChange('next'),
+      gitPrevChange: () => navigateGitChange('prev'),
       closeActive: () => {
         const uri = useEditorStore.getState().activeUri;
         if (uri) void documentService.closeTab(uri);
@@ -477,6 +551,7 @@ export function EditorArea() {
       moveLineDown: () => runAction('editor.action.moveLinesDownAction'),
       toggleProblems: () => useProblemsStore.getState().togglePanel(),
       toggleOutline: () => useEditorStore.getState().setOutlineOpen(!useEditorStore.getState().outlineOpen),
+      toggleWordWrap,
       toggleComment: () => runAction('editor.action.commentLine'),
     };
 
@@ -595,6 +670,9 @@ export function EditorArea() {
       keybindings: [ctrl | shift | key(monaco.KeyCode.KeyM)],
     });
     register('ai-ide.toggleOutline', 'Показать/скрыть структуру файла', 'toggleOutline', {});
+    register('ai-ide.toggleWordWrap', 'Перенос длинных строк (Word Wrap)', 'toggleWordWrap', {
+      keybindings: [alt | key(monaco.KeyCode.KeyZ)],
+    });
     register('ai-ide.deleteLine', 'Удалить строку', 'deleteLine', {
       keybindings: [ctrl | key(monaco.KeyCode.KeyY)],
       contextMenuGroupId: '1_modification',
@@ -606,6 +684,20 @@ export function EditorArea() {
     register('ai-ide.moveLineDown', 'Переместить строку вниз', 'moveLineDown', {
       keybindings: [alt | key(monaco.KeyCode.DownArrow)],
     });
+    register('ai-ide.gitNextChange', 'Git: следующее изменение в файле', 'gitNextChange', {
+      keybindings: [
+        ctrl | shift | alt | key(monaco.KeyCode.DownArrow),
+        ctrl | shift | alt | key(monaco.KeyCode.RightArrow),
+      ],
+    });
+    register('ai-ide.gitPrevChange', 'Git: предыдущее изменение в файле', 'gitPrevChange', {
+      keybindings: [
+        ctrl | shift | alt | key(monaco.KeyCode.UpArrow),
+        ctrl | shift | alt | key(monaco.KeyCode.LeftArrow),
+      ],
+    });
+
+    const unsetExplicitSaveHook = setExplicitSavePrepareHook(runSaveHooks);
 
     const reloadUnsubscribe = onEditorReload((event) => {
       const currentEditor = editorRef.current;
@@ -633,6 +725,7 @@ export function EditorArea() {
     });
 
     return () => {
+      unsetExplicitSaveHook();
       reloadUnsubscribe();
       cursorDisposable.dispose();
       const model = editor.getModel();
@@ -657,7 +750,7 @@ export function EditorArea() {
       tabSize: settings.tabSize,
       insertSpaces: settings.insertSpaces,
       minimap: { enabled: settings.minimap },
-      wordWrap: settings.wordWrap ? 'on' : 'off',
+      wordWrap: activeWordWrap ? 'on' : 'off',
       bracketPairColorization: { enabled: settings.bracketPairColorization },
       guides: {
         bracketPairs: settings.bracketPairColorization,
@@ -668,7 +761,7 @@ export function EditorArea() {
       },
       stickyScroll: { enabled: settings.stickyScroll },
     });
-  }, [settings]);
+  }, [settings, activeWordWrap]);
 
   // Переключение модели активной вкладки.
   useEffect(() => {
@@ -703,6 +796,128 @@ export function EditorArea() {
       });
     }
   }, [activeUri, tabs, tryApplyReveal]);
+
+  // Загрузка HEAD-версии активного файла и расчёт git-изменений.
+  useEffect(() => {
+    if (!projectId || !activeUri || !activeRelativePath) {
+      gitHeadRef.current = null;
+      recomputeGitChanges(activeUri ?? '', null);
+      return;
+    }
+    if (activeGitStatus === 'ignored') {
+      gitHeadRef.current = { uri: activeUri, content: null };
+      recomputeGitChanges(activeUri, null);
+      return;
+    }
+    let cancelled = false;
+    gitHeadRef.current = null;
+    recomputeGitChanges(activeUri, null);
+    void (async () => {
+      try {
+        const result = await api<ProjectGitHeadContent>(
+          `/projects/${projectId}/git-head-content?path=${encodeURIComponent(activeRelativePath)}`,
+        );
+        if (cancelled) return;
+        const head = result.isGitRepository && !result.binary ? result.content : null;
+        gitHeadRef.current = { uri: activeUri, content: head };
+        recomputeGitChanges(activeUri, head);
+      } catch {
+        if (cancelled) return;
+        gitHeadRef.current = { uri: activeUri, content: null };
+        recomputeGitChanges(activeUri, null);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    projectId,
+    activeUri,
+    activeRelativePath,
+    activeGitStatus,
+    gitHeadRevision,
+    recomputeGitChanges,
+  ]);
+
+  // Глобальная команда перехода по Git-изменениям (Ctrl+Shift+Alt+стрелки).
+  useEffect(() => {
+    const onGitChange = (event: Event) => {
+      const direction = (event as CustomEvent<{ direction?: 'next' | 'prev' }>).detail
+        ?.direction;
+      if (direction === 'next' || direction === 'prev') {
+        navigateGitChange(direction);
+      }
+    };
+    window.addEventListener('ai-ide:git-change', onGitChange);
+    return () => window.removeEventListener('ai-ide:git-change', onGitChange);
+  }, [navigateGitChange]);
+
+  // Обновляем базовую версию HEAD при возврате фокуса на окно (могли переключить ветку/сделать коммит).
+  useEffect(() => {
+    const onFocus = () => {
+      if (useEditorStore.getState().activeUri) {
+        setGitHeadRevision((value) => value + 1);
+      }
+    };
+    window.addEventListener('focus', onFocus);
+    return () => window.removeEventListener('focus', onFocus);
+  }, []);
+
+  // Пересчитываем git-изменения при наборе текста в активном буфере (с коротким дебаунсом).
+  useEffect(() => {
+    let timer: number | null = null;
+    const off = editorModelService.onDidChangeContent((event) => {
+      if (event.uri !== useEditorStore.getState().activeUri) return;
+      if (timer !== null) window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        timer = null;
+        if (useEditorStore.getState().activeUri !== event.uri) return;
+        const head = gitHeadRef.current?.uri === event.uri ? gitHeadRef.current.content : null;
+        recomputeGitChanges(event.uri, head);
+      }, 180);
+    });
+    return () => {
+      off();
+      if (timer !== null) window.clearTimeout(timer);
+    };
+  }, [recomputeGitChanges]);
+
+  // Применяем декорации git-изменений к модели активного файла.
+  useEffect(() => {
+    const decorationMap = gitDecorationIdsRef.current;
+    for (const [uri, ids] of Array.from(decorationMap.entries())) {
+      if (uri === activeUri) continue;
+      const model = editorModelService.getModel(uri);
+      if (model) {
+        try {
+          model.deltaDecorations(ids, []);
+        } catch {
+          // модель могла быть освобождена
+        }
+      }
+      decorationMap.delete(uri);
+    }
+    if (!activeUri) return;
+    // Пока HEAD для нового активного файла не загружен, не применяем чужие изменения.
+    if (!gitHeadRef.current || gitHeadRef.current.uri !== activeUri) return;
+    const model = editorModelService.getModel(activeUri);
+    if (!model) return;
+    const previous = decorationMap.get(activeUri) ?? [];
+    try {
+      const decorations = buildGitDecorations(model, gitChanges);
+      const ids = model.deltaDecorations(previous, decorations);
+      decorationMap.set(activeUri, ids);
+    } catch {
+      // декорации не должны ломать редактор
+    }
+  }, [activeUri, gitChanges, tabs]);
+
+  useEffect(() => {
+    const off = editorModelService.onDidCloseModel((uri) => {
+      gitDecorationIdsRef.current.delete(uri);
+    });
+    return off;
+  }, []);
 
   // Реакция на обновление модели (например, после подгрузки грамматик).
   useEffect(
@@ -1125,7 +1340,8 @@ export function EditorArea() {
     if (!projectId) return;
     if (action === 'close') {
       const wasDirty = editorModelService.isDirty(conflict.uri);
-      // Снимаем dirty-флаг, чтобы не спрашивать подтверждение повторно.
+      // Отбрасываем черновик и снимаем dirty-флаг, чтобы не спрашивать подтверждение повторно.
+      documentService.discardDraft(conflict.uri);
       if (wasDirty) editorModelService.markSaved(conflict.uri);
       await documentService.closeTab(conflict.uri);
       return;
@@ -1203,7 +1419,7 @@ export function EditorArea() {
         <div className="flex shrink-0 items-center gap-0.5 border-l border-black/30 px-1">
           <button
             type="button"
-            title="Сохранить (Ctrl+S)"
+            title="Сохранить и пересобрать (Ctrl+S)"
             onClick={() => void actionsRef.current.saveActive?.()}
             className="rounded p-1 text-slate-400 transition hover:bg-white/10 hover:text-white"
           >
@@ -1469,6 +1685,16 @@ export function EditorArea() {
           </span>
         )}
         {activeTab && (
+          <span
+            className={`text-slate-500 ${
+              gitChanges.length > 0 ? 'text-[#6ca4e8]' : ''
+            }`}
+            title="Изменения Git в файле. Ctrl+Shift+Alt+↑/↓ — переход между изменениями, наведение на маркер — превью"
+          >
+            Git: {gitChanges.length > 0 ? `${gitChanges.length} изм.` : 'нет изменений'}
+          </span>
+        )}
+        {activeTab && (
           <span className="text-slate-500">
             Пробелов: {settings.tabSize}
             {settings.insertSpaces ? ' sp' : ' tab'}
@@ -1515,6 +1741,17 @@ export function EditorArea() {
             }`}
           >
             format on save
+          </button>
+          <button
+            type="button"
+            title={`Перенос длинных строк для типа файла «${languageDto?.name ?? activeLanguageId}» без изменения файла (Alt+Z)`}
+            onClick={toggleWordWrap}
+            disabled={!activeTab}
+            className={`rounded px-1.5 py-0.5 text-[10px] transition hover:bg-white/10 disabled:cursor-default disabled:opacity-40 ${
+              activeWordWrap ? 'bg-blue-600/20 text-blue-200' : 'text-slate-500'
+            }`}
+          >
+            wrap
           </button>
           <button
             type="button"

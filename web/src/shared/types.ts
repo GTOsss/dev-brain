@@ -118,6 +118,13 @@ export interface ProjectGitFileDiff {
   notice: string | null;
 }
 
+export interface ProjectGitHeadContent {
+  isGitRepository: boolean;
+  existsInHead: boolean;
+  binary: boolean;
+  content: string;
+}
+
 export interface GitCommitResult {
   ok: boolean;
   hash: string;

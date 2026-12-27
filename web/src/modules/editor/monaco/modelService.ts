@@ -138,6 +138,8 @@ class EditorModelService {
     this.metas.set(input.uri, meta);
     if (input.markSaved !== false) {
       this.savedAltVersions.set(input.uri, model.getAlternativeVersionId());
+    } else if (!this.savedAltVersions.has(input.uri)) {
+      this.savedAltVersions.set(input.uri, -1);
     }
     if (!this.contentListeners.has(input.uri)) {
       const disposable = model.onDidChangeContent((event) => {
@@ -197,9 +199,14 @@ class EditorModelService {
     this.metas.set(uri, { ...meta, ...patch });
   }
 
-  markSaved(uri: string, mtimeMs?: number, size?: number) {
+  markSaved(uri: string, mtimeMs?: number, size?: number, altVersionId?: number) {
     const model = this.getModel(uri);
-    if (model) this.savedAltVersions.set(uri, model.getAlternativeVersionId());
+    if (model) {
+      this.savedAltVersions.set(
+        uri,
+        altVersionId !== undefined ? altVersionId : model.getAlternativeVersionId(),
+      );
+    }
     const meta = this.metas.get(uri);
     if (meta) {
       this.metas.set(uri, {
@@ -208,9 +215,24 @@ class EditorModelService {
         ...(size !== undefined ? { size } : {}),
       });
     }
+    const dirty = this.isDirty(uri);
     for (const listener of this.stateListeners) {
       try {
-        listener(uri, false);
+        listener(uri, dirty);
+      } catch {
+        // игнорируем
+      }
+    }
+  }
+
+  /** Помечает модель как изменённую (используется при восстановлении черновика). */
+  markUnsaved(uri: string) {
+    const model = this.getModel(uri);
+    if (!model) return;
+    this.savedAltVersions.set(uri, model.getAlternativeVersionId() - 1);
+    for (const listener of this.stateListeners) {
+      try {
+        listener(uri, true);
       } catch {
         // игнорируем
       }

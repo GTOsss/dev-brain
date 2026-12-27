@@ -15,10 +15,13 @@ import {
   ChevronsDownUp,
   Copy,
   Eye,
+  FilePlus,
   FolderOpen,
+  FolderPlus,
   Loader2,
   Plus,
   RefreshCw,
+  Search,
   X,
 } from 'lucide-react';
 import type { GitFileStatus, Project, ProjectEntry } from '@/shared/types';
@@ -101,6 +104,56 @@ interface ContextMenuState {
 interface MergedEntry {
   entry: ProjectEntry;
   isGhost: boolean;
+}
+
+type CreateKind = 'file' | 'directory';
+
+interface CreateMenuState {
+  x: number;
+  y: number;
+  baseDir: string;
+}
+
+interface CreateDialogState {
+  kind: CreateKind;
+  baseDir: string;
+}
+
+interface SpeedSearchState {
+  query: string;
+  matchIndex: number;
+}
+
+function parentDirOf(relativePath: string): string {
+  const index = relativePath.lastIndexOf('/');
+  return index === -1 ? ROOT_PATH : relativePath.slice(0, index);
+}
+
+/**
+ * Нормализует введённый пользователем путь (как в WebStorm):
+ * поддерживает вложенные папки через / и \ , схлопывает пустые сегменты и .,
+ * а .. применяет к уже набранному пути (с проверкой выхода за корень проекта).
+ */
+function normalizeCreatePath(baseDir: string, rawInput: string): string {
+  let input = rawInput.trim().replace(/\\/g, '/');
+  let base = baseDir;
+  if (input.startsWith('/')) {
+    base = '';
+    input = input.replace(/^\/+/, '');
+  }
+  const combined = base ? `${base}/${input}` : input;
+  const parts = combined.split('/');
+  const result: string[] = [];
+  for (const part of parts) {
+    if (!part || part === '.') continue;
+    if (part === '..') {
+      if (result.length === 0) throw new Error('Путь выходит за пределы проекта');
+      result.pop();
+      continue;
+    }
+    result.push(part);
+  }
+  return result.join('/');
 }
 
 function mergeDirectoryEntries(
@@ -214,14 +267,22 @@ export function ProjectExplorer() {
   const [projectMenuOpen, setProjectMenuOpen] = useState(false);
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
   const [treeFocused, setTreeFocused] = useState(false);
+  const [speedSearch, setSpeedSearch] = useState<SpeedSearchState | null>(null);
+  const [createMenu, setCreateMenu] = useState<CreateMenuState | null>(null);
+  const [createDialog, setCreateDialog] = useState<CreateDialogState | null>(null);
+  const [createName, setCreateName] = useState('');
+  const [createError, setCreateError] = useState<string | null>(null);
+  const [creating, setCreating] = useState(false);
 
   const projectMenuRef = useRef<HTMLDivElement | null>(null);
   const treeRef = useRef<HTMLDivElement | null>(null);
   const rowRefs = useRef(new Map<string, HTMLDivElement>());
-  const typeAheadRef = useRef<{ buffer: string; timer: number | null }>({
-    buffer: '',
-    timer: null,
-  });
+  const speedSearchInputRef = useRef<HTMLInputElement | null>(null);
+  const createMenuRef = useRef<HTMLDivElement | null>(null);
+  const createMenuFirstRef = useRef<HTMLButtonElement | null>(null);
+  const createMenuSecondRef = useRef<HTMLButtonElement | null>(null);
+  const createInputRef = useRef<HTMLInputElement | null>(null);
+  const speedSearchOpen = speedSearch !== null;
 
   useEffect(() => {
     useFileTreeStore.getState().init(activeProject ? activeProject.id : null);
@@ -281,14 +342,66 @@ export function ProjectExplorer() {
     };
   }, [contextMenu]);
 
-  useEffect(
-    () => () => {
-      if (typeAheadRef.current.timer !== null) {
-        window.clearTimeout(typeAheadRef.current.timer);
+  useEffect(() => {
+    if (!createMenu) return;
+    const handlePointerDown = (event: MouseEvent) => {
+      if (!createMenuRef.current?.contains(event.target as Node)) {
+        setCreateMenu(null);
       }
-    },
-    [],
-  );
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setCreateMenu(null);
+        treeRef.current?.focus({ preventScroll: true });
+      }
+    };
+    const handleWindowBlur = () => setCreateMenu(null);
+    const handleResize = () => setCreateMenu(null);
+    document.addEventListener('mousedown', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    window.addEventListener('blur', handleWindowBlur);
+    window.addEventListener('resize', handleResize);
+    const frame = window.requestAnimationFrame(() => createMenuFirstRef.current?.focus());
+    return () => {
+      window.cancelAnimationFrame(frame);
+      document.removeEventListener('mousedown', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('blur', handleWindowBlur);
+      window.removeEventListener('resize', handleResize);
+    };
+  }, [createMenu]);
+
+  useEffect(() => {
+    if (!createDialog) return;
+    const frame = window.requestAnimationFrame(() => {
+      createInputRef.current?.focus();
+      createInputRef.current?.select();
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [createDialog]);
+
+  useEffect(() => {
+    if (!speedSearchOpen) return;
+    const input = speedSearchInputRef.current;
+    if (!input) return;
+    input.focus({ preventScroll: true });
+    const length = input.value.length;
+    input.setSelectionRange(length, length);
+  }, [speedSearchOpen]);
+
+  useEffect(() => {
+    const onFocusExplorer = () => {
+      const currentSelected = useFileTreeStore.getState().selectedPath;
+      window.requestAnimationFrame(() => {
+        if (currentSelected !== null) {
+          rowRefs.current.get(currentSelected)?.scrollIntoView({ block: 'nearest' });
+        }
+        treeRef.current?.focus({ preventScroll: true });
+      });
+    };
+    window.addEventListener('ai-ide:focus-explorer', onFocusExplorer);
+    return () => window.removeEventListener('ai-ide:focus-explorer', onFocusExplorer);
+  }, []);
 
   const gitLookup = useMemo(() => buildGitTreeLookup(gitEntries), [gitEntries]);
   const deletedTree = useMemo(() => buildDeletedVirtualTree(gitEntries), [gitEntries]);
@@ -326,6 +439,190 @@ export function ProjectExplorer() {
     () => navigableRows.findIndex((row) => row.entry.path === selectedPath),
     [navigableRows, selectedPath],
   );
+
+  /* ------------------------- Speed Search (как в WebStorm) ------------------------- */
+
+  const speedSearchMatches = useMemo(() => {
+    const query = speedSearch?.query.trim().toLowerCase() ?? '';
+    if (!query) return [];
+    return navigableRows.filter(
+      (row) =>
+        row.entry.type === 'file' &&
+        !row.isGhost &&
+        row.entry.name.toLowerCase().includes(query),
+    );
+  }, [navigableRows, speedSearch?.query]);
+
+  const findSpeedSearchMatches = (query: string) => {
+    const needle = query.trim().toLowerCase();
+    if (!needle) return [];
+    // В поиске участвуют только файлы; папки (в том числе вложенные) не являются вхождениями.
+    return navigableRows.filter(
+      (row) =>
+        row.entry.type === 'file' &&
+        !row.isGhost &&
+        row.entry.name.toLowerCase().includes(needle),
+    );
+  };
+
+  const selectSpeedSearchMatch = (match: EntryTreeRow) => {
+    selectEntry(match.entry, { openFile: false });
+  };
+
+  const startSpeedSearch = (initialKey: string) => {
+    const matches = findSpeedSearchMatches(initialKey);
+    let matchIndex = 0;
+    if (selectedIndex >= 0) {
+      const currentMatch = matches.findIndex((row) => row.entry.path === selectedPath);
+      if (currentMatch >= 0) {
+        matchIndex = currentMatch;
+      } else {
+        const after = matches.findIndex((row) => navigableRows.indexOf(row) > selectedIndex);
+        matchIndex = after >= 0 ? after : 0;
+      }
+    }
+    setSpeedSearch({ query: initialKey, matchIndex });
+    const match = matches[matchIndex];
+    if (match) selectSpeedSearchMatch(match);
+  };
+
+  const updateSpeedSearchQuery = (value: string) => {
+    const matches = findSpeedSearchMatches(value);
+    const currentMatch = matches.findIndex((row) => row.entry.path === selectedPath);
+    const matchIndex = currentMatch >= 0 ? currentMatch : 0;
+    setSpeedSearch({ query: value, matchIndex });
+    if (matches[matchIndex]) selectSpeedSearchMatch(matches[matchIndex]);
+  };
+
+  const moveSpeedSearch = (delta: number) => {
+    if (!speedSearch) return;
+    const matches = findSpeedSearchMatches(speedSearch.query);
+    if (matches.length === 0) return;
+    const base = Math.min(Math.max(0, speedSearch.matchIndex), matches.length - 1);
+    const matchIndex = (base + delta + matches.length) % matches.length;
+    setSpeedSearch({ ...speedSearch, matchIndex });
+    selectSpeedSearchMatch(matches[matchIndex]);
+  };
+
+  const closeSpeedSearch = (refocusTree = true) => {
+    setSpeedSearch(null);
+    if (refocusTree) {
+      window.requestAnimationFrame(() => treeRef.current?.focus({ preventScroll: true }));
+    }
+  };
+
+  const activeSpeedSearchIndex =
+    speedSearch && speedSearchMatches.length > 0
+      ? Math.min(Math.max(0, speedSearch.matchIndex), speedSearchMatches.length - 1)
+      : -1;
+
+  const renderEntryName = (name: string, isFile: boolean) => {
+    if (!isFile || !speedSearch) return name;
+    const query = speedSearch.query.trim();
+    if (!query) return name;
+    const index = name.toLowerCase().indexOf(query.toLowerCase());
+    if (index === -1) return name;
+    return (
+      <>
+        {name.slice(0, index)}
+        <span className="rounded-sm bg-blue-500/50 text-white">
+          {name.slice(index, index + query.length)}
+        </span>
+        {name.slice(index + query.length)}
+      </>
+    );
+  };
+
+  /* --------------------------- Создание файлов (Alt+Insert) --------------------------- */
+
+  const baseDirForEntry = (entry: ProjectEntry | null) => {
+    if (!entry) return ROOT_PATH;
+    if (entry.type === 'directory') return entry.path;
+    return parentDirOf(entry.path);
+  };
+
+  const openCreateMenu = (baseDir: string, x?: number, y?: number) => {
+    setContextMenu(null);
+    let positionX = x;
+    let positionY = y;
+    if (positionX === undefined || positionY === undefined) {
+      const selectedElement = selectedPath !== null ? rowRefs.current.get(selectedPath) : null;
+      if (selectedElement) {
+        const rect = selectedElement.getBoundingClientRect();
+        positionX = rect.left + 20;
+        positionY = rect.bottom + 2;
+      } else {
+        const rect = treeRef.current?.getBoundingClientRect();
+        positionX = (rect?.left ?? 8) + 16;
+        positionY = (rect?.top ?? 8) + 40;
+      }
+    }
+    const menuWidth = 230;
+    const menuHeight = 96;
+    setCreateMenu({
+      x: Math.max(8, Math.min(positionX, window.innerWidth - menuWidth - 8)),
+      y: Math.max(8, Math.min(positionY, window.innerHeight - menuHeight - 8)),
+      baseDir,
+    });
+  };
+
+  const startCreate = (kind: CreateKind, baseDir: string) => {
+    setCreateMenu(null);
+    setContextMenu(null);
+    setCreateDialog({ kind, baseDir });
+    setCreateName('');
+    setCreateError(null);
+  };
+
+  const closeCreateDialog = () => {
+    if (creating) return;
+    setCreateDialog(null);
+    setCreateName('');
+    setCreateError(null);
+    window.requestAnimationFrame(() => treeRef.current?.focus({ preventScroll: true }));
+  };
+
+  const submitCreate = async () => {
+    if (!createDialog || creating) return;
+    const raw = createName.trim();
+    if (!raw) {
+      setCreateError('Введите имя файла или папки');
+      return;
+    }
+    let targetPath: string;
+    try {
+      targetPath = normalizeCreatePath(createDialog.baseDir, raw);
+    } catch (error) {
+      setCreateError(error instanceof Error ? error.message : 'Некорректный путь');
+      return;
+    }
+    if (!targetPath) {
+      setCreateError('Введите имя файла или папки');
+      return;
+    }
+    setCreating(true);
+    setCreateError(null);
+    try {
+      const createdPath = await useFileTreeStore
+        .getState()
+        .createEntry(targetPath, createDialog.kind);
+      if (createDialog.kind === 'file') {
+        useFileTreeStore.getState().openFile(createdPath);
+      } else {
+        useFileTreeStore.getState().expandDirectory(createdPath);
+        window.requestAnimationFrame(() => treeRef.current?.focus({ preventScroll: true }));
+      }
+      setCreateDialog(null);
+      setCreateName('');
+      setCreateError(null);
+    } catch (error) {
+      setCreateError(
+        error instanceof Error ? error.message : 'Не удалось создать элемент',
+      );
+    } finally {
+      setCreating(false);
+    }
+  };
 
   const registerRow = useCallback((path: string, element: HTMLDivElement | null) => {
     if (element) rowRefs.current.set(path, element);
@@ -380,6 +677,24 @@ export function ProjectExplorer() {
       return;
     }
 
+    if (key === 'Insert' && event.altKey && !event.ctrlKey && !event.metaKey) {
+      event.preventDefault();
+      openCreateMenu(baseDirForEntry(current?.entry ?? null));
+      return;
+    }
+
+    if (
+      key.length === 1 &&
+      key !== ' ' &&
+      !event.ctrlKey &&
+      !event.metaKey &&
+      !event.altKey
+    ) {
+      event.preventDefault();
+      startSpeedSearch(key);
+      return;
+    }
+
     if (!current) return;
     const entry = current.entry;
 
@@ -426,37 +741,6 @@ export function ProjectExplorer() {
       toggleTreeDirectory(entry, current.isGhost);
       return;
     }
-
-    if (
-      key.length === 1 &&
-      key !== ' ' &&
-      !event.ctrlKey &&
-      !event.metaKey &&
-      !event.altKey
-    ) {
-      event.preventDefault();
-      const typeAhead = typeAheadRef.current;
-      typeAhead.buffer += key.toLowerCase();
-      if (typeAhead.timer !== null) window.clearTimeout(typeAhead.timer);
-      typeAhead.timer = window.setTimeout(() => {
-        typeAhead.buffer = '';
-        typeAhead.timer = null;
-      }, 900);
-
-      const query = typeAhead.buffer;
-      const currentMatches = Boolean(
-        current && current.entry.name.toLowerCase().startsWith(query),
-      );
-      const startIndex =
-        selectedIndex >= 0 ? (currentMatches ? selectedIndex : selectedIndex + 1) : 0;
-      for (let offset = 0; offset < navigableRows.length; offset += 1) {
-        const row = navigableRows[(startIndex + offset) % navigableRows.length];
-        if (row.entry.name.toLowerCase().startsWith(query)) {
-          if (row.entry.path !== selectedPath) selectTreeEntry(row.entry, row.isGhost);
-          break;
-        }
-      }
-    }
   };
 
   const openContextMenu = (
@@ -470,10 +754,39 @@ export function ProjectExplorer() {
     selectTreeEntry(entry, isGhost);
 
     const menuWidth = 240;
-    const menuHeight = entry.type === 'file' ? 196 : 228;
+    const menuHeight = entry.type === 'file' ? 290 : 322;
     const x = Math.max(8, Math.min(event.clientX, window.innerWidth - menuWidth - 8));
     const y = Math.max(8, Math.min(event.clientY, window.innerHeight - menuHeight - 8));
     setContextMenu({ x, y, entry, isGhost });
+  };
+
+  const handleSpeedSearchKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
+    if (event.key === 'ArrowDown') {
+      event.preventDefault();
+      moveSpeedSearch(1);
+      return;
+    }
+    if (event.key === 'ArrowUp') {
+      event.preventDefault();
+      moveSpeedSearch(-1);
+      return;
+    }
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      const matches = findSpeedSearchMatches(speedSearch?.query ?? '');
+      const index = activeSpeedSearchIndex >= 0 ? activeSpeedSearchIndex : 0;
+      const match = matches[index];
+      if (match) {
+        openFile(match.entry.path);
+        closeSpeedSearch(false);
+      }
+      return;
+    }
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      closeSpeedSearch();
+    }
   };
 
   const copyText = (text: string) => {
@@ -702,6 +1015,7 @@ export function ProjectExplorer() {
                 title={title}
                 style={{ paddingLeft: depth * 14 + 4 }}
                 onClick={() => {
+                  if (speedSearch) setSpeedSearch(null);
                   treeRef.current?.focus({ preventScroll: true });
                   selectTreeEntry(entry, isGhost);
                 }}
@@ -712,7 +1026,7 @@ export function ProjectExplorer() {
                 onContextMenu={(event) => openContextMenu(event, entry, isGhost)}
                 className={`group flex h-[24px] cursor-pointer select-none items-center gap-0.5 whitespace-nowrap pr-2 text-[13px] leading-none ${
                   isSelected
-                    ? treeFocused
+                    ? treeFocused || speedSearch
                       ? 'bg-[#2e436e] text-white'
                       : 'bg-[#393b40] text-slate-100'
                     : `${statusVisual.textClass} hover:bg-white/[0.055]`
@@ -753,7 +1067,7 @@ export function ProjectExplorer() {
                     isRoot ? 'font-medium' : ''
                   } ${strikeThrough ? 'line-through' : ''}`}
                 >
-                  {entry.name}
+                  {renderEntryName(entry.name, entry.type === 'file' && !isGhost)}
                 </span>
               </div>
             );
@@ -767,6 +1081,180 @@ export function ProjectExplorer() {
               Папка пуста
             </div>
           )}
+        </div>
+      )}
+
+      {activeProject && speedSearch && (
+        <div
+          data-speed-search="true"
+          className="flex shrink-0 items-center gap-1.5 border-t border-blue-500/60 bg-[#2b2d30] px-2 py-1.5"
+        >
+          <Search size={13} className="shrink-0 text-blue-400" />
+          <input
+            ref={speedSearchInputRef}
+            value={speedSearch.query}
+            onChange={(event) => updateSpeedSearchQuery(event.target.value)}
+            onKeyDown={handleSpeedSearchKeyDown}
+            onBlur={(event) => {
+              const next = event.relatedTarget as HTMLElement | null;
+              if (!next || !next.closest('[data-speed-search="true"]')) {
+                setSpeedSearch(null);
+              }
+            }}
+            placeholder="Поиск по имени файла…"
+            className="min-w-0 flex-1 bg-transparent text-xs text-slate-100 outline-none placeholder:text-slate-500"
+          />
+          <span className="shrink-0 text-[10px] tabular-nums text-slate-500">
+            {speedSearch.query.trim()
+              ? speedSearchMatches.length > 0
+                ? `${activeSpeedSearchIndex + 1}/${speedSearchMatches.length}`
+                : 'нет'
+              : ''}
+          </span>
+          <button
+            type="button"
+            title="Очистить и закрыть (Esc)"
+            aria-label="Закрыть поиск"
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={() => closeSpeedSearch()}
+            className="rounded p-0.5 text-slate-500 transition hover:bg-white/10 hover:text-white"
+          >
+            <X size={12} />
+          </button>
+        </div>
+      )}
+
+      {createMenu && activeProject && (
+        <div
+          ref={createMenuRef}
+          className="fixed z-50 w-56 rounded-lg border border-slate-700 bg-[#2b2d30] p-1.5 shadow-2xl"
+          style={{ left: createMenu.x, top: createMenu.y }}
+          onMouseDown={(event) => event.stopPropagation()}
+          onContextMenu={(event) => event.preventDefault()}
+          onKeyDown={(event) => {
+            if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+              event.preventDefault();
+              const next =
+                document.activeElement === createMenuFirstRef.current
+                  ? createMenuSecondRef.current
+                  : createMenuFirstRef.current;
+              next?.focus();
+            } else if (event.key === 'Escape') {
+              event.preventDefault();
+              event.stopPropagation();
+              setCreateMenu(null);
+              treeRef.current?.focus({ preventScroll: true });
+            }
+          }}
+        >
+          <div className="px-2 pb-1 pt-0.5 text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+            Новый
+          </div>
+          <button
+            ref={createMenuFirstRef}
+            type="button"
+            className={menuItemClass}
+            onClick={() => startCreate('file', createMenu.baseDir)}
+          >
+            <FilePlus size={13} />
+            Файл…
+          </button>
+          <button
+            ref={createMenuSecondRef}
+            type="button"
+            className={menuItemClass}
+            onClick={() => startCreate('directory', createMenu.baseDir)}
+          >
+            <FolderPlus size={13} />
+            Папка…
+          </button>
+        </div>
+      )}
+
+      {createDialog && activeProject && (
+        <div
+          className="fixed inset-0 z-[100] flex items-start justify-center bg-black/35 pt-28"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) closeCreateDialog();
+          }}
+        >
+          <div
+            className="w-[min(460px,92vw)] rounded-xl border border-slate-700 bg-[#2b2d30] p-4 shadow-2xl"
+            onKeyDown={(event) => {
+              if (event.key === 'Escape') {
+                event.preventDefault();
+                event.stopPropagation();
+                closeCreateDialog();
+              }
+            }}
+          >
+            <div className="mb-1 flex items-center gap-2 text-sm font-medium text-slate-100">
+              {createDialog.kind === 'file' ? (
+                <FilePlus size={15} className="text-blue-400" />
+              ) : (
+                <FolderPlus size={15} className="text-blue-400" />
+              )}
+              {createDialog.kind === 'file' ? 'Новый файл' : 'Новая папка'}
+            </div>
+            <div className="mb-3 text-[11px] leading-relaxed text-slate-500">
+              Папка:{' '}
+              <span className="font-mono text-slate-400">
+                {createDialog.baseDir || 'корень проекта'}
+              </span>
+              <br />
+              Можно указать путь через <span className="font-mono text-slate-400">/</span> —
+              вложенные папки создадутся автоматически; путь, начинающийся с{' '}
+              <span className="font-mono text-slate-400">/</span>, отсчитывается от корня проекта.
+            </div>
+            <input
+              ref={createInputRef}
+              value={createName}
+              disabled={creating}
+              onChange={(event) => {
+                setCreateName(event.target.value);
+                if (createError) setCreateError(null);
+              }}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter') {
+                  event.preventDefault();
+                  void submitCreate();
+                } else if (event.key === 'Escape') {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  closeCreateDialog();
+                }
+              }}
+              placeholder={
+                createDialog.kind === 'file'
+                  ? 'например: components/Button.tsx'
+                  : 'например: components/ui'
+              }
+              className="w-full rounded-md border border-slate-600 bg-[#1e1f22] px-2.5 py-2 font-mono text-xs text-slate-100 outline-none placeholder:text-slate-600 focus:border-blue-500"
+            />
+            {createError && (
+              <div className="mt-2 rounded border border-red-500/30 bg-red-950/30 px-2 py-1.5 text-[11px] text-red-300">
+                {createError}
+              </div>
+            )}
+            <div className="mt-4 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                disabled={creating}
+                onClick={closeCreateDialog}
+                className="rounded-md px-3 py-1.5 text-xs text-slate-400 transition hover:bg-white/5 hover:text-slate-200 disabled:opacity-50"
+              >
+                Отмена
+              </button>
+              <button
+                type="button"
+                disabled={creating}
+                onClick={() => void submitCreate()}
+                className="rounded-md bg-blue-600 px-3 py-1.5 text-xs font-medium text-white transition hover:bg-blue-500 disabled:cursor-default disabled:opacity-50"
+              >
+                {creating ? 'Создание…' : 'Создать'}
+              </button>
+            </div>
+          </div>
         </div>
       )}
 
@@ -812,6 +1300,27 @@ export function ProjectExplorer() {
               {expanded[contextMenu.entry.path] ? 'Свернуть' : 'Развернуть'}
             </button>
           )}
+
+          <div className="my-1 h-px bg-slate-700/70" />
+
+          <button
+            type="button"
+            className={menuItemClass}
+            onClick={() => startCreate('file', baseDirForEntry(contextMenu.entry))}
+          >
+            <FilePlus size={13} />
+            Новый файл…
+          </button>
+          <button
+            type="button"
+            className={menuItemClass}
+            onClick={() => startCreate('directory', baseDirForEntry(contextMenu.entry))}
+          >
+            <FolderPlus size={13} />
+            Новая папка…
+          </button>
+
+          <div className="my-1 h-px bg-slate-700/70" />
 
           <button
             type="button"

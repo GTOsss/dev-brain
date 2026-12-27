@@ -66,6 +66,14 @@ interface FileTreeState {
   selectEntry: (entry: ProjectEntry, options?: SelectEntryOptions) => void;
   openFile: (path: string) => void;
   closeFile: () => void;
+  revealPath: (
+    relativePath: string,
+    options?: { force?: boolean; openFile?: boolean },
+  ) => Promise<boolean>;
+  createEntry: (
+    relativePath: string,
+    kind: 'file' | 'directory',
+  ) => Promise<string>;
 }
 
 function storageKey(projectId: string) {
@@ -463,5 +471,61 @@ export const useFileTreeStore = create<FileTreeState>((set, get) => ({
     if (!get().projectId || get().openedFilePath === null) return;
     set({ openedFilePath: null });
     savePersisted(get());
+  },
+
+  revealPath: async (relativePath, options = {}) => {
+    const projectId = get().projectId;
+    if (!projectId || !relativePath) return false;
+    const segments = relativePath.replace(/\\/g, '/').split('/').filter(Boolean);
+    if (segments.length === 0) return false;
+    const dirs = [ROOT_PATH];
+    for (let index = 1; index < segments.length; index += 1) {
+      dirs.push(segments.slice(0, index).join('/'));
+    }
+
+    const expanded = { ...get().expanded, [ROOT_PATH]: true };
+    for (const dir of dirs) expanded[dir] = true;
+    set({ expanded });
+    savePersisted(get());
+
+    await Promise.all(
+      dirs.map((dir) => get().loadDirectory(dir, { force: Boolean(options.force) })),
+    );
+    if (get().projectId !== projectId) return false;
+
+    const parent = segments.length > 1 ? segments.slice(0, -1).join('/') : ROOT_PATH;
+    const entry = get().directories[parent]?.entries.find(
+      (item) => item.path === relativePath,
+    );
+    if (!entry) return false;
+
+    set({
+      selectedPath: entry.path,
+      selectedType: entry.type,
+      ...(entry.type === 'file' && options.openFile
+        ? { openedFilePath: entry.path }
+        : {}),
+    });
+    savePersisted(get());
+    return true;
+  },
+
+  createEntry: async (relativePath, kind) => {
+    const projectId = get().projectId;
+    if (!projectId) throw new Error('Проект не открыт');
+    const result = await api<{ ok: boolean; path: string }>(
+      `/projects/${projectId}/file-operation`,
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          operation: kind === 'directory' ? 'create-directory' : 'create',
+          path: relativePath,
+        }),
+      },
+    );
+    const createdPath = result.path || relativePath;
+    await get().revealPath(createdPath, { force: true });
+    void get().refreshGitStatus();
+    return createdPath;
   },
 }));

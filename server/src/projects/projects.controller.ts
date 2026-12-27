@@ -138,6 +138,15 @@ export class ProjectsController {
     return this.projectGit.getFileDiffContents(user.id, id, relativePath ?? '');
   }
 
+  @Get(':id/git-head-content')
+  gitHeadContent(
+    @CurrentUser() user: JwtUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Query('path') relativePath?: string,
+  ) {
+    return this.projectGit.getHeadFileContent(user.id, id, relativePath ?? '');
+  }
+
   @Post(':id/git-commit')
   @HttpCode(200)
   gitCommit(

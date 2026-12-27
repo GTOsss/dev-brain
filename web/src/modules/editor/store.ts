@@ -10,7 +10,7 @@ export interface EditorSettings {
   tabSize: number;
   insertSpaces: boolean;
   minimap: boolean;
-  wordWrap: boolean;
+  wordWrapByLanguage: Record<string, boolean>;
   bracketPairColorization: boolean;
   guides: boolean;
   stickyScroll: boolean;
@@ -30,7 +30,7 @@ export const DEFAULT_EDITOR_SETTINGS: EditorSettings = {
   tabSize: 2,
   insertSpaces: true,
   minimap: false,
-  wordWrap: false,
+  wordWrapByLanguage: {},
   bracketPairColorization: true,
   guides: true,
   stickyScroll: true,
@@ -39,15 +39,24 @@ export const DEFAULT_EDITOR_SETTINGS: EditorSettings = {
   formatOnSave: false,
   codeActionsOnSave: false,
   largeFileThreshold: 2 * 1024 * 1024,
-  autoSave: false,
+  autoSave: true,
 };
 
 function readSettings(): EditorSettings {
   try {
     const raw = localStorage.getItem(EDITOR_SETTINGS_KEY);
     if (!raw) return { ...DEFAULT_EDITOR_SETTINGS };
-    const parsed = JSON.parse(raw) as Partial<EditorSettings>;
-    return { ...DEFAULT_EDITOR_SETTINGS, ...parsed };
+    const parsed = JSON.parse(raw) as Partial<EditorSettings> & { wordWrap?: unknown };
+    // Старое глобальное значение wordWrap больше не используется — перенос строк хранится по языкам.
+    delete parsed.wordWrap;
+    const wordWrapByLanguage: Record<string, boolean> = {};
+    if (parsed.wordWrapByLanguage && typeof parsed.wordWrapByLanguage === 'object') {
+      for (const [languageId, enabled] of Object.entries(parsed.wordWrapByLanguage)) {
+        if (enabled === true) wordWrapByLanguage[languageId] = true;
+      }
+    }
+    // Автосохранение в стиле WebStorm включено всегда; старое значение из localStorage игнорируем.
+    return { ...DEFAULT_EDITOR_SETTINGS, ...parsed, wordWrapByLanguage, autoSave: true };
   } catch {
     return { ...DEFAULT_EDITOR_SETTINGS };
   }
@@ -140,6 +149,7 @@ interface EditorState {
   setError: (key: string, error: string | null) => void;
   setLoading: (key: string, loading: boolean) => void;
   updateSettings: (patch: Partial<EditorSettings>) => void;
+  setWordWrapForLanguage: (languageId: string, enabled: boolean) => void;
   resetSettings: () => void;
   setStatusMessage: (message: string | null) => void;
   setCursor: (cursor: { line: number; column: number } | null) => void;
@@ -159,7 +169,8 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   settings: readSettings(),
   statusMessage: null,
   cursor: null,
-  outlineOpen: true,
+  // В WebStorm панель структуры файла по умолчанию скрыта (Alt+F1 → 3 включает/выключает).
+  outlineOpen: false,
   rapidSwitchMode: null,
 
   setProjectId: (projectId) => set({ currentProjectId: projectId }),
@@ -252,9 +263,19 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     set({ settings });
   },
 
+  setWordWrapForLanguage: (languageId, enabled) => {
+    const state = get();
+    const wordWrapByLanguage = { ...state.settings.wordWrapByLanguage };
+    if (enabled) wordWrapByLanguage[languageId] = true;
+    else delete wordWrapByLanguage[languageId];
+    const settings = { ...state.settings, wordWrapByLanguage };
+    persistSettings(settings);
+    set({ settings });
+  },
+
   resetSettings: () => {
     persistSettings(DEFAULT_EDITOR_SETTINGS);
-    set({ settings: { ...DEFAULT_EDITOR_SETTINGS } });
+    set({ settings: { ...DEFAULT_EDITOR_SETTINGS, wordWrapByLanguage: {} } });
   },
 
   setStatusMessage: (message) => set({ statusMessage: message }),

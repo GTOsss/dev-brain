@@ -389,22 +389,56 @@ export class ProjectFilesService {
   async fileOperation(
     ownerId: string,
     projectId: string,
-    operation: 'create' | 'rename' | 'delete',
+    operation: 'create' | 'create-directory' | 'rename' | 'delete',
     relativePath: string,
     options: { newPath?: string; content?: string; overwrite?: boolean } = {},
   ) {
     const project = await this.projects.findOne(ownerId, projectId);
+    if (operation === 'create-directory') {
+      const target = await this.resolveForWrite(project.path, relativePath);
+      const existing = await fs
+        .stat(target.absolute)
+        .catch(() => null);
+      if (existing) {
+        throw new ConflictException({
+          message: existing.isDirectory()
+            ? 'Папка уже существует'
+            : 'Файл с таким именем уже существует',
+          code: 'FILE_EXISTS',
+        });
+      }
+      try {
+        // Рекурсивно создаёт все промежуточные папки (как в WebStorm при вводе пути через /).
+        await fs.mkdir(target.absolute, { recursive: true });
+      } catch (error) {
+        throw new BadRequestException(
+          `Не удалось создать папку: ${error instanceof Error ? error.message : String(error)}`,
+        );
+      }
+      return { ok: true, operation, path: target.relative };
+    }
     if (operation === 'create') {
       const target = await this.resolveForWrite(project.path, relativePath);
-      const exists = await fs
+      const existing = await fs
         .stat(target.absolute)
-        .then(() => true)
-        .catch(() => false);
-      if (exists && !options.overwrite) {
-        throw new ConflictException({ message: 'Файл уже существует', code: 'FILE_EXISTS' });
+        .catch(() => null);
+      if (existing && !options.overwrite) {
+        throw new ConflictException({
+          message: existing.isDirectory()
+            ? 'Папка с таким именем уже существует'
+            : 'Файл уже существует',
+          code: 'FILE_EXISTS',
+        });
       }
-      await fs.mkdir(path.dirname(target.absolute), { recursive: true });
-      await fs.writeFile(target.absolute, options.content ?? '', 'utf8');
+      try {
+        // Если в пути есть слэши, недостающие папки создаются рекурсивно (как в WebStorm).
+        await fs.mkdir(path.dirname(target.absolute), { recursive: true });
+        await fs.writeFile(target.absolute, options.content ?? '', 'utf8');
+      } catch (error) {
+        throw new BadRequestException(
+          `Не удалось создать файл: ${error instanceof Error ? error.message : String(error)}`,
+        );
+      }
       return { ok: true, operation, path: target.relative };
     }
     if (operation === 'rename') {

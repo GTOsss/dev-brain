@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Outlet, useNavigate } from 'react-router-dom';
 import { FolderTree, GitCommitHorizontal, Globe2, LogOut, Settings, Sparkles } from 'lucide-react';
 import { useAuthStore } from '@/modules/auth';
@@ -13,8 +13,10 @@ import { useWorkspaceStore } from '@/modules/workspace';
 import {
   EditorWorkspaceBridge,
   LanguageSettingsDialog,
+  useEditorStore,
   useLanguageSettingsDialogStore,
 } from '@/modules/editor';
+import { rebuildProject } from '@/modules/editor/commands';
 
 export function AppLayout() {
   const user = useAuthStore((s) => s.user);
@@ -36,6 +38,92 @@ export function AppLayout() {
     ),
   );
   const gitChangeCount = commitModeChangeCount ?? treeGitChangeCount;
+  const outlineOpen = useEditorStore((s) => s.outlineOpen);
+
+  const [f1MenuOpen, setF1MenuOpen] = useState(false);
+  const [f1Notice, setF1Notice] = useState<string | null>(null);
+  const f1PendingRef = useRef(false);
+  const f1TimerRef = useRef<number | null>(null);
+  const noticeTimerRef = useRef<number | null>(null);
+
+  const showNotice = useCallback((text: string) => {
+    setF1Notice(text);
+    if (noticeTimerRef.current !== null) window.clearTimeout(noticeTimerRef.current);
+    noticeTimerRef.current = window.setTimeout(() => {
+      noticeTimerRef.current = null;
+      setF1Notice(null);
+    }, 2200);
+  }, []);
+
+  const closeF1Menu = useCallback(() => {
+    f1PendingRef.current = false;
+    setF1MenuOpen(false);
+    if (f1TimerRef.current !== null) {
+      window.clearTimeout(f1TimerRef.current);
+      f1TimerRef.current = null;
+    }
+  }, []);
+
+  const revealActiveFileInProjectView = useCallback(() => {
+    const editorState = useEditorStore.getState();
+    const activeTab = editorState.tabs.find((tab) => tab.uri === editorState.activeUri);
+    const treeState = useFileTreeStore.getState();
+    const relativePath = activeTab?.relativePath ?? treeState.openedFilePath;
+    if (!relativePath) {
+      showNotice('Нет открытого файла для поиска в Project View');
+      return;
+    }
+    useWorkspaceStore.getState().setPanel('explorer');
+    void treeState.revealPath(relativePath).then((found) => {
+      if (!found) {
+        showNotice('Файл не найден в дереве проекта');
+        return;
+      }
+      window.requestAnimationFrame(() => {
+        window.dispatchEvent(new CustomEvent('ai-ide:focus-explorer'));
+      });
+    });
+  }, [showNotice]);
+
+  const selectF1Target = useCallback(
+    (digit: '1' | '2' | '3') => {
+      closeF1Menu();
+      if (digit === '1') {
+        revealActiveFileInProjectView();
+      } else if (digit === '2') {
+        showNotice('Закладки пока не реализованы');
+      } else {
+        const store = useEditorStore.getState();
+        const next = !store.outlineOpen;
+        store.setOutlineOpen(next);
+        showNotice(next ? 'Структура файла включена' : 'Структура файла выключена');
+      }
+    },
+    [closeF1Menu, revealActiveFileInProjectView, showNotice],
+  );
+
+  const openF1Menu = useCallback(() => {
+    if (f1PendingRef.current) {
+      closeF1Menu();
+      return;
+    }
+    f1PendingRef.current = true;
+    setF1MenuOpen(true);
+    if (f1TimerRef.current !== null) window.clearTimeout(f1TimerRef.current);
+    f1TimerRef.current = window.setTimeout(() => {
+      f1TimerRef.current = null;
+      f1PendingRef.current = false;
+      setF1MenuOpen(false);
+    }, 4000);
+  }, [closeF1Menu]);
+
+  useEffect(
+    () => () => {
+      if (f1TimerRef.current !== null) window.clearTimeout(f1TimerRef.current);
+      if (noticeTimerRef.current !== null) window.clearTimeout(noticeTimerRef.current);
+    },
+    [],
+  );
 
   const focusCommitMessage = () => {
     window.requestAnimationFrame(() => {
@@ -72,6 +160,66 @@ export function AppLayout() {
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
+      const isMod = event.ctrlKey || event.metaKey;
+
+      // Ctrl+S как в WebStorm: сохранить все изменённые буферы и запустить пересборку.
+      if (event.code === 'KeyS' && isMod && !event.altKey) {
+        event.preventDefault();
+        event.stopPropagation();
+        if (event.repeat) return;
+        void rebuildProject();
+        return;
+      }
+
+      // Alt+F1 — выбор цели перехода (1 — Project View, 2 — закладки, 3 — структура файла).
+      if (event.code === 'F1' && event.altKey && !isMod && !event.shiftKey) {
+        event.preventDefault();
+        event.stopPropagation();
+        if (event.repeat) return;
+        openF1Menu();
+        return;
+      }
+
+      if (f1PendingRef.current) {
+        const digitMatch = /^(Digit|Numpad)([123])$/.exec(event.code);
+        if (digitMatch && !event.altKey && !isMod) {
+          event.preventDefault();
+          event.stopPropagation();
+          if (event.repeat) return;
+          selectF1Target(digitMatch[2] as '1' | '2' | '3');
+          return;
+        }
+        if (event.code === 'Escape') {
+          event.preventDefault();
+          event.stopPropagation();
+          closeF1Menu();
+          return;
+        }
+        // Любая другая клавиша отменяет выбор цели и обрабатывается как обычно.
+        closeF1Menu();
+      }
+
+      // Ctrl+Shift+Alt+стрелки — переход по Git-изменениям внутри активного файла.
+      if (
+        isMod &&
+        event.shiftKey &&
+        event.altKey &&
+        (event.key === 'ArrowUp' ||
+          event.key === 'ArrowDown' ||
+          event.key === 'ArrowLeft' ||
+          event.key === 'ArrowRight')
+      ) {
+        event.preventDefault();
+        event.stopPropagation();
+        if (event.repeat) return;
+        const direction =
+          event.key === 'ArrowDown' || event.key === 'ArrowRight' ? 'next' : 'prev';
+        window.dispatchEvent(
+          new CustomEvent('ai-ide:git-change', { detail: { direction } }),
+        );
+        return;
+      }
+
       if (
         event.code === 'KeyK' &&
         (event.ctrlKey || event.metaKey) &&
@@ -138,9 +286,9 @@ export function AppLayout() {
         useWorkspaceStore.getState().togglePanel('ai');
       }
     };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, []);
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [closeF1Menu, openF1Menu, selectF1Target]);
 
   const panelButtonClass = (active: boolean) =>
     `relative flex h-11 w-11 items-center justify-center rounded-lg transition ${
@@ -282,6 +430,64 @@ export function AppLayout() {
       <main className="min-w-0 flex-1 overflow-hidden">
         <Outlet />
       </main>
+
+      {f1MenuOpen && (
+        <div
+          className="fixed left-1/2 top-24 z-[120] w-80 -translate-x-1/2 rounded-lg border border-slate-700 bg-[#2b2d30] p-1.5 shadow-2xl"
+          onMouseDown={(event) => event.preventDefault()}
+        >
+          <div className="px-2 pb-1 pt-1 text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+            Alt+F1 — Перейти к…
+          </div>
+          <button
+            type="button"
+            onClick={() => selectF1Target('1')}
+            className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-xs text-slate-200 transition hover:bg-white/10 hover:text-white"
+          >
+            <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded border border-slate-600 bg-[#1e1f22] font-mono text-[10px] text-slate-300">
+              1
+            </span>
+            <span className="min-w-0 flex-1">
+              <span className="block font-medium">Project View</span>
+              <span className="block text-[10px] text-slate-500">Найти активный файл в дереве проекта</span>
+            </span>
+          </button>
+          <button
+            type="button"
+            onClick={() => selectF1Target('2')}
+            className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-xs text-slate-400 transition hover:bg-white/10 hover:text-slate-200"
+          >
+            <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded border border-slate-600 bg-[#1e1f22] font-mono text-[10px] text-slate-400">
+              2
+            </span>
+            <span className="min-w-0 flex-1">
+              <span className="block">Закладки</span>
+              <span className="block text-[10px] text-slate-600">Пока не реализовано</span>
+            </span>
+          </button>
+          <button
+            type="button"
+            onClick={() => selectF1Target('3')}
+            className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-xs text-slate-200 transition hover:bg-white/10 hover:text-white"
+          >
+            <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded border border-slate-600 bg-[#1e1f22] font-mono text-[10px] text-slate-300">
+              3
+            </span>
+            <span className="min-w-0 flex-1">
+              <span className="block font-medium">
+                Структура файла {outlineOpen ? '(включена)' : '(выключена)'}
+              </span>
+              <span className="block text-[10px] text-slate-500">Показать или скрыть панель структуры</span>
+            </span>
+          </button>
+        </div>
+      )}
+
+      {f1Notice && (
+        <div className="fixed bottom-6 left-1/2 z-[130] -translate-x-1/2 rounded-md border border-slate-600 bg-[#2b2d30] px-3 py-1.5 text-xs text-slate-200 shadow-2xl">
+          {f1Notice}
+        </div>
+      )}
     </div>
   );
 }

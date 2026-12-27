@@ -648,6 +648,61 @@ export class ProjectGitService {
     };
   }
 
+  /**
+   * Содержимое файла в HEAD (для подсветки git-изменений прямо в редакторе).
+   * Для неотслеживаемых/новых файлов возвращает existsInHead=false и пустое содержимое.
+   */
+  async getHeadFileContent(ownerId: string, projectId: string, rawPath: string) {
+    const relativePath = normalizeRelativePath(rawPath);
+    const project = await this.projects.findOne(ownerId, projectId);
+
+    let isGitRepository = false;
+    let projectPrefix = '';
+    try {
+      const [inside, prefixOutput] = await Promise.all([
+        execGit(['rev-parse', '--is-inside-work-tree'], project.path),
+        execGit(['rev-parse', '--show-prefix'], project.path),
+      ]);
+      isGitRepository = inside.trim() === 'true';
+      projectPrefix = normalizePrefix(prefixOutput);
+    } catch {
+      isGitRepository = false;
+    }
+
+    if (!isGitRepository) {
+      return {
+        isGitRepository: false,
+        existsInHead: false,
+        binary: false,
+        content: '',
+      };
+    }
+
+    const repoRelativePath = projectPrefix ? `${projectPrefix}${relativePath}` : relativePath;
+    let content = '';
+    try {
+      content = await execGit(
+        ['-c', 'core.quotePath=false', 'show', `HEAD:${repoRelativePath}`],
+        project.path,
+      );
+    } catch {
+      return {
+        isGitRepository: true,
+        existsInHead: false,
+        binary: false,
+        content: '',
+      };
+    }
+
+    const binary = content.includes('\u0000');
+    return {
+      isGitRepository: true,
+      existsInHead: true,
+      binary,
+      content: binary ? '' : content,
+    };
+  }
+
   async commit(
     ownerId: string,
     projectId: string,

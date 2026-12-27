@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { useProjectsStore } from '@/modules/projects/store';
 import { languageRuntime } from '@/modules/editor/languages/languageRuntime';
+import { documentService } from '@/modules/editor/documents/documentService';
 
 /**
  * Связывает активный проект с реестром языков, LSP-шлюзом и TextMate-воркером.
@@ -20,6 +21,11 @@ export function EditorWorkspaceBridge() {
       void languageRuntime.setActiveProject(null);
     }
   }, [activeProjectId, activeProjectPath]);
+
+  useEffect(() => {
+    const stopAutoSave = documentService.startAutoSave();
+    return () => stopAutoSave();
+  }, []);
 
   useEffect(
     () => () => {

@@ -1,8 +1,8 @@
 import { IsBoolean, IsIn, IsOptional, IsString } from 'class-validator';
 
 export class FileOperationDto {
-  @IsIn(['create', 'rename', 'delete'])
-  operation: 'create' | 'rename' | 'delete';
+  @IsIn(['create', 'create-directory', 'rename', 'delete'])
+  operation: 'create' | 'create-directory' | 'rename' | 'delete';
 
   @IsString()
   path: string;
