@@ -28,6 +28,7 @@ const grammarCache = new Map<string, Promise<IGrammar | null>>();
 const docs = new Map<string, DocState>();
 let registry: Registry | null = null;
 let authToken = '';
+let apiBase = '';
 let initialized = false;
 let initPromise: Promise<void> | null = null;
 
@@ -37,7 +38,7 @@ function assetUrl(packId: string, assetPath: string) {
     .filter(Boolean)
     .map((part) => encodeURIComponent(part))
     .join('/');
-  return `/api/language-packs/${encodeURIComponent(packId)}/assets/${encoded}`;
+  return `${apiBase}/api/language-packs/${encodeURIComponent(packId)}/assets/${encoded}`;
 }
 
 async function fetchAsset(packId: string, assetPath: string): Promise<string> {
@@ -48,8 +49,9 @@ async function fetchAsset(packId: string, assetPath: string): Promise<string> {
   return response.text();
 }
 
-async function setup(grammars: GrammarDef[], token: string) {
+async function setup(grammars: GrammarDef[], token: string, base: string) {
   authToken = token || '';
+  apiBase = base || '';
   grammarDefs.clear();
   grammarCache.clear();
   docs.clear();
@@ -199,7 +201,7 @@ self.onmessage = (event: MessageEvent) => {
   if (message.type === 'init') {
     queue = queue.then(async () => {
       try {
-        await setup(message.grammars ?? [], message.token ?? '');
+        await setup(message.grammars ?? [], message.token ?? '', message.apiBase ?? '');
         postMessage({ type: 'ready', id: message.id });
       } catch (error) {
         postMessage({ type: 'init-error', id: message.id, message: String(error) });

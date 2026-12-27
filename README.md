@@ -6,6 +6,7 @@
 
 - **server** — NestJS, TypeScript, TypeORM, PostgreSQL, Socket.IO
 - **web** — React, TypeScript, Vite, Zustand, Tailwind CSS, React Router
+- **web/src-tauri** — Tauri desktop-оболочка для UI (без переноса логики бэкенда)
 - **infra** — docker-compose.yml (PostgreSQL)
 
 ## Быстрый старт
@@ -21,6 +22,29 @@ npm run dev            # Postgres в Docker + NestJS :3001 + React WebUI :5173
 - WebUI: http://localhost:5173 (Vite проксирует `/api` и `/socket.io` на :3001)
 - NestJS API: http://localhost:3001/api
 - Администратор по умолчанию: `admin` / `admin` (см. `ADMIN_USERNAME`, `ADMIN_PASSWORD`)
+
+### Раздельный запуск фронтенда
+
+```bash
+npm run dev:front:web    # WebUI в браузере (Vite :5173)
+npm run dev:front:desk   # Desktop-окно Tauri (Vite + Tauri dev)
+```
+
+`dev:front:desk` требует установленный Rust-тулчейн и (на Windows) WebView2. Бэкенд запускается отдельно (`npm run dev:back` или `npm run dev`) и остаётся самостоятельным NestJS-сервером: desktop-приложение содержит только UI и общается с ним по HTTP/Socket.IO/WebSocket так же, как web-версия.
+
+## Desktop-режим (Tauri)
+
+Desktop-оболочка лежит в `web/src-tauri`, использует тот же React-код из `web/` и не содержит логики NestJS. В dev-режиме Tauri открывает Vite dev server, в production — собранный `web/dist`.
+
+- В web-режиме UI обращается к API относительными путями через прокси того же origin (Vite dev proxy или `static-web.ts` в production).
+- В desktop-режиме UI обращается к API напрямую — по умолчанию `http://127.0.0.1:3001`; адрес можно переопределить через `VITE_API_URL` (origin API) при сборке/запуске.
+- Socket.IO и языковой WebSocket (`/ws/languages`) в desktop-режиме также подключаются напрямую к API; CORS на NestJS уже разрешает запросы с origin Tauri.
+
+Сборка desktop-приложения:
+
+```bash
+npm run build:desk       # сборка web + Tauri bundle (требует Rust)
+```
 
 Порты и имя БД отличаются от `corp-brain`, чтобы оба проекта могли работать одновременно.
 
@@ -46,6 +70,8 @@ npm run prod           # Postgres в Docker + сборка + NestJS API :3001 + 
 | `DB_USER` / `DB_PASSWORD` / `DB_NAME` | `ai_ide` | Учётные данные БД |
 | `API_PORT` | `3001` | Порт NestJS |
 | `WEB_PORT` | `5173` | Порт WebUI |
+| `VITE_API_URL` | `http://127.0.0.1:3001` | Origin API для desktop UI (в web задаёт цель Vite-прокси) |
+| `VITE_SOCKET_URL` | — | Явный origin Socket.IO (переопределяет автоопределение) |
 | `JWT_SECRET` | `change-me-in-production` | Секрет JWT |
 | `ADMIN_USERNAME` / `ADMIN_PASSWORD` | `admin` / `admin` | Администратор при первом запуске |
 | `DATA_DIR` | `../data` | Директория данных (пресеты harness) |
@@ -71,6 +97,7 @@ ai-ide/
 │       ├── entities/         # TypeORM-сущности (User, Project, Session, Message)
 │       └── static-web.ts     # Раздача WebUI в production
 └── web/                      # React WebUI (фичевые модули + React Router)
+    ├── src-tauri/            # Tauri desktop-оболочка (только UI, без бэкенда)
     └── src/
         ├── app/              # Роутер, layout (activity bar + sidebar), guards
         ├── modules/          # Доменные модули
@@ -80,7 +107,7 @@ ai-ide/
         │   ├── sessions/     # AI-сессии, панель «AI-сессии»
         │   ├── git/          # Режим коммита Git (Ctrl+K): изменения, diff, amend, rollback
         │   └── workspace/    # Рабочая область IDE и состояние панелей
-        └── shared/           # API-клиент, типы, UI-компоненты
+        └── shared/           # API-клиент, конфиг API/web/desktop, типы, UI-компоненты
 ```
 
 ## Архитектура домена

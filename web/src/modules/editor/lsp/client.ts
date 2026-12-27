@@ -6,6 +6,7 @@ import {
 } from 'vscode-jsonrpc/browser';
 import { SEMANTIC_TOKEN_MODIFIERS, SEMANTIC_TOKEN_TYPES } from '@ai-ide/language-core';
 import { api } from '@/shared/api/client';
+import { apiWebSocketUrl } from '@/shared/api/config';
 import { WebSocketMessageReader, WebSocketMessageWriter } from './transport';
 
 export type LspConnectionState = 'disconnected' | 'connecting' | 'initializing' | 'connected';
@@ -261,8 +262,7 @@ export class LspClient {
     }
     if (epoch !== this.connectEpoch || this.disposed) return;
 
-    const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const url = `${protocol}//${window.location.host}${ticketInfo.wsPath}`;
+    const url = apiWebSocketUrl(ticketInfo.wsPath);
     let socket: WebSocket;
     try {
       socket = new WebSocket(url);

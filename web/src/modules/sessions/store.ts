@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { io, Socket } from 'socket.io-client';
 import { api } from '@/shared/api/client';
+import { getApiOrigin, isDesktopRuntime } from '@/shared/api/config';
 import type {
   HarnessPreset,
   HarnessPresetsResponse,
@@ -16,13 +17,15 @@ const CONNECTION_LOST_ERROR = 'Соединение с сервером поте
 const CONNECTION_FAILED_ERROR = 'Не удалось подключиться к серверу AI-сессий';
 
 /**
- * В dev-режиме подключаемся к API напрямую, минуя WebSocket-прокси Vite:
+ * В desktop-режиме всегда подключаемся к API напрямую по его origin.
+ * В web-dev подключаемся к API напрямую, минуя WebSocket-прокси Vite:
  * он периодически рвёт соединение (ECONNRESET/EACCES) при перезапусках API.
- * В production WebSocket идёт через тот же origin (static-web проксирует /socket.io).
+ * В web-production WebSocket идёт через тот же origin (static-web проксирует /socket.io).
  */
 function resolveSocketUrl(): string | undefined {
   const explicit = (import.meta.env.VITE_SOCKET_URL as string | undefined)?.trim();
   if (explicit) return explicit;
+  if (isDesktopRuntime()) return getApiOrigin();
   if (!import.meta.env.DEV) return undefined;
   const apiUrl = (import.meta.env.VITE_API_URL as string | undefined)?.trim();
   if (apiUrl) {

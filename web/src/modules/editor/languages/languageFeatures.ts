@@ -2,6 +2,7 @@ import { monaco, applyEditorTheme } from '../monaco/setup';
 import type * as Monaco from 'monaco-editor';
 import type { LanguageRegistrySnapshot, ProjectSettings } from '@ai-ide/language-core';
 import { getToken } from '@/shared/api/client';
+import { apiUrl } from '@/shared/api/config';
 import { useEditorStore } from '../store';
 import { registerColorPreview } from './colorPreview';
 import { parseJsonc } from './parseJsonc';
@@ -29,7 +30,7 @@ async function fetchAsset(packId: string, assetPath: string): Promise<any> {
       .map((part) => encodeURIComponent(part))
       .join('/');
     const response = await fetch(
-      `/api/language-packs/${encodeURIComponent(packId)}/assets/${encoded}`,
+      apiUrl(`/api/language-packs/${encodeURIComponent(packId)}/assets/${encoded}`),
       {
         headers: getToken() ? { Authorization: `Bearer ${getToken()}` } : {},
       },

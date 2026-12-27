@@ -2,6 +2,7 @@ import { getEditorTheme, monaco } from '../monaco/setup';
 import type * as Monaco from 'monaco-editor';
 import type { LanguageRegistrySnapshot } from '@ai-ide/language-core';
 import { getToken } from '@/shared/api/client';
+import { getApiBaseUrl } from '@/shared/api/config';
 import { editorModelService } from '../monaco/modelService';
 import { useEditorStore } from '../store';
 import { TextMateThemeMatcher } from './textmateTheme';
@@ -211,6 +212,7 @@ class TextMateTokenizationClient {
       type: 'init',
       token: getToken() ?? '',
       grammars: this.grammars,
+      apiBase: getApiBaseUrl(),
     });
   }
 
