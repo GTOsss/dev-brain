@@ -12,9 +12,6 @@
       "models": {
         "local-model": {
           "name": "Локальная модель"
-        },
-        "google/gemma-4-12b": {
-          "name": "LM Studio (google/gemma-4-12b)"
         }
       }
     }

@@ -15,7 +15,7 @@ import { AuthGuard } from '../auth/auth.guard';
 import { CurrentUser } from '../auth/current-user.decorator';
 import { JwtUser } from '../auth/jwt-user';
 import { ProjectsService } from './projects.service';
-import { FolderPickerService } from './folder-picker.service';
+import { FolderBrowserService } from './folder-browser.service';
 import { ProjectFilesService } from './project-files.service';
 import { ProjectGitService } from './project-git.service';
 import { CreateProjectDto } from './dto/create-project.dto';
@@ -30,7 +30,7 @@ import { FileOperationDto } from './dto/file-operation.dto';
 export class ProjectsController {
   constructor(
     private readonly projects: ProjectsService,
-    private readonly folderPicker: FolderPickerService,
+    private readonly folderBrowser: FolderBrowserService,
     private readonly projectFiles: ProjectFilesService,
     private readonly projectGit: ProjectGitService,
   ) {}
@@ -45,11 +45,9 @@ export class ProjectsController {
     return this.projects.open(user.id, dto);
   }
 
-  @Post('pick-folder')
-  @HttpCode(200)
-  async pickFolder() {
-    const path = await this.folderPicker.pickFolder();
-    return { path };
+  @Get('browse')
+  browseFolders(@Query('path') path?: string) {
+    return this.folderBrowser.browse(path);
   }
 
   @Get(':id/files')

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Check, FileCode2, FolderOpen, MessageSquare, Settings, Sparkles } from 'lucide-react';
 import { useAuthStore } from '@/modules/auth';
 import {
+  FolderPickerDialog,
   ProjectFileViewer,
   useFileTreeStore,
   useProjectsStore,
@@ -14,7 +15,7 @@ import { useWorkspaceStore } from '@/modules/workspace/store';
 
 export function WorkspacePage() {
   const user = useAuthStore((s) => s.user);
-  const { projects, activeProjectId, error, pickAndOpenProject, setActiveProject } =
+  const { projects, activeProjectId, loading, error, openProject, setActiveProject } =
     useProjectsStore();
   const {
     sessions,
@@ -41,7 +42,7 @@ export function WorkspacePage() {
   const toggleAutoScroll = useWorkspaceStore((s) => s.toggleAutoScroll);
   const commitModeOpen = activePanel === 'commit' && sidebarVisible;
   const openedFilePath = useFileTreeStore((s) => s.openedFilePath);
-  const [picking, setPicking] = useState(false);
+  const [folderPickerOpen, setFolderPickerOpen] = useState(false);
   const [presetMenuOpen, setPresetMenuOpen] = useState(false);
   const presetMenuRef = useRef<HTMLDivElement | null>(null);
   const previousSessionRef = useRef<string | null>(null);
@@ -80,21 +81,13 @@ export function WorkspacePage() {
     });
   }, [activeSessionId, activePanel, sidebarVisible]);
 
-  const openViaDialog = async () => {
-    setPicking(true);
-    try {
-      await pickAndOpenProject();
-    } finally {
-      setPicking(false);
-    }
-  };
-
   const activeProject = projects.find((p) => p.id === activeProjectId) ?? null;
   const activeSession =
     sessions.find((s) => s.id === activeSessionId && s.projectId === activeProject?.id) ?? null;
 
   if (!activeProject) {
     return (
+      <>
       <div className="flex h-full items-center justify-center overflow-y-auto bg-[#1e1f22] p-6 text-slate-300">
         <div className="w-full max-w-xl">
           <div className="mb-5 flex items-center gap-3">
@@ -111,16 +104,16 @@ export function WorkspacePage() {
 
           <div className="mb-5 flex flex-col items-center gap-3 rounded-xl border border-slate-700/70 bg-[#2b2d30] p-6 text-center">
             <p className="text-sm text-slate-400">
-              Выберите папку проекта в системном проводнике Windows.
+              Выберите папку проекта на сервере.
             </p>
             <button
               type="button"
-              disabled={picking}
-              onClick={() => void openViaDialog()}
+              disabled={loading}
+              onClick={() => setFolderPickerOpen(true)}
               className="inline-flex items-center gap-2 rounded-lg bg-blue-600 px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-blue-500 disabled:cursor-default disabled:opacity-50"
             >
               <FolderOpen size={17} />
-              {picking ? 'Ожидание выбора папки…' : 'Открыть проект'}
+              Открыть проект
             </button>
           </div>
 
@@ -156,6 +149,17 @@ export function WorkspacePage() {
           )}
         </div>
       </div>
+      {folderPickerOpen && (
+        <FolderPickerDialog
+          initialPath={null}
+          onClose={() => setFolderPickerOpen(false)}
+          onSelect={(selectedPath) => {
+            setFolderPickerOpen(false);
+            void openProject(selectedPath);
+          }}
+        />
+      )}
+      </>
     );
   }
 

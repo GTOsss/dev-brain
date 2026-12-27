@@ -39,6 +39,7 @@ import {
   resolveEntryGitStatus,
 } from '@/modules/projects/gitTree';
 import { FileTypeIcon } from '@/modules/projects/components/FileTypeIcon';
+import { FolderPickerDialog } from '@/modules/projects/components/FolderPickerDialog';
 import { useEditorStore } from '@/modules/editor/store';
 import { documentService } from '@/modules/editor/documents/documentService';
 import { useGitCommitStore } from '@/modules/git/store';
@@ -256,7 +257,7 @@ export function ProjectExplorer() {
     activeProjectId,
     loading,
     error,
-    pickAndOpenProject,
+    openProject,
     removeProject,
     setActiveProject,
   } = useProjectsStore();
@@ -279,6 +280,7 @@ export function ProjectExplorer() {
   const activeProject = projects.find((project) => project.id === activeProjectId) ?? null;
 
   const [projectMenuOpen, setProjectMenuOpen] = useState(false);
+  const [folderPickerOpen, setFolderPickerOpen] = useState(false);
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
   const [treeFocused, setTreeFocused] = useState(false);
   const [speedSearch, setSpeedSearch] = useState<SpeedSearchState | null>(null);
@@ -1078,7 +1080,7 @@ export function ProjectExplorer() {
                   disabled={loading}
                   onClick={() => {
                     setProjectMenuOpen(false);
-                    void pickAndOpenProject();
+                    setFolderPickerOpen(true);
                   }}
                   className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs text-slate-300 transition hover:bg-white/5 hover:text-white disabled:cursor-default disabled:opacity-50"
                 >
@@ -1124,7 +1126,7 @@ export function ProjectExplorer() {
           <button
             type="button"
             disabled={loading}
-            onClick={() => void pickAndOpenProject()}
+            onClick={() => setFolderPickerOpen(true)}
             className="mt-2 inline-flex items-center gap-1.5 rounded-md bg-blue-600 px-2.5 py-1.5 text-xs font-medium text-white transition hover:bg-blue-500 disabled:cursor-default disabled:opacity-50"
           >
             <Plus size={13} />
@@ -1552,6 +1554,17 @@ export function ProjectExplorer() {
         >
           {stageNotice.text}
         </div>
+      )}
+
+      {folderPickerOpen && (
+        <FolderPickerDialog
+          initialPath={activeProject?.path ?? null}
+          onClose={() => setFolderPickerOpen(false)}
+          onSelect={(selectedPath) => {
+            setFolderPickerOpen(false);
+            void openProject(selectedPath);
+          }}
+        />
       )}
 
       {contextMenu && activeProject && (

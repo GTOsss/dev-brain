@@ -20,7 +20,6 @@ interface ProjectsState {
   error: string | null;
   load: () => Promise<void>;
   openProject: (path: string) => Promise<boolean>;
-  pickAndOpenProject: () => Promise<boolean>;
   removeProject: (id: string) => Promise<void>;
   setActiveProject: (id: string | null) => void;
   reset: () => void;
@@ -77,32 +76,6 @@ export const useProjectsStore = create<ProjectsState>((set, get) => ({
       });
       return false;
     }
-  },
-
-  pickAndOpenProject: async () => {
-    set({ loading: true, error: null });
-    let selectedPath: string | null = null;
-    try {
-      const result = await api<{ path: string | null }>('/projects/pick-folder', {
-        method: 'POST',
-      });
-      selectedPath = result.path;
-    } catch (error) {
-      set({
-        loading: false,
-        error:
-          error instanceof Error
-            ? error.message
-            : 'Не удалось открыть системный диалог выбора папки',
-      });
-      return false;
-    }
-
-    if (!selectedPath) {
-      set({ loading: false });
-      return false;
-    }
-    return get().openProject(selectedPath);
   },
 
   removeProject: async (id) => {

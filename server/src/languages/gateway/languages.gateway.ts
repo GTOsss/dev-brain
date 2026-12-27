@@ -39,17 +39,41 @@ export class LanguagesGateway {
     this.wss = new WebSocketServer({ noServer: true });
     httpServer.on('upgrade', (request: IncomingMessage, socket: Duplex, head: Buffer) => {
       let pathname = '';
+      let isOurPath = false;
       try {
         const url = new URL(request.url || '/', 'http://localhost');
         pathname = url.pathname;
         if (pathname !== '/ws/languages') {
           return; // не наш upgrade — пусть обрабатывает Socket.IO
         }
-        void this.handleUpgrade(request, socket, head, url);
+        isOurPath = true;
+        // Защитный обработчик на случай ECONNRESET/ошибок сокета до и во время
+        // async-проверки тикета и handshake. Без него необработанное 'error'
+        // на net.Socket роняет весь процесс.
+        const onSocketError = (error: Error) => {
+          this.logger.debug(`Ошибка сокета языкового шлюза: ${String(error)}`);
+        };
+        socket.on('error', onSocketError);
+        void this.handleUpgrade(request, socket, head, url)
+          .catch((error) => {
+            this.logger.warn(`Ошибка обработки upgrade языкового шлюза: ${String(error)}`);
+            try {
+              socket.destroy();
+            } catch {
+              // игнорируем
+            }
+          })
+          .finally(() => {
+            socket.removeListener('error', onSocketError);
+          });
       } catch {
         // некорректный URL — оставляем сокет другим обработчикам
-        if (pathname !== '/ws/languages') return;
-        socket.destroy();
+        if (!isOurPath) return;
+        try {
+          socket.destroy();
+        } catch {
+          // игнорируем
+        }
       }
     });
     this.logger.log('WebSocket-шлюз языков подключён: /ws/languages');
@@ -110,10 +134,21 @@ export class LanguagesGateway {
     }
     try {
       const ws = await new Promise<WebSocket>((resolve, reject) => {
-        this.wss!.handleUpgrade(request, socket, head, (client) => resolve(client));
-        socket.once('error', reject);
+        const onHandshakeError = (error: Error) => reject(error);
+        socket.once('error', onHandshakeError);
+        try {
+          this.wss!.handleUpgrade(request, socket, head, (client) => {
+            socket.removeListener('error', onHandshakeError);
+            resolve(client);
+          });
+        } catch (error) {
+          socket.removeListener('error', onHandshakeError);
+          reject(error);
+        }
       });
-      socket.removeAllListeners('error');
+      // ВАЖНО: не вызываем socket.removeAllListeners('error') — ws вешает на raw
+      // сокет собственный обработчик ошибок; его удаление приводит к падению
+      // процесса при последующем ECONNRESET.
       ws.on('error', (error) => {
         this.logger.debug(`WS ошибка: ${String(error)}`);
       });
