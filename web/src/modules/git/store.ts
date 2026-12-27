@@ -3,6 +3,7 @@ import { api } from '@/shared/api/client';
 import type {
   GitCommitResult,
   GitRollbackResult,
+  GitStageResult,
   ProjectGitCommitStatus,
   ProjectGitFileDiff,
 } from '@/shared/types';
@@ -13,6 +14,13 @@ export type CommitViewMode = 'tree' | 'flat';
 export interface GitCommitNotice {
   type: 'success' | 'warning';
   text: string;
+}
+
+export interface StageOutcome {
+  ok: boolean;
+  staged: string[];
+  warning?: string;
+  error?: string;
 }
 
 const VIEW_MODE_STORAGE_KEY = 'ai-ide-commit-view-mode';
@@ -62,6 +70,7 @@ interface GitCommitState {
   amendPreviousMessage: string | null;
   committing: boolean;
   rollingBack: boolean;
+  staging: boolean;
   actionError: string | null;
   notice: GitCommitNotice | null;
   viewMode: CommitViewMode;
@@ -82,6 +91,7 @@ interface GitCommitState {
   refresh: () => Promise<void>;
   commit: (options?: CommitOptions) => Promise<boolean>;
   rollback: () => Promise<boolean>;
+  stageForProject: (projectId: string, paths: string[]) => Promise<StageOutcome>;
   initRepository: () => Promise<void>;
   clearNotice: () => void;
   clearActionError: () => void;
@@ -131,9 +141,32 @@ function resetProjectState(projectId: string) {
     amendPreviousMessage: null,
     committing: false,
     rollingBack: false,
+    staging: false,
     actionError: null,
     notice: null,
   };
+}
+
+function buildCheckedState(
+  status: ProjectGitCommitStatus,
+  previous: Record<string, boolean>,
+): Record<string, boolean> {
+  const checked: Record<string, boolean> = {};
+  for (const entry of status.entries) {
+    checked[entry.path] = Object.prototype.hasOwnProperty.call(previous, entry.path)
+      ? previous[entry.path]
+      : true;
+  }
+  return checked;
+}
+
+function resolveActivePath(
+  status: ProjectGitCommitStatus,
+  previous: string | null,
+): string | null {
+  return previous && status.entries.some((entry) => entry.path === previous)
+    ? previous
+    : status.entries[0]?.path ?? null;
 }
 
 export const useGitCommitStore = create<GitCommitState>((set, get) => ({
@@ -153,6 +186,7 @@ export const useGitCommitStore = create<GitCommitState>((set, get) => ({
   amendPreviousMessage: null,
   committing: false,
   rollingBack: false,
+  staging: false,
   actionError: null,
   notice: null,
   viewMode: readViewMode(),
@@ -175,6 +209,7 @@ export const useGitCommitStore = create<GitCommitState>((set, get) => ({
       statusLoading: false,
       statusRefreshing: false,
       diffLoading: false,
+      staging: false,
       actionError: null,
       notice: null,
     });
@@ -214,22 +249,8 @@ export const useGitCommitStore = create<GitCommitState>((set, get) => ({
       );
       if (requestId !== statusRequestSeq || get().projectId !== projectId) return;
 
-      const previousChecked = get().checked;
-      const checked: Record<string, boolean> = {};
-      for (const entry of status.entries) {
-        checked[entry.path] = Object.prototype.hasOwnProperty.call(
-          previousChecked,
-          entry.path,
-        )
-          ? previousChecked[entry.path]
-          : true;
-      }
-
-      const previousActive = get().activePath;
-      const activePath =
-        previousActive && status.entries.some((entry) => entry.path === previousActive)
-          ? previousActive
-          : status.entries[0]?.path ?? null;
+      const checked = buildCheckedState(status, get().checked);
+      const activePath = resolveActivePath(status, get().activePath);
 
       set({
         status,
@@ -409,7 +430,7 @@ export const useGitCommitStore = create<GitCommitState>((set, get) => ({
   commit: async (options = {}) => {
     const state = get();
     const projectId = state.projectId;
-    if (!projectId || state.committing || state.rollingBack) return false;
+    if (!projectId || state.committing || state.rollingBack || state.staging) return false;
 
     const message = state.message.trim();
     const selected = state.status
@@ -441,20 +462,8 @@ export const useGitCommitStore = create<GitCommitState>((set, get) => ({
       if (get().projectId !== projectId) return false;
 
       const nextStatus = result.status;
-      const checked: Record<string, boolean> = {};
-      for (const entry of nextStatus.entries) {
-        checked[entry.path] = Object.prototype.hasOwnProperty.call(
-          state.checked,
-          entry.path,
-        )
-          ? state.checked[entry.path]
-          : true;
-      }
-      const activePath =
-        state.activePath &&
-        nextStatus.entries.some((entry) => entry.path === state.activePath)
-          ? state.activePath
-          : nextStatus.entries[0]?.path ?? null;
+      const checked = buildCheckedState(nextStatus, state.checked);
+      const activePath = resolveActivePath(nextStatus, state.activePath);
 
       const shortHash = result.hash ? result.hash.slice(0, 7) : '';
       const notice: GitCommitNotice = result.pushError
@@ -506,7 +515,7 @@ export const useGitCommitStore = create<GitCommitState>((set, get) => ({
   rollback: async () => {
     const state = get();
     const projectId = state.projectId;
-    if (!projectId || state.committing || state.rollingBack || !state.status) {
+    if (!projectId || state.committing || state.rollingBack || state.staging || !state.status) {
       return false;
     }
 
@@ -568,6 +577,80 @@ export const useGitCommitStore = create<GitCommitState>((set, get) => ({
           error instanceof Error ? error.message : 'Не удалось откатить изменения',
       });
       return false;
+    }
+  },
+
+  stageForProject: async (projectId, paths) => {
+    const files = Array.from(new Set(paths.filter((item) => item.length > 0)));
+    if (!projectId || files.length === 0) {
+      return {
+        ok: false,
+        staged: [],
+        warning: 'Нет изменений для добавления в индекс',
+      };
+    }
+
+    const state = get();
+    const affectsCommitPanel = state.open && state.projectId === projectId;
+    if (affectsCommitPanel) {
+      if (state.staging || state.committing || state.rollingBack) {
+        return { ok: false, staged: [] };
+      }
+      set({ staging: true, actionError: null, notice: null });
+    }
+
+    try {
+      const result = await api<GitStageResult>(`/projects/${projectId}/git-stage`, {
+        method: 'POST',
+        body: JSON.stringify({ files }),
+      });
+
+      if (affectsCommitPanel && get().open && get().projectId === projectId) {
+        const previousChecked = get().checked;
+        const checked = buildCheckedState(result.status, previousChecked);
+        const activePath = resolveActivePath(result.status, get().activePath);
+        set({
+          status: result.status,
+          checked,
+          activePath,
+          staging: false,
+          statusLoading: false,
+          statusRefreshing: false,
+          statusError: null,
+          actionError: null,
+          notice: {
+            type: 'success',
+            text: `Добавлено в индекс: ${result.staged.length} файл(ов)`,
+          },
+        });
+
+        if (activePath) {
+          const samePath = get().diff?.path === activePath;
+          await get().loadDiff({ silent: samePath });
+        } else {
+          diffRequestSeq += 1;
+          set({ diff: null, diffLoading: false, diffError: null });
+        }
+      } else if (affectsCommitPanel) {
+        set({ staging: false });
+      }
+
+      const tree = useFileTreeStore.getState();
+      if (tree.projectId === projectId) {
+        void tree.refreshGitStatus();
+      }
+      return { ok: true, staged: result.staged };
+    } catch (error) {
+      const message =
+        error instanceof Error
+          ? error.message
+          : 'Не удалось добавить изменения в индекс';
+      if (affectsCommitPanel && get().open && get().projectId === projectId) {
+        set({ staging: false, actionError: message });
+      } else if (affectsCommitPanel) {
+        set({ staging: false });
+      }
+      return { ok: false, staged: [], error: message };
     }
   },
 

@@ -74,6 +74,11 @@ interface FileTreeState {
     relativePath: string,
     kind: 'file' | 'directory',
   ) => Promise<string>;
+  renameEntry: (
+    relativePath: string,
+    newPath: string,
+    options?: { onRenamed?: (from: string, to: string) => void | Promise<void> },
+  ) => Promise<string>;
 }
 
 function storageKey(projectId: string) {
@@ -527,5 +532,64 @@ export const useFileTreeStore = create<FileTreeState>((set, get) => ({
     await get().revealPath(createdPath, { force: true });
     void get().refreshGitStatus();
     return createdPath;
+  },
+
+  renameEntry: async (relativePath, newPath, options) => {
+    const projectId = get().projectId;
+    if (!projectId) throw new Error('Проект не открыт');
+    const result = await api<{ ok: boolean; path: string; newPath?: string }>(
+      `/projects/${projectId}/file-operation`,
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          operation: 'rename',
+          path: relativePath,
+          newPath,
+        }),
+      },
+    );
+    const finalPath = result.newPath || newPath;
+
+    await options?.onRenamed?.(relativePath, finalPath);
+
+    const state = get();
+    const migratePath = (value: string) => {
+      if (value === relativePath) return finalPath;
+      if (value.startsWith(`${relativePath}/`)) {
+        return finalPath + value.slice(relativePath.length);
+      }
+      return value;
+    };
+
+    const expanded: Record<string, boolean> = {};
+    for (const [key, value] of Object.entries(state.expanded)) {
+      const nextKey = key === ROOT_PATH ? ROOT_PATH : migratePath(key);
+      expanded[nextKey] = value;
+    }
+
+    const selectedPath =
+      state.selectedPath === null ? null : migratePath(state.selectedPath);
+    const openedFilePath =
+      state.openedFilePath === null ? null : migratePath(state.openedFilePath);
+
+    set({
+      expanded,
+      directories: {},
+      selectedPath,
+      openedFilePath,
+      refreshing: false,
+    });
+    savePersisted(get());
+
+    await Promise.all([
+      get().loadDirectory(ROOT_PATH),
+      ...Object.keys(expanded)
+        .filter((dirPath) => dirPath !== ROOT_PATH)
+        .map((dirPath) => get().loadDirectory(dirPath)),
+    ]);
+    if (get().projectId !== projectId) return finalPath;
+    await get().revealPath(finalPath);
+    void get().refreshGitStatus();
+    return finalPath;
   },
 }));

@@ -19,6 +19,7 @@ import {
   Loader2,
   MinusSquare,
   RefreshCw,
+  Search,
   Square,
   SquareCheck,
   X,
@@ -113,6 +114,13 @@ type TreeNavRow =
       entry: ProjectGitChangeEntry;
       row: FilePanelRow;
     };
+
+type FileNavRow = Extract<TreeNavRow, { kind: 'file' }>;
+
+interface SpeedSearchState {
+  query: string;
+  matchIndex: number;
+}
 
 function fileNameOf(relativePath: string): string {
   const index = relativePath.lastIndexOf('/');
@@ -284,6 +292,7 @@ export function CommitChangesPanel() {
     activePath,
     committing,
     rollingBack,
+    staging,
     viewMode,
     loadStatus,
     selectFile,
@@ -292,6 +301,7 @@ export function CommitChangesPanel() {
     setAllChecked,
     setViewMode,
     refresh,
+    stageForProject,
     initRepository,
   } = useGitCommitStore();
 
@@ -306,13 +316,17 @@ export function CommitChangesPanel() {
     () => new Set(),
   );
   const [viewMenuOpen, setViewMenuOpen] = useState(false);
+  const [speedSearch, setSpeedSearch] = useState<SpeedSearchState | null>(null);
 
   const fileListRef = useRef<HTMLDivElement | null>(null);
   const rowRefs = useRef(new Map<string, HTMLDivElement>());
   const viewMenuRef = useRef<HTMLDivElement | null>(null);
+  const speedSearchInputRef = useRef<HTMLInputElement | null>(null);
+  const initialListFocusDoneRef = useRef(false);
+  const speedSearchOpen = speedSearch !== null;
 
   const entries = status?.entries ?? EMPTY_ENTRIES;
-  const busy = committing || rollingBack;
+  const busy = committing || rollingBack || staging;
 
   const checkedCount = entries.reduce(
     (count, entry) => count + (checked[entry.path] ? 1 : 0),
@@ -405,11 +419,135 @@ export function CommitChangesPanel() {
     return null;
   }, [treeSelectedKey, navRows, activeFileKey]);
 
+  /* ------------------------- Speed Search (как в дереве проекта) ------------------------- */
+
+  const speedSearchMatches = useMemo<FileNavRow[]>(() => {
+    const query = speedSearch?.query.trim().toLowerCase() ?? '';
+    if (!query) return [];
+    return navRows.filter(
+      (row): row is FileNavRow =>
+        row.kind === 'file' && fileNameOf(row.path).toLowerCase().includes(query),
+    );
+  }, [navRows, speedSearch?.query]);
+
+  const findSpeedSearchMatches = (query: string): FileNavRow[] => {
+    const needle = query.trim().toLowerCase();
+    if (!needle) return [];
+    return navRows.filter(
+      (row): row is FileNavRow =>
+        row.kind === 'file' && fileNameOf(row.path).toLowerCase().includes(needle),
+    );
+  };
+
+  const selectSpeedSearchMatch = (row: FileNavRow) => {
+    setTreeSelectedKey(row.key);
+    selectFile(row.path);
+  };
+
+  const startSpeedSearch = (initialKey: string) => {
+    const matches = findSpeedSearchMatches(initialKey);
+    let matchIndex = 0;
+    const selectedIndex = selectedNavKey
+      ? navRows.findIndex((row) => row.key === selectedNavKey)
+      : -1;
+    if (selectedIndex >= 0 && selectedNavKey) {
+      const currentMatch = matches.findIndex((row) => row.key === selectedNavKey);
+      if (currentMatch >= 0) {
+        matchIndex = currentMatch;
+      } else {
+        const after = matches.findIndex(
+          (row) => navRows.findIndex((item) => item.key === row.key) > selectedIndex,
+        );
+        matchIndex = after >= 0 ? after : 0;
+      }
+    }
+    setSpeedSearch({ query: initialKey, matchIndex });
+    if (matches[matchIndex]) selectSpeedSearchMatch(matches[matchIndex]);
+  };
+
+  const updateSpeedSearchQuery = (value: string) => {
+    const matches = findSpeedSearchMatches(value);
+    const currentMatch = selectedNavKey
+      ? matches.findIndex((row) => row.key === selectedNavKey)
+      : -1;
+    const matchIndex = currentMatch >= 0 ? currentMatch : 0;
+    setSpeedSearch({ query: value, matchIndex });
+    if (matches[matchIndex]) selectSpeedSearchMatch(matches[matchIndex]);
+  };
+
+  const moveSpeedSearch = (delta: number) => {
+    if (!speedSearch) return;
+    const matches = findSpeedSearchMatches(speedSearch.query);
+    if (matches.length === 0) return;
+    const base = Math.min(Math.max(0, speedSearch.matchIndex), matches.length - 1);
+    const matchIndex = (base + delta + matches.length) % matches.length;
+    setSpeedSearch({ ...speedSearch, matchIndex });
+    selectSpeedSearchMatch(matches[matchIndex]);
+  };
+
+  const closeSpeedSearch = (refocusList = true) => {
+    setSpeedSearch(null);
+    if (refocusList) {
+      window.requestAnimationFrame(() => fileListRef.current?.focus({ preventScroll: true }));
+    }
+  };
+
+  const activeSpeedSearchIndex =
+    speedSearch && speedSearchMatches.length > 0
+      ? Math.min(Math.max(0, speedSearch.matchIndex), speedSearchMatches.length - 1)
+      : -1;
+
+  const focusCommitMessage = () => {
+    document
+      .querySelector<HTMLTextAreaElement>('[data-commit-message="true"]')
+      ?.focus({ preventScroll: true });
+  };
+
+  const renderFileName = (name: string) => {
+    if (!speedSearch) return name;
+    const query = speedSearch.query.trim();
+    if (!query) return name;
+    const index = name.toLowerCase().indexOf(query.toLowerCase());
+    if (index === -1) return name;
+    return (
+      <>
+        {name.slice(0, index)}
+        <span className="rounded-sm bg-blue-500/50 text-white">
+          {name.slice(index, index + query.length)}
+        </span>
+        {name.slice(index + query.length)}
+      </>
+    );
+  };
+
   useEffect(() => {
     setCollapsedFolders(new Set());
     setCollapsedGroups(new Set());
     setTreeSelectedKey(null);
+    setSpeedSearch(null);
   }, [projectId]);
+
+  // Ctrl+K открывает режим коммита с фокусом в списке файлов.
+  useEffect(() => {
+    if (initialListFocusDoneRef.current) return;
+    if (!status?.isGitRepository) return;
+    const frame = window.requestAnimationFrame(() => {
+      const list = fileListRef.current;
+      if (!list) return;
+      initialListFocusDoneRef.current = true;
+      list.focus({ preventScroll: true });
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [status?.isGitRepository, status]);
+
+  useEffect(() => {
+    if (!speedSearchOpen) return;
+    const input = speedSearchInputRef.current;
+    if (!input) return;
+    input.focus({ preventScroll: true });
+    const length = input.value.length;
+    input.setSelectionRange(length, length);
+  }, [speedSearchOpen]);
 
   useEffect(() => {
     if (!viewMenuOpen) return;
@@ -476,12 +614,48 @@ export function CommitChangesPanel() {
   };
 
   const handleListKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    const key = event.key;
+
+    if (key === 'Tab' && !event.ctrlKey && !event.metaKey && !event.altKey) {
+      const textarea = document.querySelector<HTMLTextAreaElement>(
+        '[data-commit-message="true"]',
+      );
+      if (textarea) {
+        event.preventDefault();
+        event.stopPropagation();
+        textarea.focus({ preventScroll: true });
+      }
+      return;
+    }
+
     if (navRows.length === 0) return;
     const currentIndex = selectedNavKey
       ? navRows.findIndex((row) => row.key === selectedNavKey)
       : -1;
     const current = currentIndex >= 0 ? navRows[currentIndex] : null;
-    const key = event.key;
+
+    // Ctrl+Alt+A (как в WebStorm) — добавить выбранные изменения в индекс.
+    if (
+      event.code === 'KeyA' &&
+      (event.ctrlKey || event.metaKey) &&
+      event.altKey &&
+      !event.shiftKey
+    ) {
+      event.preventDefault();
+      event.stopPropagation();
+      if (busy || !projectId || !current) return;
+      let paths: string[];
+      if (current.kind === 'group') {
+        paths = current.group.entries.map((entry) => entry.path);
+      } else if (current.kind === 'folder') {
+        paths = current.row.folder.filePaths;
+      } else {
+        paths = [current.path];
+      }
+      if (paths.length === 0) return;
+      void stageForProject(projectId, paths);
+      return;
+    }
 
     if (key === 'ArrowDown' || key === 'ArrowUp' || key === 'Home' || key === 'End') {
       event.preventDefault();
@@ -615,9 +789,65 @@ export function CommitChangesPanel() {
       return;
     }
 
-    if (key.toLowerCase() === 'a' && (event.ctrlKey || event.metaKey) && !busy) {
+    if (
+      key.length === 1 &&
+      key !== ' ' &&
+      !event.ctrlKey &&
+      !event.metaKey &&
+      !event.altKey &&
+      !(event.target as HTMLElement).closest('input,textarea')
+    ) {
+      event.preventDefault();
+      startSpeedSearch(key);
+      return;
+    }
+
+    if (
+      (event.code === 'KeyA' || key.toLowerCase() === 'a') &&
+      (event.ctrlKey || event.metaKey) &&
+      !event.altKey &&
+      !event.shiftKey &&
+      !busy
+    ) {
       event.preventDefault();
       setAllChecked(!allChecked);
+    }
+  };
+
+  const handleSpeedSearchKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
+    if (event.key === 'ArrowDown') {
+      event.preventDefault();
+      moveSpeedSearch(1);
+      return;
+    }
+    if (event.key === 'ArrowUp') {
+      event.preventDefault();
+      moveSpeedSearch(-1);
+      return;
+    }
+    if (event.key === 'Tab' && !event.ctrlKey && !event.metaKey && !event.altKey) {
+      event.preventDefault();
+      event.stopPropagation();
+      closeSpeedSearch(false);
+      focusCommitMessage();
+      return;
+    }
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      const index = activeSpeedSearchIndex >= 0 ? activeSpeedSearchIndex : 0;
+      const match = speedSearchMatches[index];
+      if (match) {
+        closeSpeedSearch(false);
+        setTreeSelectedKey(match.key);
+        selectFile(match.path);
+        openFileInExplorer(match.path);
+      }
+      return;
+    }
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      closeSpeedSearch();
     }
   };
 
@@ -669,14 +899,6 @@ export function CommitChangesPanel() {
           }}
         />
 
-        <span
-          className={`w-3 shrink-0 text-center font-mono text-[11px] font-bold ${
-            GIT_STATUS_TEXT_CLASS[entry.status]
-          }`}
-        >
-          {GIT_STATUS_LETTERS[entry.status]}
-        </span>
-
         <FileTypeIcon
           name={name}
           type="file"
@@ -694,11 +916,19 @@ export function CommitChangesPanel() {
                   : 'text-slate-100'
             }
           >
-            {name}
+            {renderFileName(name)}
           </span>
           {dir && (
             <span className="ml-1.5 text-[11px] text-slate-500">{dir}</span>
           )}
+        </span>
+
+        <span
+          className={`w-3 shrink-0 text-center font-mono text-[11px] font-bold ${
+            GIT_STATUS_TEXT_CLASS[entry.status]
+          }`}
+        >
+          {GIT_STATUS_LETTERS[entry.status]}
         </span>
       </div>
     );
@@ -725,7 +955,7 @@ export function CommitChangesPanel() {
           toggleFolderCollapsed(row.key);
         }}
         style={{ paddingLeft: depth * 14 + 6 }}
-        className={`flex h-[24px] cursor-default select-none items-center gap-1 pr-2 text-xs transition ${
+        className={`flex h-[24px] cursor-default select-none items-center gap-1.5 pr-2 text-xs transition ${
           isSelected ? 'bg-blue-600/25 text-white' : 'text-slate-300 hover:bg-white/5'
         }`}
       >
@@ -771,7 +1001,7 @@ export function CommitChangesPanel() {
           name={folder.name}
           type="directory"
           expanded={expanded}
-          size={15}
+          size={14}
           className="shrink-0"
         />
 
@@ -1080,6 +1310,46 @@ export function CommitChangesPanel() {
             )}
           </div>
 
+          {status?.isGitRepository && speedSearch && (
+            <div
+              data-commit-speed-search="true"
+              className="flex shrink-0 items-center gap-1.5 border-t border-blue-500/60 bg-[#2b2d30] px-2 py-1.5"
+            >
+              <Search size={13} className="shrink-0 text-blue-400" />
+              <input
+                ref={speedSearchInputRef}
+                value={speedSearch.query}
+                onChange={(event) => updateSpeedSearchQuery(event.target.value)}
+                onKeyDown={handleSpeedSearchKeyDown}
+                onBlur={(event) => {
+                  const next = event.relatedTarget as HTMLElement | null;
+                  if (!next || !next.closest('[data-commit-speed-search="true"]')) {
+                    setSpeedSearch(null);
+                  }
+                }}
+                placeholder="Поиск по имени файла…"
+                className="min-w-0 flex-1 bg-transparent text-xs text-slate-100 outline-none placeholder:text-slate-500"
+              />
+              <span className="shrink-0 text-[10px] tabular-nums text-slate-500">
+                {speedSearch.query.trim()
+                  ? speedSearchMatches.length > 0
+                    ? `${activeSpeedSearchIndex + 1}/${speedSearchMatches.length}`
+                    : 'нет'
+                  : ''}
+              </span>
+              <button
+                type="button"
+                title="Очистить и закрыть (Esc)"
+                aria-label="Закрыть поиск"
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={() => closeSpeedSearch()}
+                className="rounded p-0.5 text-slate-500 transition hover:bg-white/10 hover:text-white"
+              >
+                <X size={12} />
+              </button>
+            </div>
+          )}
+
           {entries.length > 0 && (
             <div className="flex shrink-0 flex-col gap-0.5 border-t border-black/30 px-2.5 py-1.5 text-[10px] leading-4 text-slate-500">
               <span>
@@ -1088,7 +1358,9 @@ export function CommitChangesPanel() {
               <span>Стрелки — навигация, ←/→ — папки</span>
               <span>Пробел — выбрать файл или папку</span>
               <span>Enter / двойной клик — открыть файл</span>
-              <span>Ctrl+A — все, Ctrl+Alt+P — список / дерево</span>
+              <span>Набор текста — поиск, Tab — к сообщению коммита</span>
+              <span>Ctrl+A — все, Ctrl+Alt+A — в индекс</span>
+              <span>Ctrl+Alt+P — список / дерево</span>
             </div>
           )}
         </>

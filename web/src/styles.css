@@ -108,15 +108,7 @@
   font-weight: 600;
 }
 
-/* Подсветка Git-изменений внутри редактора (в стиле WebStorm/IntelliJ) */
-
-.monaco-editor .git-diff-added-line {
-  background: rgba(98, 181, 95, 0.16);
-}
-
-.monaco-editor .git-diff-modified-line {
-  background: rgba(108, 164, 232, 0.16);
-}
+/* Маркеры Git-изменений в гуттере редактора (в стиле WebStorm/IntelliJ) */
 
 .monaco-editor .git-diff-added-gutter,
 .monaco-editor .git-diff-modified-gutter,

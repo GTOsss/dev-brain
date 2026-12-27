@@ -9,6 +9,7 @@ import * as path from 'path';
 import { ProjectsService } from './projects.service';
 import { GitCommitDto } from './dto/git-commit.dto';
 import { GitRollbackDto } from './dto/git-rollback.dto';
+import { GitStageDto } from './dto/git-stage.dto';
 
 export type GitFileStatus =
   | 'modified'
@@ -88,6 +89,12 @@ export interface GitCommitResult {
 export interface GitRollbackResult {
   ok: true;
   rolledBack: string[];
+  status: ProjectGitCommitStatus;
+}
+
+export interface GitStageResult {
+  ok: true;
+  staged: string[];
   status: ProjectGitCommitStatus;
 }
 
@@ -858,6 +865,52 @@ export class ProjectGitService {
       ...(dto.push ? { pushed, ...(pushError ? { pushError } : {}) } : {}),
       status: nextStatus,
     };
+  }
+
+  async stage(
+    ownerId: string,
+    projectId: string,
+    dto: GitStageDto,
+  ): Promise<GitStageResult> {
+    const files = Array.from(
+      new Set((Array.isArray(dto.files) ? dto.files : []).map(normalizeRelativePath)),
+    );
+    if (files.length === 0) {
+      throw new BadRequestException('Выберите файлы для добавления в индекс');
+    }
+
+    const project = await this.projects.findOne(ownerId, projectId);
+    const status = await this.runCommitStatus(project.path);
+    if (!status.isGitRepository) {
+      throw new BadRequestException('Проект не является Git-репозиторием');
+    }
+
+    const entriesByPath = new Map(status.entries.map((entry) => [entry.path, entry]));
+    const targets: string[] = [];
+    for (const file of files) {
+      const entry = entriesByPath.get(file);
+      if (!entry) {
+        throw new BadRequestException(`Файл не найден среди изменений Git: ${file}`);
+      }
+      if (entry.status !== 'ignored') targets.push(file);
+    }
+    if (targets.length === 0) {
+      throw new BadRequestException('Нет изменений для добавления в индекс');
+    }
+
+    try {
+      await execGit(
+        ['--literal-pathspecs', 'add', '-A', '--', ...targets],
+        project.path,
+      );
+    } catch (error) {
+      if (error instanceof BadRequestException) throw error;
+      throw new BadRequestException(describeGitError(error));
+    }
+
+    this.cache.delete(project.id);
+    const nextStatus = await this.runCommitStatus(project.path);
+    return { ok: true, staged: targets, status: nextStatus };
   }
 
   async rollback(

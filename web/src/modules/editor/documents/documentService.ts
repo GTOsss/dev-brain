@@ -7,6 +7,7 @@ import { joinProjectPath } from '@/modules/projects/utils';
 import { useProjectsStore } from '@/modules/projects/store';
 import { useFileTreeStore } from '@/modules/projects/fileTreeStore';
 import { editorModelService } from '../monaco/modelService';
+import { editorViewStates } from '../monaco/viewStates';
 import { useEditorStore, type EditorConflict, type EditorTab } from '../store';
 import { useProblemsStore } from '../problems/store';
 import { useLanguageRegistryStore } from '../languages/languageRegistryStore';
@@ -436,6 +437,77 @@ class DocumentService {
     }
   }
 
+  /**
+   * Обновляет открытые вкладки, модели и черновики после переименования файла или папки.
+   * Вызывается после успешной операции rename на сервере и до обновления состояния дерева.
+   */
+  async renamePath(oldRelativePath: string, newRelativePath: string): Promise<void> {
+    if (!oldRelativePath || !newRelativePath || oldRelativePath === newRelativePath) return;
+    const projectId = useEditorStore.getState().currentProjectId;
+    if (!projectId) return;
+    const project = useProjectsStore.getState().projects.find((item) => item.id === projectId);
+    if (!project) return;
+
+    const isAffected = (relativePath: string) =>
+      relativePath === oldRelativePath || relativePath.startsWith(`${oldRelativePath}/`);
+    const affectedTabs = useEditorStore
+      .getState()
+      .tabs.filter((tab) => isAffected(tab.relativePath));
+
+    for (const tab of affectedTabs) {
+      await this.waitForPendingSave(tab.uri);
+      const meta = editorModelService.getMeta(tab.uri);
+      const model = editorModelService.getModel(tab.uri);
+      if (!meta || !model) continue;
+
+      const suffix = tab.relativePath.slice(oldRelativePath.length);
+      const nextRelative = newRelativePath + suffix;
+      const nextFull = joinProjectPath(project.path, nextRelative);
+      const nextUri = uriFor(project.path, nextRelative).uri;
+      const wasDirty = editorModelService.isDirty(tab.uri);
+      const content = model.getValue();
+
+      this.clearAutoSaveTimers(tab.uri);
+      this.clearDraftTimer(tab.uri);
+
+      const snapshot = useLanguageRegistryStore.getState().snapshot;
+      const firstLine = content ? content.split(/\r?\n/, 1)[0] : undefined;
+      const languageId = meta.binary
+        ? 'plaintext'
+        : detectLanguageIdForFile(snapshot, nextFull, firstLine);
+
+      editorModelService.createOrReplaceModel({
+        projectId: meta.projectId,
+        relativePath: nextRelative,
+        fullPath: nextFull,
+        uri: nextUri,
+        content,
+        languageId,
+        mtimeMs: meta.mtimeMs,
+        size: meta.size,
+        binary: meta.binary,
+        truncated: meta.truncated,
+        markSaved: !wasDirty,
+      });
+      if (wasDirty) editorModelService.markUnsaved(nextUri);
+
+      removeFileDraft(meta.projectId, meta.relativePath);
+      if (wasDirty && !meta.binary && !meta.truncated) {
+        writeFileDraft(meta.projectId, nextRelative, content, meta.mtimeMs);
+        this.scheduleAutoSave(nextUri);
+      }
+
+      const nextName = nextRelative.split('/').pop() || nextRelative;
+      editorViewStates.rename(tab.uri, nextUri);
+      useEditorStore.getState().replaceTabUri(tab.uri, nextUri, nextRelative, nextName);
+      if (useEditorStore.getState().conflicts[nextUri]?.kind === 'deleted') {
+        useEditorStore.getState().clearConflict(nextUri);
+      }
+      editorModelService.disposeModel(tab.uri);
+      this.lastDraftWriteAt.delete(tab.uri);
+    }
+  }
+
   /* --------------------------------- сохранение --------------------------------- */
 
   async saveUri(
@@ -751,6 +823,7 @@ class DocumentService {
     this.draftTimers.clear();
     this.lastDraftWriteAt.clear();
     editorModelService.disposeAll();
+    editorViewStates.clear();
     useProblemsStore.getState().clearAll();
     state.resetProjectState();
     state.setProjectId(projectId);

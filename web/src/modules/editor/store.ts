@@ -138,11 +138,19 @@ interface EditorState {
   cursor: { line: number; column: number } | null;
   outlineOpen: boolean;
   rapidSwitchMode: 'files' | 'symbols' | 'outline' | null;
+  focusRequest: { id: number; relativePath: string | null } | null;
 
   setProjectId: (projectId: string | null) => void;
   addTab: (tab: EditorTab, activate?: boolean) => void;
   closeTab: (uri: string) => EditorTab | null;
+  replaceTabUri: (
+    oldUri: string,
+    newUri: string,
+    newRelativePath: string,
+    newName: string,
+  ) => void;
   setActive: (uri: string | null) => void;
+  requestFocus: (relativePath?: string | null) => void;
   setDirty: (uri: string, dirty: boolean) => void;
   setConflict: (conflict: EditorConflict) => void;
   clearConflict: (uri: string) => void;
@@ -172,6 +180,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   // В WebStorm панель структуры файла по умолчанию скрыта (Alt+F1 → 3 включает/выключает).
   outlineOpen: false,
   rapidSwitchMode: null,
+  focusRequest: null,
 
   setProjectId: (projectId) => set({ currentProjectId: projectId }),
 
@@ -208,10 +217,54 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     return nextTab;
   },
 
+  replaceTabUri: (oldUri, newUri, newRelativePath, newName) => {
+    const state = get();
+    if (!state.tabs.some((tab) => tab.uri === oldUri)) return;
+    const tabs = state.tabs.map((tab) =>
+      tab.uri === oldUri
+        ? { ...tab, uri: newUri, relativePath: newRelativePath, name: newName }
+        : tab,
+    );
+    const activeUri = state.activeUri === oldUri ? newUri : state.activeUri;
+
+    const dirty = { ...state.dirty };
+    if (oldUri in dirty) {
+      const value = dirty[oldUri];
+      delete dirty[oldUri];
+      dirty[newUri] = value;
+    }
+
+    const errors = { ...state.errors };
+    if (oldUri in errors) {
+      const value = errors[oldUri];
+      delete errors[oldUri];
+      errors[newUri] = value;
+    }
+
+    const conflicts = { ...state.conflicts };
+    if (oldUri in conflicts) {
+      const conflict = conflicts[oldUri];
+      delete conflicts[oldUri];
+      conflicts[newUri] = { ...conflict, uri: newUri, relativePath: newRelativePath };
+    }
+
+    set({ tabs, activeUri, dirty, errors, conflicts });
+    persistEditorState(state.currentProjectId, tabs, activeUri);
+  },
+
   setActive: (uri) => {
     const state = get();
     set({ activeUri: uri });
     persistEditorState(state.currentProjectId, state.tabs, uri);
+  },
+
+  requestFocus: (relativePath) => {
+    set((state) => ({
+      focusRequest: {
+        id: (state.focusRequest?.id ?? 0) + 1,
+        relativePath: relativePath ?? null,
+      },
+    }));
   },
 
   setDirty: (uri, dirty) => {
@@ -293,6 +346,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       loading: {},
       statusMessage: null,
       cursor: null,
+      focusRequest: null,
     });
   },
 }));

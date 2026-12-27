@@ -19,6 +19,7 @@ import {
   FolderOpen,
   FolderPlus,
   Loader2,
+  Pencil,
   Plus,
   RefreshCw,
   Search,
@@ -38,6 +39,9 @@ import {
   resolveEntryGitStatus,
 } from '@/modules/projects/gitTree';
 import { FileTypeIcon } from '@/modules/projects/components/FileTypeIcon';
+import { useEditorStore } from '@/modules/editor/store';
+import { documentService } from '@/modules/editor/documents/documentService';
+import { useGitCommitStore } from '@/modules/git/store';
 
 interface EntryTreeRow {
   kind: 'entry';
@@ -119,9 +123,19 @@ interface CreateDialogState {
   baseDir: string;
 }
 
+interface RenameDialogState {
+  entry: ProjectEntry;
+  isGhost: boolean;
+}
+
 interface SpeedSearchState {
   query: string;
   matchIndex: number;
+}
+
+interface StageNotice {
+  type: 'success' | 'warning' | 'error';
+  text: string;
 }
 
 function parentDirOf(relativePath: string): string {
@@ -273,6 +287,12 @@ export function ProjectExplorer() {
   const [createName, setCreateName] = useState('');
   const [createError, setCreateError] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
+  const [renameDialog, setRenameDialog] = useState<RenameDialogState | null>(null);
+  const [renameName, setRenameName] = useState('');
+  const [renameError, setRenameError] = useState<string | null>(null);
+  const [renaming, setRenaming] = useState(false);
+  const [staging, setStaging] = useState(false);
+  const [stageNotice, setStageNotice] = useState<StageNotice | null>(null);
 
   const projectMenuRef = useRef<HTMLDivElement | null>(null);
   const treeRef = useRef<HTMLDivElement | null>(null);
@@ -282,7 +302,18 @@ export function ProjectExplorer() {
   const createMenuFirstRef = useRef<HTMLButtonElement | null>(null);
   const createMenuSecondRef = useRef<HTMLButtonElement | null>(null);
   const createInputRef = useRef<HTMLInputElement | null>(null);
+  const renameInputRef = useRef<HTMLInputElement | null>(null);
+  const stageNoticeTimerRef = useRef<number | null>(null);
   const speedSearchOpen = speedSearch !== null;
+
+  useEffect(
+    () => () => {
+      if (stageNoticeTimerRef.current !== null) {
+        window.clearTimeout(stageNoticeTimerRef.current);
+      }
+    },
+    [],
+  );
 
   useEffect(() => {
     useFileTreeStore.getState().init(activeProject ? activeProject.id : null);
@@ -381,6 +412,19 @@ export function ProjectExplorer() {
   }, [createDialog]);
 
   useEffect(() => {
+    if (!renameDialog) return;
+    const frame = window.requestAnimationFrame(() => {
+      const input = renameInputRef.current;
+      if (!input) return;
+      input.focus();
+      const name = renameDialog.entry.name;
+      const dot = renameDialog.entry.type === 'file' ? name.lastIndexOf('.') : -1;
+      input.setSelectionRange(0, dot > 0 ? dot : name.length);
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [renameDialog]);
+
+  useEffect(() => {
     if (!speedSearchOpen) return;
     const input = speedSearchInputRef.current;
     if (!input) return;
@@ -424,10 +468,14 @@ export function ProjectExplorer() {
     [treeRows],
   );
 
-  const selectTreeEntry = (entry: ProjectEntry, isGhost: boolean) => {
+  const selectTreeEntry = (
+    entry: ProjectEntry,
+    isGhost: boolean,
+    options?: { openFile?: boolean },
+  ) => {
     selectEntry(
       entry,
-      entry.type === 'file' && isGhost ? { openFile: false } : undefined,
+      options ?? (entry.type === 'file' && isGhost ? { openFile: false } : undefined),
     );
   };
 
@@ -624,6 +672,60 @@ export function ProjectExplorer() {
     }
   };
 
+  const openRenameDialog = (entry: ProjectEntry, isGhost: boolean) => {
+    if (entry.path === ROOT_PATH || isGhost) return;
+    setContextMenu(null);
+    setRenameDialog({ entry, isGhost });
+    setRenameName(entry.name);
+    setRenameError(null);
+  };
+
+  const closeRenameDialog = () => {
+    if (renaming) return;
+    setRenameDialog(null);
+    setRenameName('');
+    setRenameError(null);
+    window.requestAnimationFrame(() => treeRef.current?.focus({ preventScroll: true }));
+  };
+
+  const submitRename = async () => {
+    if (!renameDialog || renaming) return;
+    const nextName = renameName.trim();
+    if (!nextName) {
+      setRenameError('Введите имя');
+      return;
+    }
+    if (/[\\/]/.test(nextName) || nextName === '.' || nextName === '..') {
+      setRenameError('Имя не должно содержать / \\ и не может быть . или ..');
+      return;
+    }
+    if (nextName === renameDialog.entry.name) {
+      closeRenameDialog();
+      return;
+    }
+    const parent = parentDirOf(renameDialog.entry.path);
+    const nextPath = parent ? `${parent}/${nextName}` : nextName;
+    setRenaming(true);
+    setRenameError(null);
+    try {
+      await useFileTreeStore.getState().renameEntry(renameDialog.entry.path, nextPath, {
+        onRenamed: async (from, to) => {
+          await documentService.renamePath(from, to);
+        },
+      });
+      setRenameDialog(null);
+      setRenameName('');
+      setRenameError(null);
+      window.requestAnimationFrame(() => treeRef.current?.focus({ preventScroll: true }));
+    } catch (error) {
+      setRenameError(
+        error instanceof Error ? error.message : 'Не удалось переименовать элемент',
+      );
+    } finally {
+      setRenaming(false);
+    }
+  };
+
   const registerRow = useCallback((path: string, element: HTMLDivElement | null) => {
     if (element) rowRefs.current.set(path, element);
     else rowRefs.current.delete(path);
@@ -643,11 +745,73 @@ export function ProjectExplorer() {
     element.scrollIntoView({ block: 'nearest' });
   }, [activeProjectId, selectedPath, treeRows]);
 
+  const showStageNotice = (type: StageNotice['type'], text: string) => {
+    setStageNotice({ type, text });
+    if (stageNoticeTimerRef.current !== null) {
+      window.clearTimeout(stageNoticeTimerRef.current);
+    }
+    stageNoticeTimerRef.current = window.setTimeout(() => {
+      stageNoticeTimerRef.current = null;
+      setStageNotice(null);
+    }, 4000);
+  };
+
+  const collectStagePaths = (entry: ProjectEntry): string[] => {
+    if (!entry.path) {
+      return gitEntries
+        .filter((item) => item.status !== 'ignored')
+        .map((item) => item.path);
+    }
+    const prefix = `${entry.path}/`;
+    return gitEntries
+      .filter(
+        (item) =>
+          item.status !== 'ignored' &&
+          (item.path === entry.path || item.path.startsWith(prefix)),
+      )
+      .map((item) => item.path);
+  };
+
   const handleTreeKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     if (!activeProject) return;
 
     const current = selectedIndex >= 0 ? navigableRows[selectedIndex] : null;
     const key = event.key;
+
+    // Ctrl+Alt+A (как в WebStorm) — добавить изменения выбранного файла/папки в индекс.
+    if (
+      event.code === 'KeyA' &&
+      (event.ctrlKey || event.metaKey) &&
+      event.altKey &&
+      !event.shiftKey
+    ) {
+      event.preventDefault();
+      event.stopPropagation();
+      if (event.repeat || staging || !current) return;
+      const paths = collectStagePaths(current.entry);
+      if (paths.length === 0) {
+        showStageNotice('warning', 'Нет изменений для добавления в индекс');
+        return;
+      }
+      setStaging(true);
+      void useGitCommitStore
+        .getState()
+        .stageForProject(activeProject.id, paths)
+        .then((outcome) => {
+          setStaging(false);
+          if (outcome.ok) {
+            showStageNotice(
+              'success',
+              `Добавлено в индекс: ${outcome.staged.length} файл(ов)`,
+            );
+          } else if (outcome.warning) {
+            showStageNotice('warning', outcome.warning);
+          } else if (outcome.error) {
+            showStageNotice('error', outcome.error);
+          }
+        });
+      return;
+    }
 
     if (key === 'ArrowDown' || key === 'ArrowUp' || key === 'Home' || key === 'End') {
       event.preventDefault();
@@ -667,7 +831,20 @@ export function ProjectExplorer() {
         );
       }
       const target = navigableRows[nextIndex];
-      if (target) selectTreeEntry(target.entry, target.isGhost);
+      if (target) selectTreeEntry(target.entry, target.isGhost, { openFile: false });
+      return;
+    }
+
+    if (key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      useEditorStore.getState().requestFocus();
+      return;
+    }
+
+    if (key === 'F2' && !event.ctrlKey && !event.metaKey && !event.altKey) {
+      event.preventDefault();
+      if (current) openRenameDialog(current.entry, current.isGhost);
       return;
     }
 
@@ -707,7 +884,7 @@ export function ProjectExplorer() {
       }
       const nextRow = navigableRows[selectedIndex + 1];
       if (nextRow && nextRow.depth > current.depth) {
-        selectTreeEntry(nextRow.entry, nextRow.isGhost);
+        selectTreeEntry(nextRow.entry, nextRow.isGhost, { openFile: false });
       }
       return;
     }
@@ -725,14 +902,20 @@ export function ProjectExplorer() {
       const parentRow = navigableRows.find(
         (row) => row.entry.path === parent && row.entry.type === 'directory',
       );
-      if (parentRow) selectTreeEntry(parentRow.entry, parentRow.isGhost);
+      if (parentRow) {
+        selectTreeEntry(parentRow.entry, parentRow.isGhost, { openFile: false });
+      }
       return;
     }
 
     if (key === 'Enter') {
       event.preventDefault();
-      if (entry.type === 'directory') toggleTreeDirectory(entry, current.isGhost);
-      else if (!current.isGhost) openFile(entry.path);
+      if (entry.type === 'directory') {
+        toggleTreeDirectory(entry, current.isGhost);
+      } else if (!current.isGhost) {
+        openFile(entry.path);
+        useEditorStore.getState().requestFocus(entry.path);
+      }
       return;
     }
 
@@ -751,10 +934,10 @@ export function ProjectExplorer() {
     event.preventDefault();
     event.stopPropagation();
     treeRef.current?.focus({ preventScroll: true });
-    selectTreeEntry(entry, isGhost);
+    selectTreeEntry(entry, isGhost, { openFile: false });
 
     const menuWidth = 240;
-    const menuHeight = entry.type === 'file' ? 290 : 322;
+    const menuHeight = entry.type === 'file' ? 322 : 354;
     const x = Math.max(8, Math.min(event.clientX, window.innerWidth - menuWidth - 8));
     const y = Math.max(8, Math.min(event.clientY, window.innerHeight - menuHeight - 8));
     setContextMenu({ x, y, entry, isGhost });
@@ -779,6 +962,7 @@ export function ProjectExplorer() {
       if (match) {
         openFile(match.entry.path);
         closeSpeedSearch(false);
+        useEditorStore.getState().requestFocus(match.entry.path);
       }
       return;
     }
@@ -1016,8 +1200,13 @@ export function ProjectExplorer() {
                 style={{ paddingLeft: depth * 14 + 4 }}
                 onClick={() => {
                   if (speedSearch) setSpeedSearch(null);
-                  treeRef.current?.focus({ preventScroll: true });
-                  selectTreeEntry(entry, isGhost);
+                  if (isDirectory || isGhost) {
+                    treeRef.current?.focus({ preventScroll: true });
+                    selectTreeEntry(entry, isGhost);
+                  } else {
+                    selectTreeEntry(entry, isGhost);
+                    useEditorStore.getState().requestFocus(entry.path);
+                  }
                 }}
                 onDoubleClick={() => {
                   if (isDirectory) toggleTreeDirectory(entry, isGhost);
@@ -1258,6 +1447,113 @@ export function ProjectExplorer() {
         </div>
       )}
 
+      {renameDialog && activeProject && (
+        <div
+          className="fixed inset-0 z-[100] flex items-start justify-center bg-black/35 pt-28"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) closeRenameDialog();
+          }}
+        >
+          <div
+            className="w-[min(460px,92vw)] rounded-xl border border-slate-700 bg-[#2b2d30] p-4 shadow-2xl"
+            onKeyDown={(event) => {
+              if (event.key === 'Escape') {
+                event.preventDefault();
+                event.stopPropagation();
+                closeRenameDialog();
+              }
+            }}
+          >
+            <div className="mb-1 flex items-center gap-2 text-sm font-medium text-slate-100">
+              <Pencil size={15} className="text-blue-400" />
+              {renameDialog.entry.type === 'file'
+                ? 'Переименовать файл'
+                : 'Переименовать папку'}
+            </div>
+            <div className="mb-3 text-[11px] leading-relaxed text-slate-500">
+              Папка:{' '}
+              <span className="font-mono text-slate-400">
+                {parentDirOf(renameDialog.entry.path) || 'корень проекта'}
+              </span>
+            </div>
+            <input
+              ref={renameInputRef}
+              value={renameName}
+              disabled={renaming}
+              onChange={(event) => {
+                setRenameName(event.target.value);
+                if (renameError) setRenameError(null);
+              }}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter') {
+                  event.preventDefault();
+                  void submitRename();
+                } else if (event.key === 'Escape') {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  closeRenameDialog();
+                }
+              }}
+              placeholder="Новое имя"
+              className="w-full rounded-md border border-slate-600 bg-[#1e1f22] px-2.5 py-2 font-mono text-xs text-slate-100 outline-none placeholder:text-slate-600 focus:border-blue-500"
+            />
+            <label
+              title="Рефакторинг с поиском использований пока недоступен"
+              className="mt-3 flex cursor-not-allowed items-start gap-2 text-[11px] leading-relaxed text-slate-500"
+            >
+              <input
+                type="checkbox"
+                disabled
+                className="mt-0.5 h-3.5 w-3.5 shrink-0 accent-blue-600 opacity-50"
+              />
+              <span>
+                Искать использования при переименовании
+                <span className="block text-[10px] text-slate-600">
+                  Рефакторинг с поиском использований — отдельная функция, пока недоступна
+                </span>
+              </span>
+            </label>
+            {renameError && (
+              <div className="mt-2 rounded border border-red-500/30 bg-red-950/30 px-2 py-1.5 text-[11px] text-red-300">
+                {renameError}
+              </div>
+            )}
+            <div className="mt-4 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                disabled={renaming}
+                onClick={closeRenameDialog}
+                className="rounded-md px-3 py-1.5 text-xs text-slate-400 transition hover:bg-white/5 hover:text-slate-200 disabled:opacity-50"
+              >
+                Отмена
+              </button>
+              <button
+                type="button"
+                disabled={renaming}
+                onClick={() => void submitRename()}
+                className="rounded-md bg-blue-600 px-3 py-1.5 text-xs font-medium text-white transition hover:bg-blue-500 disabled:cursor-default disabled:opacity-50"
+              >
+                {renaming ? 'Переименование…' : 'Переименовать'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {stageNotice && (
+        <div
+          className={`fixed bottom-6 left-1/2 z-[130] -translate-x-1/2 rounded-md border px-3 py-1.5 text-xs shadow-2xl ${
+            stageNotice.type === 'error'
+              ? 'border-red-500/50 bg-red-950/90 text-red-200'
+              : stageNotice.type === 'warning'
+                ? 'border-amber-500/50 bg-amber-950/90 text-amber-200'
+                : 'border-emerald-500/50 bg-[#2b2d30] text-slate-200'
+          }`}
+        >
+          {stageNotice.text}
+        </div>
+      )}
+
       {contextMenu && activeProject && (
         <div
           className="fixed z-50 w-60 rounded-lg border border-slate-700 bg-[#2b2d30] p-1.5 shadow-2xl"
@@ -1319,6 +1615,18 @@ export function ProjectExplorer() {
             <FolderPlus size={13} />
             Новая папка…
           </button>
+          {contextMenu.entry.path !== ROOT_PATH && !contextMenu.isGhost && (
+            <button
+              type="button"
+              className={menuItemClass}
+              onClick={() => {
+                openRenameDialog(contextMenu.entry, contextMenu.isGhost);
+              }}
+            >
+              <Pencil size={13} />
+              Переименовать… (F2)
+            </button>
+          )}
 
           <div className="my-1 h-px bg-slate-700/70" />
 

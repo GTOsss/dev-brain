@@ -187,7 +187,11 @@ export function SessionMessageList({
     Boolean(streaming || reasoningStreaming || pending || liveTimeline.length > 0);
 
   return (
-    <div className="min-h-0 flex-1 overflow-y-auto p-5">
+    <div
+      data-chat-scroll="true"
+      tabIndex={-1}
+      className="min-h-0 flex-1 overflow-y-auto p-5 outline-none"
+    >
       <div className="mx-auto flex w-full max-w-3xl flex-col gap-3">
         {messages.map((message) => (
           <MessageBubble key={message.id} message={message} />

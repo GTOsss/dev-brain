@@ -125,11 +125,15 @@ export function AppLayout() {
     [],
   );
 
-  const focusCommitMessage = () => {
-    window.requestAnimationFrame(() => {
+  const focusCommitFileList = () => {
+    const focus = () => {
       document
-        .querySelector<HTMLTextAreaElement>('[data-commit-message="true"]')
+        .querySelector<HTMLElement>('[data-commit-file-list="true"]')
         ?.focus({ preventScroll: true });
+    };
+    window.requestAnimationFrame(() => {
+      focus();
+      window.requestAnimationFrame(focus);
     });
   };
 
@@ -232,7 +236,7 @@ export function AppLayout() {
         if (!projectId) return;
         useWorkspaceStore.getState().openCommitPanel();
         useGitCommitStore.getState().openCommit(projectId);
-        focusCommitMessage();
+        focusCommitFileList();
         return;
       }
 
@@ -272,18 +276,54 @@ export function AppLayout() {
       if (!event.altKey || event.ctrlKey || event.metaKey) return;
       if (event.code === 'Digit1') {
         event.preventDefault();
-        useWorkspaceStore.getState().togglePanel('explorer');
-        const next = useWorkspaceStore.getState();
-        if (next.activePanel === 'explorer' && next.sidebarVisible) {
-          window.requestAnimationFrame(() => {
-            document
-              .querySelector<HTMLElement>('[role="tree"][aria-label="Файлы проекта"]')
-              ?.focus({ preventScroll: true });
-          });
+        if (event.repeat) return;
+        const workspace = useWorkspaceStore.getState();
+        const tree = document.querySelector<HTMLElement>(
+          '[role="tree"][aria-label="Файлы проекта"]',
+        );
+        if (
+          workspace.activePanel === 'explorer' &&
+          workspace.sidebarVisible &&
+          tree &&
+          tree.contains(document.activeElement)
+        ) {
+          workspace.togglePanel('explorer');
+          return;
         }
+        workspace.setPanel('explorer');
+        const focusTree = () => {
+          document
+            .querySelector<HTMLElement>('[role="tree"][aria-label="Файлы проекта"]')
+            ?.focus({ preventScroll: true });
+        };
+        window.requestAnimationFrame(() => {
+          focusTree();
+          window.requestAnimationFrame(focusTree);
+        });
       } else if (event.code === 'Digit2') {
         event.preventDefault();
-        useWorkspaceStore.getState().togglePanel('ai');
+        if (event.repeat) return;
+        const workspace = useWorkspaceStore.getState();
+        const list = document.querySelector<HTMLElement>('[data-session-list="true"]');
+        if (
+          workspace.activePanel === 'ai' &&
+          workspace.sidebarVisible &&
+          list &&
+          list.contains(document.activeElement)
+        ) {
+          workspace.togglePanel('ai');
+          return;
+        }
+        workspace.setPanel('ai');
+        const focusList = () => {
+          document
+            .querySelector<HTMLElement>('[data-session-list="true"]')
+            ?.focus({ preventScroll: true });
+        };
+        window.requestAnimationFrame(() => {
+          focusList();
+          window.requestAnimationFrame(focusList);
+        });
       }
     };
     window.addEventListener('keydown', onKeyDown, true);
@@ -354,7 +394,7 @@ export function AppLayout() {
               useGitCommitStore.getState().closeCommit();
             } else {
               useGitCommitStore.getState().openCommit(activeProjectId);
-              focusCommitMessage();
+              focusCommitFileList();
             }
           }}
           className={`${panelButtonClass(commitModeOpen)} disabled:cursor-default disabled:opacity-40 disabled:hover:bg-transparent disabled:hover:text-slate-400`}

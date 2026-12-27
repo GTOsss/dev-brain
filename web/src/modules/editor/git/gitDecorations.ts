@@ -83,8 +83,6 @@ export function buildGitDecorations(
 
     const start = clampLine(block.startLine);
     const end = clampLine(block.endLine);
-    const backgroundClass =
-      block.type === 'added' ? 'git-diff-added-line' : 'git-diff-modified-line';
     const gutterClass =
       block.type === 'added' ? 'git-diff-added-gutter' : 'git-diff-modified-gutter';
     const color = CHANGE_COLORS[block.type];
@@ -98,8 +96,6 @@ export function buildGitDecorations(
           endColumn: 1,
         },
         options: {
-          isWholeLine: true,
-          className: backgroundClass,
           glyphMarginClassName: gutterClass,
           glyphMarginHoverMessage: hoverMessage,
           hoverMessage,

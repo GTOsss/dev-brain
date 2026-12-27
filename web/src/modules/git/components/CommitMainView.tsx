@@ -30,6 +30,7 @@ export function CommitMainView() {
     amend,
     committing,
     rollingBack,
+    staging,
     actionError,
     notice,
     ensureProject,
@@ -53,10 +54,9 @@ export function CommitMainView() {
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const historyRef = useRef<HTMLDivElement | null>(null);
   const commitMenuRef = useRef<HTMLDivElement | null>(null);
-  const initialFocusDoneRef = useRef(false);
 
   const entries = status?.entries ?? EMPTY_ENTRIES;
-  const busy = committing || rollingBack;
+  const busy = committing || rollingBack || staging;
 
   const selectedPaths = useMemo(
     () => entries.filter((entry) => checked[entry.path]).map((entry) => entry.path),
@@ -79,16 +79,6 @@ export function CommitMainView() {
   useEffect(() => {
     if (activeProjectId) ensureProject(activeProjectId);
   }, [activeProjectId, ensureProject]);
-
-  useEffect(() => {
-    if (initialFocusDoneRef.current || !status?.isGitRepository) return;
-    const frame = window.requestAnimationFrame(() => {
-      if (!textareaRef.current) return;
-      initialFocusDoneRef.current = true;
-      textareaRef.current.focus({ preventScroll: true });
-    });
-    return () => window.cancelAnimationFrame(frame);
-  }, [status?.isGitRepository]);
 
   useEffect(() => {
     if (!projectId) return;
@@ -153,6 +143,15 @@ export function CommitMainView() {
         if (commitMenuOpen) {
           event.preventDefault();
           setCommitMenuOpen(false);
+          return;
+        }
+        const target = event.target as HTMLElement | null;
+        if (target?.closest('[data-commit-message="true"]')) {
+          event.preventDefault();
+          event.stopPropagation();
+          document
+            .querySelector<HTMLElement>('[data-commit-file-list="true"]')
+            ?.focus({ preventScroll: true });
           return;
         }
         const current = useGitCommitStore.getState();
@@ -395,7 +394,7 @@ export function CommitMainView() {
             </label>
 
             <span className="hidden text-[11px] text-slate-500 lg:inline">
-              Ctrl+Enter — закоммитить, Esc — закрыть
+              Ctrl+Enter — закоммитить, Esc — к списку файлов
             </span>
 
             <div className="ml-auto flex items-center gap-2">

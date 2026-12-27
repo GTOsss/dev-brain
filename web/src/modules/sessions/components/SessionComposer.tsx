@@ -54,11 +54,20 @@ export function SessionComposer({ onSend, disabled = false }: SessionComposerPro
         <div className="flex items-end gap-3">
           <textarea
             ref={textareaRef}
+            data-session-composer="true"
             value={input}
             onChange={(e) => setInput(e.target.value)}
             placeholder="Сообщение для AI-сессии…"
             rows={2}
             onKeyDown={(e) => {
+              if (e.key === 'Escape') {
+                e.preventDefault();
+                e.stopPropagation();
+                document
+                  .querySelector<HTMLElement>('[data-chat-scroll="true"]')
+                  ?.focus({ preventScroll: true });
+                return;
+              }
               if (e.key === 'Enter' && !e.shiftKey) {
                 e.preventDefault();
                 void submit(e as unknown as FormEvent);
@@ -78,7 +87,7 @@ export function SessionComposer({ onSend, disabled = false }: SessionComposerPro
           </button>
         </div>
         <div className="mt-1.5 text-[11px] text-slate-500">
-          Enter — отправить, Shift+Enter — новая строка
+          Enter — отправить, Shift+Enter — новая строка, Esc — к чату (прокрутка PageUp/PageDown)
         </div>
       </div>
     </form>

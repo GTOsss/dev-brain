@@ -24,6 +24,7 @@ import {
 import { monaco, applyEditorTheme } from '../monaco/setup';
 import type * as Monaco from 'monaco-editor';
 import { editorModelService } from '../monaco/modelService';
+import { editorViewStates } from '../monaco/viewStates';
 import { documentService, onEditorReload } from '../documents/documentService';
 import { useEditorStore, type EditorConflict } from '../store';
 import { useProblemsStore, diagnosticToProblem, type ProblemItem } from '../problems/store';
@@ -121,6 +122,7 @@ export function EditorArea() {
   const filters = useProblemsStore((state) => state.filters);
   const byUri = useProblemsStore((state) => state.byUri);
   const setDialogOpen = useLanguageSettingsDialogStore((state) => state.setOpen);
+  const focusRequest = useEditorStore((state) => state.focusRequest);
 
   const activeTab = tabs.find((tab) => tab.uri === activeUri) ?? null;
   const activeRelativePath = activeTab?.relativePath ?? null;
@@ -137,8 +139,8 @@ export function EditorArea() {
 
   const containerRef = useRef<HTMLDivElement | null>(null);
   const editorRef = useRef<Monaco.editor.IStandaloneCodeEditor | null>(null);
-  const viewStatesRef = useRef(new Map<string, Monaco.editor.ICodeEditorViewState | null>());
   const pendingRevealRef = useRef<PendingReveal | null>(null);
+  const pendingFocusRef = useRef<string | null>(null);
   const savedReloadStateRef = useRef<{
     position: Monaco.Position | null;
     selection: Monaco.Selection | null;
@@ -729,7 +731,7 @@ export function EditorArea() {
       reloadUnsubscribe();
       cursorDisposable.dispose();
       const model = editor.getModel();
-      if (model) viewStatesRef.current.set(model.uri.toString(), editor.saveViewState());
+      if (model) editorViewStates.set(model.uri.toString(), editor.saveViewState());
       editor.dispose();
       editorRef.current = null;
     };
@@ -771,19 +773,28 @@ export function EditorArea() {
     const nextUri = activeUri;
     const nextMeta = nextUri ? editorModelService.getMeta(nextUri) : undefined;
     const nextModel = nextUri && !nextMeta?.binary ? editorModelService.getModel(nextUri) : null;
-    if (previous && previous !== nextModel) {
+    if (previous && !previous.isDisposed() && previous !== nextModel) {
       const viewState = editor.saveViewState();
-      if (viewState) viewStatesRef.current.set(previous.uri.toString(), viewState);
+      if (viewState) editorViewStates.set(previous.uri.toString(), viewState);
     }
     if (editor.getModel() !== nextModel) {
       editor.setModel(nextModel);
-      if (previous !== nextModel) {
-        // Автосохранение view state при закрытии вкладки очищает лишние записи.
-      }
       if (nextModel && nextUri) {
-        const viewState = viewStatesRef.current.get(nextUri);
-        if (viewState) editor.restoreViewState(viewState);
-        editor.focus();
+        const viewState = editorViewStates.get(nextUri);
+        if (viewState) {
+          editor.restoreViewState(viewState);
+        } else {
+          // Файл ещё не открывали — ставим курсор в начало файла.
+          editor.setPosition(new monaco.Position(1, 1));
+          editor.setScrollTop(0);
+          editor.setScrollLeft(0);
+        }
+        const pendingRelative = pendingFocusRef.current;
+        const matchesPending =
+          pendingRelative !== null && pendingRelative === nextMeta?.relativePath;
+        if (matchesPending) pendingFocusRef.current = null;
+        // При первом монтировании (например, после Alt+1) не перехватываем фокус у дерева.
+        if (previous !== null || matchesPending) editor.focus();
       }
     }
     editor.updateOptions({ readOnly: Boolean(nextMeta?.truncated) });
@@ -796,6 +807,25 @@ export function EditorArea() {
       });
     }
   }, [activeUri, tabs, tryApplyReveal]);
+
+  // Запрос фокуса из других частей интерфейса (Enter/Esc в дереве файлов и т.п.).
+  useEffect(() => {
+    if (!focusRequest) return;
+    const editor = editorRef.current;
+    const state = useEditorStore.getState();
+    const activeTab = state.tabs.find((tab) => tab.uri === state.activeUri);
+    const requested = focusRequest.relativePath;
+    if (requested && activeTab?.relativePath !== requested) {
+      pendingFocusRef.current = requested;
+      return;
+    }
+    if (editor?.getModel()) {
+      pendingFocusRef.current = null;
+      editor.focus();
+    } else if (requested) {
+      pendingFocusRef.current = requested;
+    }
+  }, [focusRequest]);
 
   // Загрузка HEAD-версии активного файла и расчёт git-изменений.
   useEffect(() => {
@@ -915,6 +945,7 @@ export function EditorArea() {
   useEffect(() => {
     const off = editorModelService.onDidCloseModel((uri) => {
       gitDecorationIdsRef.current.delete(uri);
+      editorViewStates.delete(uri);
     });
     return off;
   }, []);

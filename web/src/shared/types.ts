@@ -140,6 +140,12 @@ export interface GitRollbackResult {
   status: ProjectGitCommitStatus;
 }
 
+export interface GitStageResult {
+  ok: boolean;
+  staged: string[];
+  status: ProjectGitCommitStatus;
+}
+
 export interface Session {
   id: string;
   title: string;

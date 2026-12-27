@@ -44,6 +44,7 @@ export function WorkspacePage() {
   const [picking, setPicking] = useState(false);
   const [presetMenuOpen, setPresetMenuOpen] = useState(false);
   const presetMenuRef = useRef<HTMLDivElement | null>(null);
+  const previousSessionRef = useRef<string | null>(null);
 
   useEffect(() => {
     if (!presetMenuOpen) return;
@@ -62,6 +63,22 @@ export function WorkspacePage() {
       document.removeEventListener('keydown', handleKeyDown);
     };
   }, [presetMenuOpen]);
+
+  useEffect(() => {
+    const previous = previousSessionRef.current;
+    previousSessionRef.current = activeSessionId;
+    if (!activeSessionId || previous === activeSessionId) return;
+    if (activePanel !== 'ai' || !sidebarVisible) return;
+    const focus = () => {
+      document
+        .querySelector<HTMLTextAreaElement>('[data-session-composer="true"]')
+        ?.focus({ preventScroll: true });
+    };
+    window.requestAnimationFrame(() => {
+      focus();
+      window.requestAnimationFrame(focus);
+    });
+  }, [activeSessionId, activePanel, sidebarVisible]);
 
   const openViaDialog = async () => {
     setPicking(true);
@@ -300,7 +317,11 @@ export function WorkspacePage() {
       </div>
 
       {messagesLoading ? (
-        <div className="min-h-0 flex-1 overflow-y-auto p-5 text-sm text-slate-500">
+        <div
+          data-chat-scroll="true"
+          tabIndex={-1}
+          className="min-h-0 flex-1 overflow-y-auto p-5 text-sm text-slate-500 outline-none"
+        >
           Загрузка сообщений…
         </div>
       ) : hasChatContent ? (
@@ -316,7 +337,11 @@ export function WorkspacePage() {
           error={sessionError}
         />
       ) : (
-        <div className="min-h-0 flex-1 overflow-y-auto p-5">
+        <div
+          data-chat-scroll="true"
+          tabIndex={-1}
+          className="min-h-0 flex-1 overflow-y-auto p-5 outline-none"
+        >
           <div className="mx-auto max-w-xl rounded-xl border border-slate-700/60 bg-[#2b2d30] p-5 text-sm leading-relaxed text-slate-400">
             <div className="mb-2 font-medium text-slate-200">Сессия готова</div>
             Опишите задачу ниже — OpenCode harness выполнит её в корне проекта

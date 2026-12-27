@@ -21,6 +21,7 @@ import { ProjectGitService } from './project-git.service';
 import { CreateProjectDto } from './dto/create-project.dto';
 import { GitCommitDto } from './dto/git-commit.dto';
 import { GitRollbackDto } from './dto/git-rollback.dto';
+import { GitStageDto } from './dto/git-stage.dto';
 import { SaveFileDto } from './dto/save-file.dto';
 import { FileOperationDto } from './dto/file-operation.dto';
 
@@ -155,6 +156,16 @@ export class ProjectsController {
     @Body() dto: GitCommitDto,
   ) {
     return this.projectGit.commit(user.id, id, dto);
+  }
+
+  @Post(':id/git-stage')
+  @HttpCode(200)
+  gitStage(
+    @CurrentUser() user: JwtUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: GitStageDto,
+  ) {
+    return this.projectGit.stage(user.id, id, dto);
   }
 
   @Post(':id/git-rollback')
