@@ -1,6 +1,11 @@
 import { useLayoutEffect, useRef, type ReactNode } from 'react';
 import { FileCode2, Loader2 } from 'lucide-react';
-import type { Message, MessageAction, MessageTimelineSegment } from '@/shared/types';
+import type {
+  Message,
+  MessageAction,
+  MessageFormAnswers,
+  MessageTimelineSegment,
+} from '@/shared/types';
 import { MarkdownContent } from '@/shared/ui/MarkdownContent';
 import { useWorkspaceStore } from '@/modules/workspace/store';
 import { ActionTimeline } from './ActionTimeline';
@@ -86,6 +91,51 @@ function TimelineContent({
   return <div className="flex flex-col gap-3">{nodes}</div>;
 }
 
+function FormAnswersContent({ answers }: { answers: MessageFormAnswers }) {
+  return (
+    <div className="max-w-[85%] self-end rounded-xl rounded-br-md border border-blue-500/30 bg-blue-600/20 px-4 py-2.5 text-slate-100">
+      <div className="mb-2 flex flex-wrap items-baseline gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-blue-300">
+        <span>Вы</span>
+        {answers.title && (
+          <span className="font-normal normal-case tracking-normal text-blue-200/70">
+            · {answers.title}
+          </span>
+        )}
+      </div>
+      <div className="flex flex-col gap-2">
+        {answers.items.map((item, index) => (
+          <div
+            key={`${item.key}-${index}`}
+            className="rounded-lg border border-blue-400/20 bg-blue-950/30 px-3 py-2"
+          >
+            <div className="text-xs font-medium text-blue-100">{item.title || item.key}</div>
+            {item.description && (
+              <div className="mt-0.5 whitespace-pre-wrap break-words text-[11px] leading-relaxed text-blue-200/70">
+                {item.description}
+              </div>
+            )}
+            <div className="mt-1.5 flex flex-wrap gap-1.5">
+              {item.values.length > 0 ? (
+                item.values.map((value, valueIndex) => (
+                  <span
+                    key={`${valueIndex}-${String(value.value)}`}
+                    title={value.description}
+                    className="inline-flex max-w-full items-center rounded-md border border-blue-400/30 bg-blue-500/25 px-2 py-0.5 text-xs text-blue-50"
+                  >
+                    <span className="break-words">{value.label}</span>
+                  </span>
+                ))
+              ) : (
+                <span className="text-[11px] italic text-blue-200/60">Без ответа</span>
+              )}
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 function MessageBubble({ message }: { message: Message }) {
   const role = String(message.role).toLowerCase();
   const isUser = role === 'user';
@@ -103,6 +153,9 @@ function MessageBubble({ message }: { message: Message }) {
     (Boolean(message.content.trim()) && !contentMatchesError);
 
   if (isUser) {
+    if (message.meta?.formAnswers) {
+      return <FormAnswersContent answers={message.meta.formAnswers} />;
+    }
     return (
       <div className="max-w-[85%] self-end rounded-xl rounded-br-md border border-blue-500/30 bg-blue-600/20 px-4 py-2.5 text-slate-100">
         <div className="mb-1 text-[11px] font-semibold uppercase tracking-wider text-blue-300">

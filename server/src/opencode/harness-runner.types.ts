@@ -1,4 +1,4 @@
-import type { OpencodeEvent, OpencodeResult } from './opencode.types';
+import type { OpencodeEvent, OpencodeFormAnswer, OpencodeResult } from './opencode.types';
 
 /**
  * Конфигурация OpenCode, которая передаётся detached-процессу запуска,
@@ -27,6 +27,25 @@ export interface HarnessJob {
 }
 
 export type HarnessLogEvent = OpencodeEvent | { type: 'session'; sessionId: string };
+
+/** Команда сервера detached-воркеру (ответ или отмена вопроса OpenCode). */
+export type HarnessControlRequest =
+  | {
+      id: string;
+      type: 'form-reply';
+      formId: string;
+      answer: OpencodeFormAnswer;
+    }
+  | {
+      id: string;
+      type: 'form-cancel';
+      formId: string;
+      message?: string;
+    };
+
+export type HarnessControlPayload =
+  | Omit<Extract<HarnessControlRequest, { type: 'form-reply' }>, 'id'>
+  | Omit<Extract<HarnessControlRequest, { type: 'form-cancel' }>, 'id'>;
 
 export interface HarnessLogRecord {
   seq: number;

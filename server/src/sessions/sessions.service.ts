@@ -113,10 +113,16 @@ export class SessionsService {
     sessionId: string,
     role: MessageRole,
     content: string,
-    extra?: { id?: string; actions?: OpencodeAction[] | null; meta?: MessageMeta | null },
+    extra?: {
+      id?: string;
+      actions?: OpencodeAction[] | null;
+      meta?: MessageMeta | null;
+      createdAt?: Date;
+    },
   ) {
     const message = this.messages.create({
       ...(extra?.id ? { id: extra.id } : {}),
+      ...(extra?.createdAt ? { createdAt: extra.createdAt } : {}),
       sessionId,
       role,
       content,

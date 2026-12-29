@@ -1,11 +1,13 @@
 import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { spawn } from 'child_process';
+import { randomUUID } from 'crypto';
 import { promises as fs } from 'fs';
 import * as path from 'path';
 import { HarnessPresetsService } from '../harness/harness-presets.service';
-import type { OpencodeResult } from './opencode.types';
+import type { OpencodeFormAnswer, OpencodeResult } from './opencode.types';
 import type {
+  HarnessControlPayload,
   HarnessFollowHandlers,
   HarnessJob,
   HarnessLogEvent,
@@ -164,6 +166,42 @@ export class HarnessRunnerService {
 
   async cleanupRun(sessionId: string): Promise<void> {
     await fs.rm(this.runDir(sessionId), { recursive: true, force: true });
+  }
+
+  private controlDir(sessionId: string) {
+    return path.join(this.runDir(sessionId), 'control');
+  }
+
+  /** Кладёт команду воркеру в очередь (файл появляется атомарно через rename). */
+  private async writeControl(
+    sessionId: string,
+    request: HarnessControlPayload,
+  ): Promise<void> {
+    const job = await this.getJob(sessionId);
+    if (!job) throw new Error('Активный прогон сессии не найден');
+    const dir = this.controlDir(sessionId);
+    await fs.mkdir(dir, { recursive: true });
+    const id = `${Date.now().toString().padStart(13, '0')}-${randomUUID()}`;
+    const tmpPath = path.join(dir, `.${id}.tmp`);
+    const finalPath = path.join(dir, `${id}.json`);
+    await fs.writeFile(tmpPath, JSON.stringify({ id, ...request }), 'utf8');
+    await fs.rename(tmpPath, finalPath);
+  }
+
+  async replyForm(
+    sessionId: string,
+    formId: string,
+    answer: OpencodeFormAnswer,
+  ): Promise<void> {
+    await this.writeControl(sessionId, { type: 'form-reply', formId, answer });
+  }
+
+  async cancelForm(sessionId: string, formId: string, message?: string): Promise<void> {
+    await this.writeControl(sessionId, {
+      type: 'form-cancel',
+      formId,
+      ...(message ? { message } : {}),
+    });
   }
 
   /**

@@ -1,11 +1,22 @@
 import 'reflect-metadata';
-import { appendFileSync, writeFileSync, readFileSync, renameSync } from 'fs';
+import {
+  appendFileSync,
+  writeFileSync,
+  readFileSync,
+  readdirSync,
+  renameSync,
+  unlinkSync,
+} from 'fs';
 import * as path from 'path';
 import { ConfigService } from '@nestjs/config';
 import { HarnessPresetsService } from '../harness/harness-presets.service';
 import { OpencodeService } from './opencode.service';
-import type { OpencodeResult } from './opencode.types';
-import type { HarnessJob, HarnessLogEvent } from './harness-runner.types';
+import type { OpencodeFormControls, OpencodeResult } from './opencode.types';
+import type {
+  HarnessControlRequest,
+  HarnessJob,
+  HarnessLogEvent,
+} from './harness-runner.types';
 
 /**
  * Detached-процесс одного прогона OpenCode.
@@ -27,6 +38,57 @@ const eventsPath = path.join(runDir, 'events.jsonl');
 const resultPath = path.join(runDir, 'result.json');
 const statePath = path.join(runDir, 'state.json');
 const pidPath = path.join(runDir, 'worker.pid');
+const controlDir = path.join(runDir, 'control');
+
+let formControls: OpencodeFormControls | null = null;
+let processingControls = false;
+
+const pollControls = async () => {
+  if (!formControls || processingControls) return;
+  let files: string[];
+  try {
+    files = readdirSync(controlDir)
+      .filter((name) => name.endsWith('.json'))
+      .sort();
+  } catch {
+    return;
+  }
+  if (files.length === 0) return;
+  processingControls = true;
+  try {
+    for (const file of files) {
+      const fullPath = path.join(controlDir, file);
+      let request: HarnessControlRequest | null = null;
+      try {
+        request = JSON.parse(readFileSync(fullPath, 'utf8')) as HarnessControlRequest;
+      } catch {
+        request = null;
+      }
+      try {
+        unlinkSync(fullPath);
+      } catch {
+        // файл уже удалён
+      }
+      if (!request) continue;
+      try {
+        if (request.type === 'form-reply') {
+          await formControls.replyForm(request.formId, request.answer);
+        } else if (request.type === 'form-cancel') {
+          await formControls.cancelForm(request.formId, request.message);
+        }
+      } catch (error) {
+        // Ошибка отправки ответа не должна ронять прогон; форма остаётся в UI.
+        writeEvent({
+          type: 'formError',
+          content: error instanceof Error ? error.message : String(error),
+          formId: request.formId,
+        });
+      }
+    }
+  } finally {
+    processingControls = false;
+  }
+};
 
 let seq = 0;
 let job: HarnessJob | undefined;
@@ -99,16 +161,30 @@ const main = async () => {
   const presets = new HarnessPresetsService(config);
   const opencode = new OpencodeService(config, presets);
 
-  const result = await opencode.run(parsed.projectPath, parsed.prompt, {
-    sessionId: parsed.opencodeSessionId ?? null,
-    model: parsed.model ?? null,
-    onEvent: (event) => writeEvent(event),
-    onSessionId: (sessionId) => {
-      opencodeSessionId = sessionId;
-      writeEvent({ type: 'session', sessionId });
-      writeState();
-    },
-  });
+  const controlTimer = setInterval(() => {
+    void pollControls();
+  }, 120);
+  controlTimer.unref?.();
+
+  let result: OpencodeResult;
+  try {
+    result = await opencode.run(parsed.projectPath, parsed.prompt, {
+      sessionId: parsed.opencodeSessionId ?? null,
+      model: parsed.model ?? null,
+      onEvent: (event) => writeEvent(event),
+      onSessionId: (sessionId) => {
+        opencodeSessionId = sessionId;
+        writeEvent({ type: 'session', sessionId });
+        writeState();
+      },
+      onReady: (controls) => {
+        formControls = controls;
+        void pollControls();
+      },
+    });
+  } finally {
+    clearInterval(controlTimer);
+  }
 
   if (result.sessionId) {
     opencodeSessionId = result.sessionId;

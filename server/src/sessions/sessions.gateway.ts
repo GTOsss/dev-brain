@@ -8,7 +8,7 @@ import {
   WebSocketServer,
 } from '@nestjs/websockets';
 import { JwtService } from '@nestjs/jwt';
-import { randomUUID } from 'crypto';
+import { createHash, randomUUID } from 'crypto';
 import { Server, Socket } from 'socket.io';
 import { SessionsService } from './sessions.service';
 import { HarnessRunnerService } from '../opencode/harness-runner.service';
@@ -19,14 +19,24 @@ import { SessionRun, SessionRunStatus } from '../entities/session-run.entity';
 import { JwtUser } from '../auth/jwt-user';
 import type { HarnessJob } from '../opencode/harness-runner.types';
 import type {
+  MessageFormAnswerItem,
+  MessageFormAnswerValue,
+  MessageFormAnswers,
   MessageMeta,
   OpencodeAction,
   OpencodeEvent,
+  OpencodeForm,
+  OpencodeFormAnswer,
   OpencodeTimelineSegment,
 } from '../opencode/opencode.types';
 
 interface AuthenticatedSocket extends Socket {
   data: { user?: JwtUser };
+}
+
+interface PendingFormAnswer {
+  form: OpencodeForm;
+  answer: OpencodeFormAnswer;
 }
 
 interface LiveSessionState {
@@ -35,6 +45,11 @@ interface LiveSessionState {
   status: string | null;
   actions: OpencodeAction[];
   timeline: OpencodeTimelineSegment[];
+  forms: OpencodeForm[];
+  /** Ответ на вопрос, который нужно зафиксировать в истории перед продолжением ответа. */
+  pendingFormAnswer: PendingFormAnswer | null;
+  /** Последнее сохранённое промежуточное сообщение (на случай пустого продолжения). */
+  lastCommittedMessageId: string | null;
 }
 
 interface RunRef {
@@ -57,6 +72,9 @@ function createLiveState(): LiveSessionState {
     status: null,
     actions: [],
     timeline: [],
+    forms: [],
+    pendingFormAnswer: null,
+    lastCommittedMessageId: null,
   };
 }
 
@@ -75,6 +93,65 @@ function appendLiveSegment(
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+function deterministicUuid(seed: string): string {
+  const hash = createHash('sha256').update(seed).digest('hex');
+  return `${hash.slice(0, 8)}-${hash.slice(8, 12)}-4${hash.slice(13, 16)}-8${hash.slice(17, 20)}-${hash.slice(20, 32)}`;
+}
+
+function buildFormAnswers(form: OpencodeForm, answer: OpencodeFormAnswer): MessageFormAnswers {
+  const items: MessageFormAnswerItem[] = [];
+  for (const field of form.fields) {
+    if (!Object.prototype.hasOwnProperty.call(answer, field.key)) continue;
+    const value = answer[field.key];
+    const options = field.options ?? [];
+    const toValue = (raw: string | number | boolean): MessageFormAnswerValue => {
+      const rawText = String(raw);
+      const option = options.find((item) => item.value === rawText);
+      return {
+        value: raw,
+        label: option?.label ?? rawText,
+        ...(option?.description ? { description: option.description } : {}),
+      };
+    };
+
+    let values: MessageFormAnswerValue[] = [];
+    if (field.type === 'external') {
+      if (value === true) values = [{ value: true, label: 'Подтверждено' }];
+    } else if (field.type === 'boolean') {
+      values = [{ value: value === true, label: value === true ? 'Да' : 'Нет' }];
+    } else if (field.type === 'multiselect' || Array.isArray(value)) {
+      const list = Array.isArray(value) ? value : [String(value)];
+      values = list.map((item) => toValue(item));
+    } else if (value !== '' && value !== null && value !== undefined) {
+      values = [toValue(value as string | number | boolean)];
+    }
+
+    items.push({
+      key: field.key,
+      ...(field.title ? { title: field.title } : {}),
+      ...(field.description ? { description: field.description } : {}),
+      values,
+    });
+  }
+  return {
+    formId: form.id,
+    title: form.title || 'Вопросы',
+    items,
+  };
+}
+
+function formatFormAnswersText(formAnswers: MessageFormAnswers): string {
+  const lines = ['Ответы на вопросы harness:'];
+  for (const item of formAnswers.items) {
+    const label = item.title || item.key;
+    const values = item.values.length
+      ? item.values.map((value) => value.label).join(', ')
+      : 'Без ответа';
+    lines.push(`${label}: ${values}`);
+  }
+  return lines.join('\n');
 }
 
 /**
@@ -202,6 +279,7 @@ export class SessionsGateway implements OnGatewayConnection, OnModuleInit {
               liveStatus: live.status,
               liveActions: live.actions,
               liveTimeline: live.timeline,
+              liveForms: live.forms,
             }
           : {}),
       });
@@ -220,6 +298,73 @@ export class SessionsGateway implements OnGatewayConnection, OnModuleInit {
   ) {
     if (!body?.sessionId) return;
     await client.leave(`session:${body.sessionId}`);
+  }
+
+  @SubscribeMessage('session:form-reply')
+  async onFormReply(
+    @ConnectedSocket() client: AuthenticatedSocket,
+    @MessageBody()
+    body: { sessionId: string; formId: string; answer?: OpencodeFormAnswer },
+  ): Promise<{ ok: boolean; error?: string }> {
+    const user = client.data.user;
+    if (!user || !body?.sessionId || !body?.formId) {
+      return { ok: false, error: 'Некорректный запрос' };
+    }
+    try {
+      await this.sessions.findOwned(user.id, body.sessionId);
+    } catch {
+      return { ok: false, error: 'Сессия не найдена или нет доступа' };
+    }
+    const live = this.liveSessions.get(body.sessionId);
+    if (!this.activeSessions.has(body.sessionId) || !live) {
+      return { ok: false, error: 'В сессии нет активного выполнения' };
+    }
+    if (!live.forms.some((form) => form.id === body.formId)) {
+      return { ok: false, error: 'Вопрос уже закрыт или не найден' };
+    }
+    const answer = body.answer;
+    if (!answer || typeof answer !== 'object' || Array.isArray(answer)) {
+      return { ok: false, error: 'Некорректный ответ на вопрос' };
+    }
+    try {
+      await this.harnessRuns.replyForm(body.sessionId, body.formId, answer);
+      return { ok: true };
+    } catch (error) {
+      return { ok: false, error: errorMessage(error) };
+    }
+  }
+
+  @SubscribeMessage('session:form-cancel')
+  async onFormCancel(
+    @ConnectedSocket() client: AuthenticatedSocket,
+    @MessageBody() body: { sessionId: string; formId: string; message?: string },
+  ): Promise<{ ok: boolean; error?: string }> {
+    const user = client.data.user;
+    if (!user || !body?.sessionId || !body?.formId) {
+      return { ok: false, error: 'Некорректный запрос' };
+    }
+    try {
+      await this.sessions.findOwned(user.id, body.sessionId);
+    } catch {
+      return { ok: false, error: 'Сессия не найдена или нет доступа' };
+    }
+    const live = this.liveSessions.get(body.sessionId);
+    if (!this.activeSessions.has(body.sessionId) || !live) {
+      return { ok: false, error: 'В сессии нет активного выполнения' };
+    }
+    if (!live.forms.some((form) => form.id === body.formId)) {
+      return { ok: false, error: 'Вопрос уже закрыт или не найден' };
+    }
+    try {
+      const message =
+        typeof body.message === 'string' && body.message.trim()
+          ? body.message.trim()
+          : undefined;
+      await this.harnessRuns.cancelForm(body.sessionId, body.formId, message);
+      return { ok: true };
+    } catch (error) {
+      return { ok: false, error: errorMessage(error) };
+    }
   }
 
   @SubscribeMessage('session:send')
@@ -433,8 +578,12 @@ export class SessionsGateway implements OnGatewayConnection, OnModuleInit {
       return;
     }
 
-    const full = result?.text ?? live.text;
-    const actions = result?.actions ?? live.actions;
+    if (live.pendingFormAnswer) {
+      await this.flushPendingFormAnswer(sessionId, live);
+    }
+
+    const full = live.text;
+    const actions = live.actions;
 
     let errorText: string | null = result?.error ?? null;
     if (!result) {
@@ -446,17 +595,26 @@ export class SessionsGateway implements OnGatewayConnection, OnModuleInit {
       });
     }
 
+    const hasFinalContent = Boolean(
+      full.trim() ||
+        live.reasoning.trim() ||
+        live.actions.length > 0 ||
+        live.timeline.length > 0 ||
+        (result?.files.length ?? 0) > 0,
+    );
+
     const meta: MessageMeta = {
       ...(result
         ? {
             sessionId: result.sessionId,
             usage: result.usage,
             steps: result.steps,
-            reasoning: result.reasoning || null,
-            timeline: result.timeline.length > 0 ? result.timeline : null,
+            reasoning: live.reasoning || null,
+            timeline: live.timeline.length > 0 ? live.timeline : null,
             files: result.files.length > 0 ? result.files : null,
           }
         : {
+            reasoning: live.reasoning || null,
             timeline: live.timeline.length > 0 ? live.timeline : null,
           }),
       ...(errorText ? { error: errorText } : {}),
@@ -467,12 +625,17 @@ export class SessionsGateway implements OnGatewayConnection, OnModuleInit {
       // сервера, повторно его не создаём (id выделен заранее в job.json).
       let assistantMessage = await this.sessions.findMessageById(job.assistantMessageId);
       if (!assistantMessage) {
-        assistantMessage = await this.sessions.addMessage(
-          sessionId,
-          MessageRole.ASSISTANT,
-          full || (errorText ? '' : 'Пустой ответ'),
-          { id: job.assistantMessageId, actions, meta },
-        );
+        if (!hasFinalContent && !errorText && live.lastCommittedMessageId) {
+          assistantMessage = await this.sessions.findMessageById(live.lastCommittedMessageId);
+        }
+        if (!assistantMessage) {
+          assistantMessage = await this.sessions.addMessage(
+            sessionId,
+            MessageRole.ASSISTANT,
+            full || (errorText ? '' : hasFinalContent ? '' : 'Пустой ответ'),
+            { id: job.assistantMessageId, actions, meta },
+          );
+        }
       }
       this.emitToRoom(room, 'message:done', assistantMessage);
 
@@ -569,8 +732,27 @@ export class SessionsGateway implements OnGatewayConnection, OnModuleInit {
     }
   }
 
-  private applyLiveEvent(sessionId: string, live: LiveSessionState, event: OpencodeEvent) {
+  private async applyLiveEvent(
+    sessionId: string,
+    live: LiveSessionState,
+    event: OpencodeEvent,
+  ): Promise<void> {
     const room = `session:${sessionId}`;
+
+    if (live.pendingFormAnswer) {
+      const isKnownAction =
+        event.type === 'tool' &&
+        live.actions.some((action) => action.id === event.action.id);
+      const startsContinuation =
+        event.type === 'delta' ||
+        event.type === 'reasoning' ||
+        event.type === 'form' ||
+        event.type === 'error' ||
+        (event.type === 'tool' && !isKnownAction);
+      if (event.type === 'formSettled' || startsContinuation) {
+        await this.flushPendingFormAnswer(sessionId, live);
+      }
+    }
 
     if (event.type === 'delta') {
       live.text += event.content;
@@ -606,12 +788,169 @@ export class SessionsGateway implements OnGatewayConnection, OnModuleInit {
         content: event.content,
         action: event.action,
       });
+      if (
+        live.pendingFormAnswer &&
+        (event.action.status === 'completed' || event.action.status === 'error')
+      ) {
+        await this.flushPendingFormAnswer(sessionId, live);
+      }
+    } else if (event.type === 'form') {
+      const index = live.forms.findIndex((form) => form.id === event.form.id);
+      if (index === -1) {
+        live.forms.push(event.form);
+      } else {
+        live.forms[index] = event.form;
+      }
+      this.emitToRoom(room, 'form:created', {
+        sessionId,
+        form: event.form,
+      });
+    } else if (event.type === 'formSettled') {
+      const form = live.forms.find((item) => item.id === event.formId) ?? null;
+      live.forms = live.forms.filter((item) => item.id !== event.formId);
+      if (event.status === 'answered' && event.answer && form) {
+        // Сохраняем ответ после завершения действия OpenCode с вопросом,
+        // чтобы порядок в истории был: ответ ассистента → действия → ответ пользователя.
+        live.pendingFormAnswer = { form, answer: event.answer };
+      }
+      this.emitToRoom(room, 'form:settled', {
+        sessionId,
+        formId: event.formId,
+        status: event.status,
+        ...(event.answer ? { answer: event.answer } : {}),
+        ...(event.message ? { message: event.message } : {}),
+      });
+    } else if (event.type === 'formError') {
+      this.emitToRoom(room, 'form:error', {
+        sessionId,
+        formId: event.formId,
+        message: event.content,
+      });
     } else if (event.type === 'error') {
       this.emitToRoom(room, 'tool:event', {
         sessionId,
         type: 'error',
         content: event.content,
       });
+    }
+  }
+
+  private hasLiveContent(live: LiveSessionState): boolean {
+    return Boolean(
+      live.text ||
+        live.reasoning ||
+        live.actions.length > 0 ||
+        live.timeline.length > 0,
+    );
+  }
+
+  /**
+   * Разрезает ответ ассистента на вопросе: сохраняет уже накопленную часть
+   * ответа, затем исходящее сообщение пользователя с ответами, и очищает
+   * live-состояние для продолжения ответа.
+   */
+  private async flushPendingFormAnswer(
+    sessionId: string,
+    live: LiveSessionState,
+  ): Promise<void> {
+    const pending = live.pendingFormAnswer;
+    if (!pending) return;
+    live.pendingFormAnswer = null;
+    const room = `session:${sessionId}`;
+    const { form, answer } = pending;
+    const now = new Date();
+    let prefixCommitted = false;
+    let prefixMessage: Awaited<ReturnType<SessionsService['addMessage']>> | null = null;
+
+    if (this.hasLiveContent(live)) {
+      const id = deterministicUuid(`assistant-before-form:${sessionId}:${form.id}`);
+      const meta: MessageMeta = {
+        reasoning: live.reasoning || null,
+        timeline: live.timeline.length > 0 ? live.timeline : null,
+      };
+      try {
+        let message = await this.sessions.findMessageById(id);
+        if (!message) {
+          message = await this.sessions.addMessage(
+            sessionId,
+            MessageRole.ASSISTANT,
+            live.text,
+            { id, actions: live.actions, meta, createdAt: now },
+          );
+        }
+        prefixMessage = message;
+        live.lastCommittedMessageId = message.id;
+        live.text = '';
+        live.reasoning = '';
+        live.actions = [];
+        live.timeline = [];
+        live.status = null;
+        prefixCommitted = true;
+      } catch (error) {
+        this.logger.warn(
+          `Не удалось сохранить часть ответа перед вопросом сессии ${sessionId}: ${errorMessage(error)}`,
+        );
+      }
+    }
+
+    if (prefixCommitted) {
+      // Сначала сбрасываем live-блок у клиентов, затем добавляем сохранённые сообщения,
+      // чтобы префикс ответа не дублировался на экране.
+      this.emitToRoom(room, 'live:reset', { sessionId });
+      if (prefixMessage) this.emitToRoom(room, 'message:created', prefixMessage);
+    }
+
+    const answerCreatedAt = new Date(
+      prefixCommitted ? Math.max(Date.now(), now.getTime() + 1) : Date.now(),
+    );
+    const answerMessage = await this.recordFormAnswer(
+      room,
+      sessionId,
+      form,
+      answer,
+      answerCreatedAt,
+    );
+    if (!live.lastCommittedMessageId && answerMessage) {
+      live.lastCommittedMessageId = answerMessage.id;
+    }
+  }
+
+  /**
+   * Сохраняет ответы пользователя на вопрос harness как исходящее сообщение
+   * сессии со структурированным `meta.formAnswers`.
+   */
+  private async recordFormAnswer(
+    room: string,
+    sessionId: string,
+    form: OpencodeForm,
+    answer: OpencodeFormAnswer,
+    createdAt?: Date,
+  ): Promise<Awaited<ReturnType<SessionsService['addMessage']>> | null> {
+    const formAnswers = buildFormAnswers(form, answer);
+    const id = deterministicUuid(`form-answer:${sessionId}:${form.id}`);
+    try {
+      const existing = await this.sessions.findMessageById(id);
+      if (existing) {
+        this.emitToRoom(room, 'message:created', existing);
+        return existing;
+      }
+      const message = await this.sessions.addMessage(
+        sessionId,
+        MessageRole.USER,
+        formatFormAnswersText(formAnswers),
+        {
+          id,
+          meta: { formAnswers },
+          ...(createdAt ? { createdAt } : {}),
+        },
+      );
+      this.emitToRoom(room, 'message:created', message);
+      return message;
+    } catch (error) {
+      this.logger.warn(
+        `Не удалось сохранить ответы на вопрос сессии ${sessionId}: ${errorMessage(error)}`,
+      );
+      return null;
     }
   }
 

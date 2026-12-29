@@ -187,6 +187,80 @@ export type MessageTimelineSegment =
   | { type: 'text'; content: string }
   | { type: 'action'; actionId: string };
 
+export type OpencodeFormValue = string | number | boolean | string[];
+
+export interface MessageFormAnswerValue {
+  value: string | number | boolean;
+  label: string;
+  description?: string;
+}
+
+export interface MessageFormAnswerItem {
+  key: string;
+  title?: string;
+  description?: string;
+  values: MessageFormAnswerValue[];
+}
+
+export interface MessageFormAnswers {
+  formId: string;
+  title: string;
+  items: MessageFormAnswerItem[];
+}
+
+export type OpencodeFormAnswer = Record<string, OpencodeFormValue>;
+
+export interface OpencodeFormOption {
+  value: string;
+  label: string;
+  description?: string;
+}
+
+export interface OpencodeFormWhen {
+  key: string;
+  op: 'eq' | 'neq';
+  value: string | number | boolean;
+}
+
+export type OpencodeFormFieldType =
+  | 'string'
+  | 'number'
+  | 'integer'
+  | 'boolean'
+  | 'multiselect'
+  | 'external';
+
+export interface OpencodeFormField {
+  key: string;
+  type: OpencodeFormFieldType;
+  title?: string;
+  description?: string;
+  required?: boolean;
+  hidden?: boolean;
+  when?: OpencodeFormWhen[];
+  format?: string;
+  minLength?: number;
+  maxLength?: number;
+  pattern?: string;
+  placeholder?: string;
+  default?: OpencodeFormValue;
+  options?: OpencodeFormOption[];
+  custom?: boolean;
+  minimum?: number;
+  maximum?: number;
+  minItems?: number;
+  maxItems?: number;
+  url?: string;
+}
+
+export interface OpencodeForm {
+  id: string;
+  sessionID: string;
+  title: string;
+  metadata?: Record<string, unknown>;
+  fields: OpencodeFormField[];
+}
+
 export interface MessageMeta {
   sessionId?: string | null;
   usage?: MessageUsage | null;
@@ -194,6 +268,7 @@ export interface MessageMeta {
   reasoning?: string | null;
   timeline?: MessageTimelineSegment[] | null;
   files?: string[] | null;
+  formAnswers?: MessageFormAnswers | null;
   error?: string | null;
 }
 

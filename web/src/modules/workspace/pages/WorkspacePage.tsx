@@ -9,6 +9,7 @@ import {
 } from '@/modules/projects';
 import { useSessionsStore } from '@/modules/sessions';
 import { SessionComposer } from '@/modules/sessions/components/SessionComposer';
+import { SessionFormPanel } from '@/modules/sessions/components/SessionFormPanel';
 import { SessionMessageList } from '@/modules/sessions/components/SessionMessageList';
 import { CommitMainView } from '@/modules/git';
 import { useWorkspaceStore } from '@/modules/workspace/store';
@@ -30,9 +31,13 @@ export function WorkspacePage() {
     pending,
     liveActions,
     liveTimeline,
+    forms,
+    formError,
     connected,
     error: sessionError,
     sendMessage,
+    replyForm,
+    cancelForm,
     setHarnessPreset,
   } = useSessionsStore();
   const setPanel = useWorkspaceStore((s) => s.setPanel);
@@ -355,12 +360,23 @@ export function WorkspacePage() {
         </div>
       )}
 
-      <SessionComposer
-        key={activeSession.id}
-        sessionId={activeSession.id}
-        disabled={pending || !connected}
-        onSend={sendMessage}
-      />
+      {forms.length > 0 ? (
+        <SessionFormPanel
+          key={forms[0].id}
+          form={forms[0]}
+          formsCount={forms.length}
+          formError={formError}
+          onSubmit={replyForm}
+          onCancel={cancelForm}
+        />
+      ) : (
+        <SessionComposer
+          key={activeSession.id}
+          sessionId={activeSession.id}
+          disabled={pending || !connected}
+          onSend={sendMessage}
+        />
+      )}
     </div>
   );
 }

@@ -21,6 +21,82 @@ export interface OpencodeUsage {
   cacheWrite: number;
 }
 
+export interface OpencodeFormOption {
+  value: string;
+  label: string;
+  description?: string;
+}
+
+export interface OpencodeFormWhen {
+  key: string;
+  op: 'eq' | 'neq';
+  value: string | number | boolean;
+}
+
+export type OpencodeFormFieldType =
+  | 'string'
+  | 'number'
+  | 'integer'
+  | 'boolean'
+  | 'multiselect'
+  | 'external';
+
+export type OpencodeFormValue = string | number | boolean | string[];
+
+export interface OpencodeFormField {
+  key: string;
+  type: OpencodeFormFieldType;
+  title?: string;
+  description?: string;
+  required?: boolean;
+  hidden?: boolean;
+  when?: OpencodeFormWhen[];
+  format?: string;
+  minLength?: number;
+  maxLength?: number;
+  pattern?: string;
+  placeholder?: string;
+  default?: OpencodeFormValue;
+  options?: OpencodeFormOption[];
+  custom?: boolean;
+  minimum?: number;
+  maximum?: number;
+  minItems?: number;
+  maxItems?: number;
+  url?: string;
+}
+
+/** Вопрос harness к пользователю (событие OpenCode `form.created`). */
+export interface OpencodeForm {
+  id: string;
+  sessionID: string;
+  title: string;
+  metadata?: Record<string, unknown>;
+  fields: OpencodeFormField[];
+}
+
+export type OpencodeFormAnswer = Record<string, OpencodeFormValue>;
+
+export interface MessageFormAnswerValue {
+  value: string | number | boolean;
+  label: string;
+  description?: string;
+}
+
+export interface MessageFormAnswerItem {
+  key: string;
+  title?: string;
+  description?: string;
+  values: MessageFormAnswerValue[];
+}
+
+/** Структурированные ответы пользователя на вопрос harness (для истории чата). */
+export interface MessageFormAnswers {
+  formId: string;
+  title: string;
+  items: MessageFormAnswerItem[];
+}
+
 export type OpencodeTimelineSegment =
   | { type: 'reasoning'; content: string }
   | { type: 'text'; content: string }
@@ -48,6 +124,8 @@ export interface MessageMeta {
   timeline?: OpencodeTimelineSegment[] | null;
   /** Файлы, созданные или изменённые ассистентом в проекте. */
   files?: string[] | null;
+  /** Ответы пользователя на вопрос harness, оформленные как исходящее сообщение. */
+  formAnswers?: MessageFormAnswers | null;
   /** Ошибка прогона, сохранённая вместе с сообщением (чтобы не терять её после F5). */
   error?: string | null;
 }
@@ -58,8 +136,24 @@ export type OpencodeEvent =
   | { type: 'status'; content: string }
   | { type: 'tool'; content: string; action: OpencodeAction }
   | { type: 'step'; content: string }
+  | { type: 'form'; content: string; form: OpencodeForm }
+  | {
+      type: 'formSettled';
+      content: string;
+      formId: string;
+      status: 'answered' | 'cancelled';
+      answer?: OpencodeFormAnswer;
+      message?: string;
+    }
+  | { type: 'formError'; content: string; formId: string }
   | { type: 'error'; content: string }
   | { type: 'done'; content: string };
+
+/** Управление ожидающими формами OpenCode во время выполнения прогона. */
+export interface OpencodeFormControls {
+  replyForm: (formId: string, answer: OpencodeFormAnswer) => Promise<void>;
+  cancelForm: (formId: string, message?: string) => Promise<void>;
+}
 
 export interface OpencodeRunOptions {
   sessionId?: string | null;
@@ -67,4 +161,6 @@ export interface OpencodeRunOptions {
   model?: string | null;
   onEvent: (event: OpencodeEvent) => void;
   onSessionId?: (sessionId: string) => void;
+  /** Вызывается, когда становится доступно управление формами запущенной сессии. */
+  onReady?: (controls: OpencodeFormControls) => void;
 }

@@ -9,6 +9,8 @@ import type {
   Message,
   MessageAction,
   MessageTimelineSegment,
+  OpencodeForm,
+  OpencodeFormAnswer,
   Session,
 } from '@/shared/types';
 
@@ -109,7 +111,42 @@ const EMPTY_LIVE = {
   liveStatus: null as string | null,
   liveActions: [] as MessageAction[],
   liveTimeline: [] as MessageTimelineSegment[],
+  forms: [] as OpencodeForm[],
+  formError: null as { formId: string | null; message: string } | null,
 };
+
+function emitWithAck<T>(
+  currentSocket: Socket,
+  event: string,
+  payload: unknown,
+): Promise<T> {
+  return new Promise((resolve, reject) => {
+    if (!currentSocket.connected) {
+      reject(new Error(CONNECTION_LOST_ERROR));
+      return;
+    }
+    currentSocket
+      .timeout(15000)
+      .emit(
+        event,
+        payload,
+        (
+          timeoutError: Error | null,
+          response: { ok?: boolean; error?: string } | undefined,
+        ) => {
+          if (timeoutError) {
+            reject(new Error('Сервер не ответил на запрос'));
+            return;
+          }
+          if (!response || response.ok === false) {
+            reject(new Error(response?.error || 'Не удалось выполнить запрос'));
+            return;
+          }
+          resolve(response as T);
+        },
+      );
+  });
+}
 
 interface SessionsState {
   projectId: string | null;
@@ -127,6 +164,8 @@ interface SessionsState {
   pending: boolean;
   liveActions: MessageAction[];
   liveTimeline: MessageTimelineSegment[];
+  forms: OpencodeForm[];
+  formError: { formId: string | null; message: string } | null;
   connected: boolean;
   connect: (token: string) => void;
   disconnect: () => void;
@@ -136,6 +175,8 @@ interface SessionsState {
   remove: (id: string) => Promise<void>;
   select: (id: string) => Promise<void>;
   sendMessage: (content: string) => Promise<void>;
+  replyForm: (formId: string, answer: OpencodeFormAnswer) => Promise<void>;
+  cancelForm: (formId: string, message?: string) => Promise<void>;
   setHarness: (enabled: boolean) => Promise<void>;
   setHarnessPreset: (presetId: string) => Promise<void>;
   reset: () => void;
@@ -157,6 +198,8 @@ export const useSessionsStore = create<SessionsState>((set, get) => ({
   pending: false,
   liveActions: [],
   liveTimeline: [],
+  forms: [],
+  formError: null,
   connected: false,
 
   connect: (token) => {
@@ -218,6 +261,7 @@ export const useSessionsStore = create<SessionsState>((set, get) => ({
         liveStatus?: string | null;
         liveActions?: MessageAction[];
         liveTimeline?: MessageTimelineSegment[];
+        liveForms?: OpencodeForm[];
       }) => {
         if (payload.sessionId !== get().activeSessionId) return;
         set((state) => {
@@ -243,8 +287,63 @@ export const useSessionsStore = create<SessionsState>((set, get) => ({
             ...(payload.liveStatus !== undefined ? { liveStatus: payload.liveStatus } : {}),
             ...(Array.isArray(payload.liveActions) ? { liveActions: payload.liveActions } : {}),
             ...(Array.isArray(payload.liveTimeline) ? { liveTimeline: payload.liveTimeline } : {}),
+            ...(Array.isArray(payload.liveForms) ? { forms: payload.liveForms } : {}),
           };
         });
+      },
+    );
+
+    currentSocket.on('live:reset', (payload: { sessionId: string }) => {
+      if (payload.sessionId !== get().activeSessionId) return;
+      set({
+        streaming: '',
+        reasoningStreaming: '',
+        liveStatus: null,
+        liveActions: [],
+        liveTimeline: [],
+      });
+    });
+
+    currentSocket.on('form:created', (payload: { sessionId: string; form: OpencodeForm }) => {
+      if (payload.sessionId !== get().activeSessionId) return;
+      set((state) => {
+        const index = state.forms.findIndex((form) => form.id === payload.form.id);
+        const forms =
+          index === -1
+            ? [...state.forms, payload.form]
+            : state.forms.map((form, formIndex) =>
+                formIndex === index ? payload.form : form,
+              );
+        return {
+          forms,
+          formError:
+            state.formError?.formId === payload.form.id ? null : state.formError,
+          pending: true,
+        };
+      });
+    });
+
+    currentSocket.on(
+      'form:settled',
+      (payload: {
+        sessionId: string;
+        formId: string;
+        status: 'answered' | 'cancelled';
+      }) => {
+        if (payload.sessionId !== get().activeSessionId) return;
+        set((state) => ({
+          forms: state.forms.filter((form) => form.id !== payload.formId),
+          formError:
+            state.formError?.formId === payload.formId ? null : state.formError,
+        }));
+      },
+    );
+
+    currentSocket.on(
+      'form:error',
+      (payload: { sessionId: string; formId: string | null; message: string }) => {
+        if (payload.sessionId !== get().activeSessionId) return;
+        set({ formError: { formId: payload.formId, message: payload.message } });
       },
     );
 
@@ -485,6 +584,44 @@ export const useSessionsStore = create<SessionsState>((set, get) => ({
       error: null,
     });
     currentSocket.emit('session:send', { sessionId, content: trimmed });
+  },
+
+  replyForm: async (formId, answer) => {
+    const sessionId = get().activeSessionId;
+    const currentSocket = socket;
+    if (!sessionId || !currentSocket) throw new Error(CONNECTION_LOST_ERROR);
+    set({ formError: null });
+    try {
+      await emitWithAck(currentSocket, 'session:form-reply', {
+        sessionId,
+        formId,
+        answer,
+      });
+    } catch (error) {
+      const message =
+        error instanceof Error ? error.message : 'Не удалось отправить ответ';
+      set({ formError: { formId, message } });
+      throw error;
+    }
+  },
+
+  cancelForm: async (formId, message) => {
+    const sessionId = get().activeSessionId;
+    const currentSocket = socket;
+    if (!sessionId || !currentSocket) throw new Error(CONNECTION_LOST_ERROR);
+    set({ formError: null });
+    try {
+      await emitWithAck(currentSocket, 'session:form-cancel', {
+        sessionId,
+        formId,
+        ...(message ? { message } : {}),
+      });
+    } catch (error) {
+      const messageText =
+        error instanceof Error ? error.message : 'Не удалось отменить вопрос';
+      set({ formError: { formId, message: messageText } });
+      throw error;
+    }
   },
 
   setHarness: async (enabled) => {

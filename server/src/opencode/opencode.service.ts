@@ -8,11 +8,24 @@ import { HarnessPresetsService } from '../harness/harness-presets.service';
 import type {
   OpencodeAction,
   OpencodeEvent,
+  OpencodeForm,
+  OpencodeFormAnswer,
+  OpencodeFormField,
   OpencodeResult,
   OpencodeRunOptions,
   OpencodeTimelineSegment,
   OpencodeUsage,
 } from './opencode.types';
+
+class OpencodeApiError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+  ) {
+    super(message);
+    this.name = 'OpencodeApiError';
+  }
+}
 
 interface OpencodeSseEvent {
   id?: string;
@@ -191,6 +204,7 @@ export class OpencodeService {
             cwd,
             shell: false,
             stdio: ['pipe', 'pipe', 'pipe'],
+            windowsHide: true,
             env,
           });
         } else {
@@ -198,6 +212,7 @@ export class OpencodeService {
             cwd,
             shell: false,
             stdio: ['pipe', 'pipe', 'pipe'],
+            windowsHide: true,
             env,
           });
         }
@@ -388,6 +403,32 @@ export class OpencodeService {
     return String(content);
   }
 
+  private normalizeForm(raw: Record<string, any>): OpencodeForm | null {
+    const id = typeof raw.id === 'string' ? raw.id : '';
+    const sessionID = typeof raw.sessionID === 'string' ? raw.sessionID : '';
+    if (!id || !sessionID) return null;
+    const fields = Array.isArray(raw.fields)
+      ? (raw.fields.filter(
+          (field: unknown) =>
+            Boolean(field) &&
+            typeof field === 'object' &&
+            typeof (field as Record<string, unknown>).key === 'string' &&
+            typeof (field as Record<string, unknown>).type === 'string',
+        ) as OpencodeFormField[])
+      : [];
+    const metadata =
+      raw.metadata && typeof raw.metadata === 'object' && !Array.isArray(raw.metadata)
+        ? (raw.metadata as Record<string, unknown>)
+        : undefined;
+    return {
+      id,
+      sessionID,
+      title: typeof raw.title === 'string' ? raw.title : '',
+      ...(metadata ? { metadata } : {}),
+      fields,
+    };
+  }
+
   private extractApiError(payload: unknown, status: number): string {
     if (typeof payload === 'string' && payload.trim()) return payload.trim();
     if (payload && typeof payload === 'object') {
@@ -545,6 +586,7 @@ export class OpencodeService {
       const actionIndex = new Map<string, number>();
       const timeline: OpencodeTimelineSegment[] = [];
       const pendingTools = new Map<string, PendingTool>();
+      const pendingForms = new Map<string, OpencodeForm>();
       const textParts = new Map<string, string>();
       const reasoningParts = new Map<string, string>();
       const reasoningKeys: string[] = [];
@@ -625,7 +667,8 @@ export class OpencodeService {
       watchdogTimer = setInterval(() => {
         if (completed) return;
         const now = Date.now();
-        if (now - lastActivityAt > idleTimeoutMs) {
+        // Пока OpenCode ждёт ответа пользователя на вопрос, бездействие модели не считается таймаутом.
+        if (pendingForms.size === 0 && now - lastActivityAt > idleTimeoutMs) {
           const message = `OpenCode не отвечает более ${Math.round(idleTimeoutMs / 1000)} с — выполнение остановлено`;
           if (!errorText) errorText = message;
           emit({ type: 'error', content: message });
@@ -678,9 +721,68 @@ export class OpencodeService {
           }
         }
         if (!response.ok) {
-          throw new Error(this.extractApiError(parsed, response.status));
+          throw new OpencodeApiError(
+            this.extractApiError(parsed, response.status),
+            response.status,
+          );
         }
         return parsed;
+      };
+
+      const replyForm = async (formId: string, answer: OpencodeFormAnswer): Promise<void> => {
+        if (!sessionId) throw new Error('Сессия OpenCode ещё не создана');
+        try {
+          await apiRequest(
+            `/api/session/${encodeURIComponent(sessionId)}/form/${encodeURIComponent(formId)}/reply`,
+            'POST',
+            { answer },
+          );
+        } catch (error) {
+          if (
+            error instanceof OpencodeApiError &&
+            (error.status === 404 || error.status === 409)
+          ) {
+            if (pendingForms.delete(formId)) {
+              emit({
+                type: 'formSettled',
+                content: 'Вопрос уже закрыт',
+                formId,
+                status: 'cancelled',
+              });
+            }
+            return;
+          }
+          const message = error instanceof Error ? error.message : String(error);
+          emit({ type: 'formError', content: message, formId });
+        }
+      };
+
+      const cancelForm = async (formId: string, message?: string): Promise<void> => {
+        if (!sessionId) throw new Error('Сессия OpenCode ещё не создана');
+        try {
+          const query = message ? `?message=${encodeURIComponent(message)}` : '';
+          await apiRequest(
+            `/api/session/${encodeURIComponent(sessionId)}/form/${encodeURIComponent(formId)}${query}`,
+            'DELETE',
+          );
+        } catch (error) {
+          if (
+            error instanceof OpencodeApiError &&
+            (error.status === 404 || error.status === 409)
+          ) {
+            if (pendingForms.delete(formId)) {
+              emit({
+                type: 'formSettled',
+                content: 'Вопрос уже закрыт',
+                formId,
+                status: 'cancelled',
+              });
+            }
+            return;
+          }
+          const messageText = error instanceof Error ? error.message : String(error);
+          emit({ type: 'formError', content: messageText, formId });
+        }
       };
 
       const getPartKey = (data: Record<string, any>) =>
@@ -712,18 +814,18 @@ export class OpencodeService {
 
         if (type === 'form.created') {
           const data = (event.data ?? {}) as Record<string, any>;
-          const form = (data.form ?? {}) as Record<string, any>;
-          const formSession = typeof form.sessionID === 'string' ? form.sessionID : null;
-          if (formSession && formSession !== sessionId) return;
-          const formID = typeof form.id === 'string' ? form.id : null;
-          if (formSession && formID) {
-            const reason =
-              'This non-interactive run cannot ask the user questions, so the question was cancelled. Continue without an answer; make reasonable assumptions and state them.';
-            void apiRequest(
-              `/api/session/${encodeURIComponent(formSession)}/form/${encodeURIComponent(formID)}?message=${encodeURIComponent(reason)}`,
-              'DELETE',
-            ).catch(() => undefined);
-          }
+          const rawForm = (data.form ?? {}) as Record<string, any>;
+          const formSession = typeof rawForm.sessionID === 'string' ? rawForm.sessionID : null;
+          if (!formSession || formSession !== sessionId) return;
+          const form = this.normalizeForm(rawForm);
+          if (!form) return;
+          pendingForms.set(form.id, form);
+          emit({ type: 'status', content: 'OpenCode ожидает ответа на вопрос…' });
+          emit({
+            type: 'form',
+            content: form.title || 'OpenCode задаёт вопрос',
+            form,
+          });
           return;
         }
 
@@ -961,6 +1063,35 @@ export class OpencodeService {
             }
             break;
           }
+          case 'form.replied': {
+            const formId = typeof data.id === 'string' ? data.id : null;
+            if (!formId) break;
+            pendingForms.delete(formId);
+            const answer =
+              data.answer && typeof data.answer === 'object' && !Array.isArray(data.answer)
+                ? (data.answer as OpencodeFormAnswer)
+                : undefined;
+            emit({
+              type: 'formSettled',
+              content: 'Ответ на вопрос отправлен',
+              formId,
+              status: 'answered',
+              ...(answer ? { answer } : {}),
+            });
+            break;
+          }
+          case 'form.cancelled': {
+            const formId = typeof data.id === 'string' ? data.id : null;
+            if (!formId) break;
+            pendingForms.delete(formId);
+            emit({
+              type: 'formSettled',
+              content: 'Вопрос отменён',
+              formId,
+              status: 'cancelled',
+            });
+            break;
+          }
           case 'session.step.failed': {
             const message =
               typeof data.error === 'object' &&
@@ -1071,13 +1202,20 @@ export class OpencodeService {
                   serverChild = spawn(
                     process.env.ComSpec || 'cmd.exe',
                     ['/d', '/s', '/c', `"${quoted}"`],
-                    { cwd, shell: false, stdio: ['ignore', 'pipe', 'pipe'], env },
+                    {
+                      cwd,
+                      shell: false,
+                      stdio: ['ignore', 'pipe', 'pipe'],
+                      windowsHide: true,
+                      env,
+                    },
                   );
                 } else {
                   serverChild = spawn(bin, args, {
                     cwd,
                     shell: false,
                     stdio: ['ignore', 'pipe', 'pipe'],
+                    windowsHide: true,
                     env,
                   });
                 }
@@ -1236,6 +1374,7 @@ export class OpencodeService {
             await apiRequest(`${sessionPath}/agent`, 'POST', { agent });
           }
 
+          options.onReady?.({ replyForm, cancelForm });
           promptStarted = true;
           await apiRequest(`${sessionPath}/prompt`, 'POST', { text: prompt });
           await donePromise;
