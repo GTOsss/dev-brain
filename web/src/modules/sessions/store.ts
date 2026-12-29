@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import { io, Socket } from 'socket.io-client';
 import { api } from '@/shared/api/client';
 import { getApiOrigin, isDesktopRuntime } from '@/shared/api/config';
+import { removeSessionDraft } from './drafts';
 import type {
   HarnessPreset,
   HarnessPresetsResponse,
@@ -421,6 +422,7 @@ export const useSessionsStore = create<SessionsState>((set, get) => ({
     set({ error: null });
     try {
       await api(`/sessions/${id}`, { method: 'DELETE' });
+      removeSessionDraft(id);
       const wasActive = get().activeSessionId === id;
       if (wasActive) socket?.emit('session:leave', { sessionId: id });
       const rest = get().sessions.filter((s) => s.id !== id);

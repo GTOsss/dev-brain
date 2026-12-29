@@ -12,10 +12,11 @@ export interface DeletedVirtualTree {
 }
 
 const STATUS_PRIORITY: Record<GitFileStatus, number> = {
-  conflict: 6,
-  modified: 5,
-  renamed: 4,
-  deleted: 3,
+  conflict: 7,
+  modified: 6,
+  renamed: 5,
+  deleted: 4,
+  untracked: 3,
   added: 2,
   ignored: 1,
 };

@@ -14,6 +14,7 @@ import { GitStageDto } from './dto/git-stage.dto';
 export type GitFileStatus =
   | 'modified'
   | 'added'
+  | 'untracked'
   | 'deleted'
   | 'ignored'
   | 'conflict'
@@ -124,7 +125,7 @@ function classifyStatus(code: string): GitFileStatus | null {
   const worktreeStatus = code[1];
 
   if (indexStatus === '!' && worktreeStatus === '!') return 'ignored';
-  if (indexStatus === '?' && worktreeStatus === '?') return 'added';
+  if (indexStatus === '?' && worktreeStatus === '?') return 'untracked';
   if (CONFLICT_CODES.has(code)) {
     return 'conflict';
   }
@@ -1057,7 +1058,7 @@ export class ProjectGitService {
     if (stat.isSymbolicLink()) {
       return {
         path: relativePath,
-        status: 'added',
+        status: 'untracked',
         binary: true,
         truncated: false,
         additions: 0,
@@ -1070,7 +1071,7 @@ export class ProjectGitService {
     if (!stat.isFile()) {
       return {
         path: relativePath,
-        status: 'added',
+        status: 'untracked',
         binary: true,
         truncated: false,
         additions: 0,
@@ -1083,7 +1084,7 @@ export class ProjectGitService {
     if (stat.size > MAX_UNTRACKED_DIFF_BYTES) {
       return {
         path: relativePath,
-        status: 'added',
+        status: 'untracked',
         binary: false,
         truncated: true,
         additions: 0,
@@ -1097,7 +1098,7 @@ export class ProjectGitService {
     if (isBinaryBuffer(buffer)) {
       return {
         path: relativePath,
-        status: 'added',
+        status: 'untracked',
         binary: true,
         truncated: false,
         additions: 0,
@@ -1127,7 +1128,7 @@ export class ProjectGitService {
 
     return {
       path: relativePath,
-      status: 'added',
+      status: 'untracked',
       binary: false,
       truncated,
       additions: visible.length,

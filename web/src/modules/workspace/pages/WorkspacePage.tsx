@@ -355,7 +355,12 @@ export function WorkspacePage() {
         </div>
       )}
 
-      <SessionComposer disabled={pending || !connected} onSend={sendMessage} />
+      <SessionComposer
+        key={activeSession.id}
+        sessionId={activeSession.id}
+        disabled={pending || !connected}
+        onSend={sendMessage}
+      />
     </div>
   );
 }

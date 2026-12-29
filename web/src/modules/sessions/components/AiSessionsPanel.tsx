@@ -6,6 +6,7 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
 } from 'react';
 import { Loader2, MessageSquare, Plus, Search, Trash2, X } from 'lucide-react';
+import { getListPageStep, getPageTargetIndex } from '@/shared/ui/listKeyboard';
 import { useProjectsStore } from '@/modules/projects';
 import { useSessionsStore } from '@/modules/sessions/store';
 
@@ -141,12 +142,32 @@ export function AiSessionsPanel() {
     const key = event.key;
     const currentIndex = cursorId ? sessions.findIndex((s) => s.id === cursorId) : -1;
 
-    if (key === 'ArrowDown' || key === 'ArrowUp' || key === 'Home' || key === 'End') {
+    if (
+      key === 'ArrowDown' ||
+      key === 'ArrowUp' ||
+      key === 'PageDown' ||
+      key === 'PageUp' ||
+      key === 'Home' ||
+      key === 'End'
+    ) {
       event.preventDefault();
       let nextIndex = 0;
       if (key === 'Home') nextIndex = 0;
       else if (key === 'End') nextIndex = sessions.length - 1;
-      else if (currentIndex < 0) nextIndex = key === 'ArrowDown' ? 0 : sessions.length - 1;
+      else if (key === 'PageDown' || key === 'PageUp') {
+        const referenceRow = cursorId
+          ? rowRefs.current.get(cursorId)
+          : sessions[0]
+            ? rowRefs.current.get(sessions[0].id)
+            : null;
+        const pageStep = getListPageStep(listRef.current, referenceRow);
+        nextIndex = getPageTargetIndex(
+          key === 'PageDown' ? 'down' : 'up',
+          currentIndex,
+          sessions.length,
+          pageStep,
+        );
+      } else if (currentIndex < 0) nextIndex = key === 'ArrowDown' ? 0 : sessions.length - 1;
       else {
         const delta = key === 'ArrowDown' ? 1 : -1;
         nextIndex = Math.min(
@@ -359,7 +380,7 @@ export function AiSessionsPanel() {
       )}
 
       <div className="shrink-0 border-t border-black/30 px-3 py-2 text-[11px] leading-relaxed text-slate-500">
-        <div>↑/↓ — выбор, Enter — открыть, Esc — поиск</div>
+        <div>↑/↓, PageUp/PageDown — выбор, Enter — открыть, Esc — поиск</div>
         <div className="mt-1">
           Сессии запускаются через OpenCode harness в корне открытого проекта.
         </div>

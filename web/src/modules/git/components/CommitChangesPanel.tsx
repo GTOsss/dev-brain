@@ -25,6 +25,11 @@ import {
   X,
 } from 'lucide-react';
 import type { ProjectGitChangeEntry } from '@/shared/types';
+import {
+  getListPageStep,
+  getPageTargetIndex,
+} from '@/shared/ui/listKeyboard';
+import { isStageToIndexShortcut } from '@/shared/ui/shortcuts';
 import { FileTypeIcon } from '@/modules/projects/components/FileTypeIcon';
 import { useFileTreeStore } from '@/modules/projects/fileTreeStore';
 import { useWorkspaceStore } from '@/modules/workspace/store';
@@ -613,6 +618,46 @@ export function CommitChangesPanel() {
     if (row.kind === 'file') selectFile(row.path);
   };
 
+  const selectedNavRow = useMemo(
+    () =>
+      selectedNavKey
+        ? navRows.find((row) => row.key === selectedNavKey) ?? null
+        : null,
+    [selectedNavKey, navRows],
+  );
+
+  const stageSelectedChanges = useCallback(() => {
+    if (busy || !projectId) return;
+    let paths: string[];
+    if (!selectedNavRow) {
+      if (!activePath) return;
+      paths = [activePath];
+    } else if (selectedNavRow.kind === 'group') {
+      paths = selectedNavRow.group.entries.map((entry) => entry.path);
+    } else if (selectedNavRow.kind === 'folder') {
+      paths = selectedNavRow.row.folder.filePaths;
+    } else {
+      paths = [selectedNavRow.path];
+    }
+    if (paths.length === 0) return;
+    void stageForProject(projectId, paths);
+  }, [busy, projectId, selectedNavRow, activePath, stageForProject]);
+
+  // Ctrl+Alt+A (как в WebStorm) — добавить выбранные изменения в индекс.
+  // Слушаем на уровне окна, чтобы сочетание работало при фокусе не только в списке.
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (!isStageToIndexShortcut(event)) return;
+      if (!status?.isGitRepository) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (event.repeat) return;
+      stageSelectedChanges();
+    };
+    window.addEventListener('keydown', handleKeyDown, true);
+    return () => window.removeEventListener('keydown', handleKeyDown, true);
+  }, [stageSelectedChanges, status?.isGitRepository]);
+
   const handleListKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     const key = event.key;
 
@@ -634,36 +679,33 @@ export function CommitChangesPanel() {
       : -1;
     const current = currentIndex >= 0 ? navRows[currentIndex] : null;
 
-    // Ctrl+Alt+A (как в WebStorm) — добавить выбранные изменения в индекс.
     if (
-      event.code === 'KeyA' &&
-      (event.ctrlKey || event.metaKey) &&
-      event.altKey &&
-      !event.shiftKey
+      key === 'ArrowDown' ||
+      key === 'ArrowUp' ||
+      key === 'PageDown' ||
+      key === 'PageUp' ||
+      key === 'Home' ||
+      key === 'End'
     ) {
-      event.preventDefault();
-      event.stopPropagation();
-      if (busy || !projectId || !current) return;
-      let paths: string[];
-      if (current.kind === 'group') {
-        paths = current.group.entries.map((entry) => entry.path);
-      } else if (current.kind === 'folder') {
-        paths = current.row.folder.filePaths;
-      } else {
-        paths = [current.path];
-      }
-      if (paths.length === 0) return;
-      void stageForProject(projectId, paths);
-      return;
-    }
-
-    if (key === 'ArrowDown' || key === 'ArrowUp' || key === 'Home' || key === 'End') {
       event.preventDefault();
       let nextIndex = 0;
       if (key === 'Home') {
         nextIndex = 0;
       } else if (key === 'End') {
         nextIndex = navRows.length - 1;
+      } else if (key === 'PageDown' || key === 'PageUp') {
+        const referenceRow = current
+          ? rowRefs.current.get(current.key)
+          : navRows[0]
+            ? rowRefs.current.get(navRows[0].key)
+            : null;
+        const pageStep = getListPageStep(fileListRef.current, referenceRow);
+        nextIndex = getPageTargetIndex(
+          key === 'PageDown' ? 'down' : 'up',
+          currentIndex,
+          navRows.length,
+          pageStep,
+        );
       } else if (currentIndex < 0) {
         nextIndex = key === 'ArrowDown' ? 0 : navRows.length - 1;
       } else {
@@ -859,6 +901,7 @@ export function CommitChangesPanel() {
     const entry = row.entry;
     const isSelected = selectedNavKey === `file:${entry.path}`;
     const isChecked = Boolean(checked[entry.path]);
+    const isUntracked = entry.untracked || entry.status === 'untracked';
     const name = row.name;
     const dir = viewMode === 'flat' ? dirNameOf(entry.path) : '';
     return (
@@ -911,9 +954,13 @@ export function CommitChangesPanel() {
             className={
               entry.status === 'deleted'
                 ? 'text-slate-400 line-through decoration-slate-500/70'
-                : isSelected
-                  ? 'text-white'
-                  : 'text-slate-100'
+                : isUntracked
+                  ? isSelected
+                    ? 'text-[#f08a92]'
+                    : 'text-[#e06c75]'
+                  : isSelected
+                    ? 'text-white'
+                    : 'text-slate-100'
             }
           >
             {renderFileName(name)}
@@ -938,6 +985,7 @@ export function CommitChangesPanel() {
     const { folder, expanded, depth } = row;
     const folderState = getCheckState(folder.filePaths, checked);
     const isSelected = selectedNavKey === `folder:${row.key}`;
+    const isUntrackedGroup = row.groupId === 'unversioned';
     return (
       <div
         key={`folder:${row.key}`}
@@ -1007,7 +1055,13 @@ export function CommitChangesPanel() {
 
         <span
           className={`min-w-0 flex-1 truncate text-[12px] font-medium ${
-            isSelected ? 'text-white' : 'text-slate-200'
+            isUntrackedGroup
+              ? isSelected
+                ? 'text-[#f08a92]'
+                : 'text-[#e06c75]'
+              : isSelected
+                ? 'text-white'
+                : 'text-slate-200'
           }`}
         >
           {folder.name}
@@ -1355,7 +1409,7 @@ export function CommitChangesPanel() {
               <span>
                 Выбрано: {checkedCount} из {entries.length}
               </span>
-              <span>Стрелки — навигация, ←/→ — папки</span>
+              <span>Стрелки, PageUp/PageDown — навигация, ←/→ — папки</span>
               <span>Пробел — выбрать файл или папку</span>
               <span>Enter / двойной клик — открыть файл</span>
               <span>Набор текста — поиск, Tab — к сообщению коммита</span>

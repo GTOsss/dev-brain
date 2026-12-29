@@ -1,15 +1,17 @@
 import { FormEvent, useLayoutEffect, useRef, useState } from 'react';
 import { Loader2, Send } from 'lucide-react';
+import { readSessionDraft, writeSessionDraft } from '../drafts';
 
 interface SessionComposerProps {
+  sessionId: string;
   onSend: (content: string) => Promise<void>;
   disabled?: boolean;
 }
 
 const MAX_TEXTAREA_HEIGHT = 200;
 
-export function SessionComposer({ onSend, disabled = false }: SessionComposerProps) {
-  const [input, setInput] = useState('');
+export function SessionComposer({ sessionId, onSend, disabled = false }: SessionComposerProps) {
+  const [input, setInput] = useState(() => readSessionDraft(sessionId));
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -34,6 +36,7 @@ export function SessionComposer({ onSend, disabled = false }: SessionComposerPro
     try {
       await onSend(trimmed);
       setInput('');
+      writeSessionDraft(sessionId, '');
     } catch (error) {
       setSendError(error instanceof Error ? error.message : 'Не удалось отправить сообщение');
     } finally {
@@ -56,7 +59,11 @@ export function SessionComposer({ onSend, disabled = false }: SessionComposerPro
             ref={textareaRef}
             data-session-composer="true"
             value={input}
-            onChange={(e) => setInput(e.target.value)}
+            onChange={(e) => {
+              const value = e.target.value;
+              setInput(value);
+              writeSessionDraft(sessionId, value);
+            }}
             placeholder="Сообщение для AI-сессии…"
             rows={2}
             onKeyDown={(e) => {

@@ -1,0 +1,15 @@
+/**
+ * Ctrl+Alt+A (как в WebStorm) — добавить в индекс.
+ *
+ * Проверяем и физический код клавиши, и символ: на русской раскладке
+ * пользователь может нажать клавишу с кириллической «А» (физически KeyF)
+ * или «Ф» (физически KeyA), и тогда event.key будет «а» / «ф».
+ */
+export function isStageToIndexShortcut(event: KeyboardEvent): boolean {
+  if (!(event.ctrlKey || event.metaKey) || !event.altKey || event.shiftKey) {
+    return false;
+  }
+  if (event.code === 'KeyA') return true;
+  const key = event.key.toLowerCase();
+  return key === 'a' || key === 'а' || key === 'ф';
+}

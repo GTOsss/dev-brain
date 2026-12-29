@@ -7,6 +7,7 @@ import type {
 export const GIT_STATUS_LABELS: Record<GitFileStatus, string> = {
   modified: 'Изменён',
   added: 'Добавлен',
+  untracked: 'Не отслеживается Git',
   deleted: 'Удалён',
   ignored: 'Игнорируется Git',
   conflict: 'Конфликт',
@@ -16,6 +17,7 @@ export const GIT_STATUS_LABELS: Record<GitFileStatus, string> = {
 export const GIT_STATUS_LETTERS: Record<GitFileStatus, string> = {
   modified: 'M',
   added: 'A',
+  untracked: 'U',
   deleted: 'D',
   ignored: 'I',
   conflict: '!',
@@ -25,6 +27,7 @@ export const GIT_STATUS_LETTERS: Record<GitFileStatus, string> = {
 export const GIT_STATUS_TEXT_CLASS: Record<GitFileStatus, string> = {
   modified: 'text-[#6ca4e8]',
   added: 'text-[#62b55f]',
+  untracked: 'text-[#e06c75]',
   deleted: 'text-[#9aa0aa]',
   ignored: 'text-[#8b7d5c]',
   conflict: 'text-[#e06c75]',
@@ -41,7 +44,7 @@ export function formatGitBranchLabel(status: ProjectGitCommitStatus): string {
 export function describeGitEntry(entry: ProjectGitChangeEntry): string {
   const parts: string[] = [GIT_STATUS_LABELS[entry.status]];
   if (entry.untracked) {
-    parts.push('не отслеживается Git');
+    if (entry.status !== 'untracked') parts.push('не отслеживается Git');
   } else if (entry.conflicted) {
     parts.push('неразрешённый конфликт');
   } else if (entry.staged && entry.unstaged) {

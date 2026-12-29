@@ -55,6 +55,7 @@ export interface ProjectFileContent {
 export type GitFileStatus =
   | 'modified'
   | 'added'
+  | 'untracked'
   | 'deleted'
   | 'ignored'
   | 'conflict'

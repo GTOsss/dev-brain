@@ -27,6 +27,11 @@ import {
   X,
 } from 'lucide-react';
 import type { GitFileStatus, Project, ProjectEntry } from '@/shared/types';
+import {
+  getListPageStep,
+  getPageTargetIndex,
+} from '@/shared/ui/listKeyboard';
+import { isStageToIndexShortcut } from '@/shared/ui/shortcuts';
 import { useProjectsStore } from '@/modules/projects/store';
 import {
   ROOT_PATH,
@@ -61,6 +66,7 @@ interface GitStatusVisual {
 const GIT_STATUS_LABELS: Record<GitFileStatus, string> = {
   modified: 'Изменён',
   added: 'Добавлен',
+  untracked: 'Не отслеживается Git',
   deleted: 'Удалён',
   ignored: 'Игнорируется Git',
   conflict: 'Конфликт',
@@ -76,6 +82,8 @@ function getGitStatusVisual(status: GitFileStatus | null): GitStatusVisual {
       return { textClass: 'text-[#6ca4e8] hover:text-[#95c1f5]', strike: false };
     case 'added':
       return { textClass: 'text-[#62b55f] hover:text-[#8ad187]', strike: false };
+    case 'untracked':
+      return { textClass: 'text-[#e06c75] hover:text-[#f08a92]', strike: false };
     case 'deleted':
       return { textClass: 'text-[#8b9099] hover:text-[#a8adb6]', strike: true };
     case 'conflict':
@@ -267,6 +275,7 @@ export function ProjectExplorer() {
     directories,
     expanded,
     selectedPath,
+    selectedType,
     refreshing,
     gitEntries,
     loadDirectory,
@@ -519,7 +528,7 @@ export function ProjectExplorer() {
     if (!query) return [];
     return navigableRows.filter(
       (row) =>
-        row.entry.type === 'file' &&
+        !row.isRoot &&
         !row.isGhost &&
         row.entry.name.toLowerCase().includes(query),
     );
@@ -528,10 +537,9 @@ export function ProjectExplorer() {
   const findSpeedSearchMatches = (query: string) => {
     const needle = query.trim().toLowerCase();
     if (!needle) return [];
-    // В поиске участвуют только файлы; папки (в том числе вложенные) не являются вхождениями.
     return navigableRows.filter(
       (row) =>
-        row.entry.type === 'file' &&
+        !row.isRoot &&
         !row.isGhost &&
         row.entry.name.toLowerCase().includes(needle),
     );
@@ -588,8 +596,8 @@ export function ProjectExplorer() {
       ? Math.min(Math.max(0, speedSearch.matchIndex), speedSearchMatches.length - 1)
       : -1;
 
-  const renderEntryName = (name: string, isFile: boolean) => {
-    if (!isFile || !speedSearch) return name;
+  const renderEntryName = (name: string, isSearchable: boolean) => {
+    if (!isSearchable || !speedSearch) return name;
     const query = speedSearch.query.trim();
     if (!query) return name;
     const index = name.toLowerCase().indexOf(query.toLowerCase());
@@ -805,7 +813,7 @@ export function ProjectExplorer() {
     element.scrollIntoView({ block: 'nearest' });
   }, [activeProjectId, selectedPath, treeRows]);
 
-  const showStageNotice = (type: StageNotice['type'], text: string) => {
+  const showStageNotice = useCallback((type: StageNotice['type'], text: string) => {
     setStageNotice({ type, text });
     if (stageNoticeTimerRef.current !== null) {
       window.clearTimeout(stageNoticeTimerRef.current);
@@ -814,23 +822,104 @@ export function ProjectExplorer() {
       stageNoticeTimerRef.current = null;
       setStageNotice(null);
     }, 4000);
-  };
+  }, []);
 
-  const collectStagePaths = (entry: ProjectEntry): string[] => {
-    if (!entry.path) {
+  const collectStagePaths = useCallback(
+    (entry: ProjectEntry): string[] => {
+      if (!entry.path) {
+        return gitEntries
+          .filter((item) => item.status !== 'ignored')
+          .map((item) => item.path);
+      }
+      const prefix = `${entry.path}/`;
       return gitEntries
-        .filter((item) => item.status !== 'ignored')
+        .filter(
+          (item) =>
+            item.status !== 'ignored' &&
+            (item.path === entry.path || item.path.startsWith(prefix)),
+        )
         .map((item) => item.path);
+    },
+    [gitEntries],
+  );
+
+  const stageSelectedTreeEntry = useCallback(() => {
+    if (!activeProject || staging) return;
+    const current = selectedIndex >= 0 ? navigableRows[selectedIndex] : null;
+    const targetEntry: ProjectEntry | null =
+      current?.entry ??
+      (selectedPath !== null
+        ? {
+            name: selectedPath.slice(selectedPath.lastIndexOf('/') + 1) || activeProject.name,
+            path: selectedPath,
+            type: selectedType ?? (selectedPath === ROOT_PATH ? 'directory' : 'file'),
+          }
+        : null);
+    if (!targetEntry) return;
+    const paths = collectStagePaths(targetEntry);
+    if (paths.length === 0) {
+      showStageNotice('warning', 'Нет изменений для добавления в индекс');
+      return;
     }
-    const prefix = `${entry.path}/`;
-    return gitEntries
-      .filter(
-        (item) =>
-          item.status !== 'ignored' &&
-          (item.path === entry.path || item.path.startsWith(prefix)),
-      )
-      .map((item) => item.path);
-  };
+    setStaging(true);
+    void useGitCommitStore
+      .getState()
+      .stageForProject(activeProject.id, paths)
+      .then((outcome) => {
+        setStaging(false);
+        if (outcome.ok) {
+          showStageNotice(
+            'success',
+            `Добавлено в индекс: ${outcome.staged.length} файл(ов)`,
+          );
+        } else if (outcome.warning) {
+          showStageNotice('warning', outcome.warning);
+        } else if (outcome.error) {
+          showStageNotice('error', outcome.error);
+        }
+      });
+  }, [
+    activeProject,
+    staging,
+    selectedIndex,
+    navigableRows,
+    selectedPath,
+    selectedType,
+    collectStagePaths,
+    showStageNotice,
+  ]);
+
+  // Ctrl+Alt+A (как в WebStorm) — добавить изменения выбранного файла/папки в индекс.
+  // Слушаем на уровне окна, чтобы сочетание работало и когда фокус ушёл в редактор.
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (!isStageToIndexShortcut(event)) return;
+      if (
+        createDialog ||
+        renameDialog ||
+        deleteDialog ||
+        createMenu ||
+        contextMenu ||
+        folderPickerOpen
+      ) {
+        return;
+      }
+      event.preventDefault();
+      event.stopPropagation();
+      if (event.repeat) return;
+      stageSelectedTreeEntry();
+    };
+    window.addEventListener('keydown', handleKeyDown, true);
+    return () => window.removeEventListener('keydown', handleKeyDown, true);
+  }, [
+    stageSelectedTreeEntry,
+    createDialog,
+    renameDialog,
+    deleteDialog,
+    createMenu,
+    contextMenu,
+    folderPickerOpen,
+  ]);
 
   const handleTreeKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     if (!activeProject) return;
@@ -838,42 +927,14 @@ export function ProjectExplorer() {
     const current = selectedIndex >= 0 ? navigableRows[selectedIndex] : null;
     const key = event.key;
 
-    // Ctrl+Alt+A (как в WebStorm) — добавить изменения выбранного файла/папки в индекс.
     if (
-      event.code === 'KeyA' &&
-      (event.ctrlKey || event.metaKey) &&
-      event.altKey &&
-      !event.shiftKey
+      key === 'ArrowDown' ||
+      key === 'ArrowUp' ||
+      key === 'PageDown' ||
+      key === 'PageUp' ||
+      key === 'Home' ||
+      key === 'End'
     ) {
-      event.preventDefault();
-      event.stopPropagation();
-      if (event.repeat || staging || !current) return;
-      const paths = collectStagePaths(current.entry);
-      if (paths.length === 0) {
-        showStageNotice('warning', 'Нет изменений для добавления в индекс');
-        return;
-      }
-      setStaging(true);
-      void useGitCommitStore
-        .getState()
-        .stageForProject(activeProject.id, paths)
-        .then((outcome) => {
-          setStaging(false);
-          if (outcome.ok) {
-            showStageNotice(
-              'success',
-              `Добавлено в индекс: ${outcome.staged.length} файл(ов)`,
-            );
-          } else if (outcome.warning) {
-            showStageNotice('warning', outcome.warning);
-          } else if (outcome.error) {
-            showStageNotice('error', outcome.error);
-          }
-        });
-      return;
-    }
-
-    if (key === 'ArrowDown' || key === 'ArrowUp' || key === 'Home' || key === 'End') {
       event.preventDefault();
       if (navigableRows.length === 0) return;
       let nextIndex = 0;
@@ -881,6 +942,19 @@ export function ProjectExplorer() {
         nextIndex = 0;
       } else if (key === 'End') {
         nextIndex = navigableRows.length - 1;
+      } else if (key === 'PageDown' || key === 'PageUp') {
+        const referenceRow = current
+          ? rowRefs.current.get(current.entry.path)
+          : navigableRows[0]
+            ? rowRefs.current.get(navigableRows[0].entry.path)
+            : null;
+        const pageStep = getListPageStep(treeRef.current, referenceRow);
+        nextIndex = getPageTargetIndex(
+          key === 'PageDown' ? 'down' : 'up',
+          selectedIndex,
+          navigableRows.length,
+          pageStep,
+        );
       } else if (!current) {
         nextIndex = key === 'ArrowDown' ? 0 : navigableRows.length - 1;
       } else {
@@ -1086,9 +1160,14 @@ export function ProjectExplorer() {
       const index = activeSpeedSearchIndex >= 0 ? activeSpeedSearchIndex : 0;
       const match = matches[index];
       if (match) {
-        openFile(match.entry.path);
-        closeSpeedSearch(false);
-        useEditorStore.getState().requestFocus(match.entry.path);
+        if (match.entry.type === 'directory') {
+          toggleTreeDirectory(match.entry, match.isGhost);
+          closeSpeedSearch();
+        } else {
+          openFile(match.entry.path);
+          closeSpeedSearch(false);
+          useEditorStore.getState().requestFocus(match.entry.path);
+        }
       }
       return;
     }
@@ -1383,7 +1462,7 @@ export function ProjectExplorer() {
                     isRoot ? 'font-medium' : ''
                   } ${strikeThrough ? 'line-through' : ''}`}
                 >
-                  {renderEntryName(entry.name, entry.type === 'file' && !isGhost)}
+                  {renderEntryName(entry.name, !isRoot && !isGhost)}
                 </span>
               </div>
             );
@@ -1417,7 +1496,7 @@ export function ProjectExplorer() {
                 setSpeedSearch(null);
               }
             }}
-            placeholder="Поиск по имени файла…"
+            placeholder="Поиск по имени файла или папки…"
             className="min-w-0 flex-1 bg-transparent text-xs text-slate-100 outline-none placeholder:text-slate-500"
           />
           <span className="shrink-0 text-[10px] tabular-nums text-slate-500">

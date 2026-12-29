@@ -411,11 +411,16 @@ export class OpencodeService {
    */
   private async collectProjectManifest(projectPath: string): Promise<ProjectFileManifest> {
     const manifest: ProjectFileManifest = {};
-    const serviceDirRel = path.relative(projectPath, this.serviceDir).split(path.sep).join('/');
-    const excludedRel =
-      serviceDirRel && !serviceDirRel.startsWith('..') && !path.isAbsolute(serviceDirRel)
-        ? serviceDirRel
-        : null;
+    const excludedRels = [
+      this.serviceDir,
+      path.join(this.harnessPresets.getDataDir(), 'cache'),
+    ]
+      .map((target) => path.relative(projectPath, target).split(path.sep).join('/'))
+      .filter(
+        (rel) => rel && rel !== '.' && !rel.startsWith('..') && !path.isAbsolute(rel),
+      );
+    const isExcluded = (relative: string) =>
+      excludedRels.some((excluded) => relative === excluded || relative.startsWith(`${excluded}/`));
 
     const walk = async (dir: string, prefix: string) => {
       let entries;
@@ -429,12 +434,7 @@ export class OpencodeService {
         const relative = prefix ? `${prefix}/${entry.name}` : entry.name;
         if (entry.isDirectory()) {
           if (IGNORED_DIRS.has(entry.name)) continue;
-          if (
-            excludedRel &&
-            (relative === excludedRel || relative.startsWith(`${excludedRel}/`))
-          ) {
-            continue;
-          }
+          if (isExcluded(relative)) continue;
           await walk(path.join(dir, entry.name), relative);
         } else if (entry.isFile()) {
           const stat = await fs.stat(path.join(dir, entry.name)).catch(() => null);
