@@ -30,6 +30,7 @@ export function ReasoningBlock({ content, streaming = false }: ReasoningBlockPro
   const bodyRef = useRef<HTMLDivElement>(null);
   const wasStreamingRef = useRef(streaming);
   const autoScroll = useWorkspaceStore((s) => s.autoScroll);
+  const blockHeightUnlimited = useWorkspaceStore((s) => s.blockHeightUnlimited);
 
   useEffect(() => {
     if (!streaming || !autoScroll || !open) return;
@@ -75,7 +76,9 @@ export function ReasoningBlock({ content, streaming = false }: ReasoningBlockPro
       </summary>
       <div
         ref={bodyRef}
-        className="max-h-72 overflow-auto border-t border-violet-500/20 bg-black/20 px-3 py-2"
+        className={`border-t border-violet-500/20 bg-black/20 px-3 py-2 ${
+          blockHeightUnlimited ? '' : 'max-h-72 overflow-auto'
+        }`}
       >
         <MarkdownContent content={displayContent} className="text-slate-300" />
       </div>

@@ -249,6 +249,7 @@ export function SessionMessageList({
   const bottomRef = useRef<HTMLDivElement>(null);
   const lastSessionRef = useRef<string | null>(null);
   const autoScroll = useWorkspaceStore((s) => s.autoScroll);
+  const fullWidth = useWorkspaceStore((s) => s.fullWidth);
 
   // WebStorm Expand All / Collapse All для действий harness открытой AI-сессии:
   // Ctrl+Shift+= / Ctrl+Shift+Numpad+ раскрывает все действия,
@@ -297,7 +298,9 @@ export function SessionMessageList({
       tabIndex={-1}
       className="min-h-0 flex-1 overflow-y-auto p-5 outline-none"
     >
-      <div className="mx-auto flex w-full max-w-3xl flex-col gap-3">
+      <div
+        className={`mx-auto flex w-full flex-col gap-3 ${fullWidth ? 'max-w-none' : 'max-w-3xl'}`}
+      >
         {messages.map((message) => (
           <MessageBubble
             key={message.id}

@@ -1,5 +1,6 @@
 import { FormEvent, useLayoutEffect, useRef, useState } from 'react';
 import { Loader2, Send } from 'lucide-react';
+import { useWorkspaceStore } from '@/modules/workspace/store';
 import { readSessionDraft, writeSessionDraft } from '../drafts';
 
 interface SessionComposerProps {
@@ -15,6 +16,7 @@ export function SessionComposer({ sessionId, onSend, disabled = false }: Session
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const fullWidth = useWorkspaceStore((s) => s.fullWidth);
 
   useLayoutEffect(() => {
     const textarea = textareaRef.current;
@@ -48,7 +50,7 @@ export function SessionComposer({ sessionId, onSend, disabled = false }: Session
 
   return (
     <form className="shrink-0 border-t border-black/40 bg-[#2b2d30] px-4 py-3" onSubmit={submit}>
-      <div className="mx-auto w-full max-w-3xl">
+      <div className={`mx-auto w-full ${fullWidth ? 'max-w-none' : 'max-w-3xl'}`}>
         {sendError && (
           <div className="mb-2 rounded-lg border border-red-500/40 bg-red-950/40 px-3 py-1.5 text-xs text-red-300">
             {sendError}

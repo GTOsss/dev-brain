@@ -15,6 +15,7 @@ import type {
   OpencodeFormValue,
   OpencodeFormWhen,
 } from '@/shared/types';
+import { useWorkspaceStore } from '@/modules/workspace/store';
 
 interface SessionFormPanelProps {
   form: OpencodeForm;
@@ -325,10 +326,11 @@ export function SessionFormPanel({
 
   const errorText = localError || serverError;
   const visibleFields = form.fields.filter((field) => visibleMap[field.key]);
+  const fullWidth = useWorkspaceStore((s) => s.fullWidth);
 
   return (
     <div className="shrink-0 border-t border-black/40 bg-[#2b2d30] px-4 py-3">
-      <div className="mx-auto w-full max-w-3xl">
+      <div className={`mx-auto w-full ${fullWidth ? 'max-w-none' : 'max-w-3xl'}`}>
         <div
           ref={panelRef}
           role="region"

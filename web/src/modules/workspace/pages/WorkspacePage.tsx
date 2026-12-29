@@ -24,6 +24,47 @@ import { SessionMessageList } from '@/modules/sessions/components/SessionMessage
 import { CommitMainView } from '@/modules/git';
 import { useWorkspaceStore } from '@/modules/workspace/store';
 
+function ToolbarSwitch({
+  checked,
+  onToggle,
+  label,
+  title,
+}: {
+  checked: boolean;
+  onToggle: () => void;
+  label: string;
+  title: string;
+}) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      aria-label={label}
+      title={title}
+      onClick={onToggle}
+      className={`flex items-center gap-1.5 rounded-md border px-2 py-1 text-xs transition ${
+        checked
+          ? 'border-blue-500/50 bg-blue-600/20 text-blue-300'
+          : 'border-slate-700 bg-[#1e1f22] text-slate-400 hover:border-slate-600 hover:text-slate-200'
+      }`}
+    >
+      <span
+        className={`relative inline-flex h-3.5 w-6 shrink-0 items-center rounded-full transition-colors ${
+          checked ? 'bg-blue-500' : 'bg-slate-600'
+        }`}
+      >
+        <span
+          className={`absolute h-2.5 w-2.5 rounded-full bg-white shadow transition-transform ${
+            checked ? 'translate-x-[13px]' : 'translate-x-[3px]'
+          }`}
+        />
+      </span>
+      <span className="whitespace-nowrap">{label}</span>
+    </button>
+  );
+}
+
 export function WorkspacePage() {
   const user = useAuthStore((s) => s.user);
   const { projects, activeProjectId, loading, error, openProject, setActiveProject } =
@@ -57,6 +98,12 @@ export function WorkspacePage() {
   const toggleAutoScroll = useWorkspaceStore((s) => s.toggleAutoScroll);
   const rawTools = useWorkspaceStore((s) => s.rawTools);
   const toggleRawTools = useWorkspaceStore((s) => s.toggleRawTools);
+  const fullWidth = useWorkspaceStore((s) => s.fullWidth);
+  const toggleFullWidth = useWorkspaceStore((s) => s.toggleFullWidth);
+  const blockHeightUnlimited = useWorkspaceStore((s) => s.blockHeightUnlimited);
+  const toggleBlockHeightUnlimited = useWorkspaceStore((s) => s.toggleBlockHeightUnlimited);
+  const alwaysOpenActions = useWorkspaceStore((s) => s.alwaysOpenActions);
+  const toggleAlwaysOpenActions = useWorkspaceStore((s) => s.toggleAlwaysOpenActions);
   const commitModeOpen = activePanel === 'commit' && sidebarVisible;
   const openedFilePath = useFileTreeStore((s) => s.openedFilePath);
   const [folderPickerOpen, setFolderPickerOpen] = useState(false);
@@ -229,20 +276,24 @@ export function WorkspacePage() {
 
   return (
     <div className="flex h-full min-w-0 flex-col bg-[#1e1f22]">
-      <div className="flex h-10 shrink-0 items-center justify-between gap-3 border-b border-black/40 bg-[#2b2d30] px-4">
+      <div className="flex min-h-10 shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b border-black/40 bg-[#2b2d30] px-4 py-1">
         <div className="flex min-w-0 items-center gap-2">
           <MessageSquare size={15} className="shrink-0 text-blue-400" />
           <span className="truncate text-sm font-medium text-slate-200">{activeSession.title}</span>
           <span className="truncate text-xs text-slate-500">{activeProject.name}</span>
         </div>
 
-        <div className="flex shrink-0 items-center gap-2">
+        <div className="flex shrink-0 flex-wrap items-center justify-end gap-1.5">
           <div className="flex shrink-0 items-center overflow-hidden rounded-md border border-slate-700 bg-[#1e1f22]">
             <button
               type="button"
-              title="Развернуть все действия (Ctrl+Shift+=)"
-              aria-label="Развернуть все действия"
-              disabled={harnessActionsCount === 0}
+              title={
+                alwaysOpenActions
+                  ? 'Недоступно: включён режим «Все вызовы раскрыты»'
+                  : 'Раскрыть все вызовы инструментов (Ctrl+Shift+=)'
+              }
+              aria-label="Раскрыть все вызовы инструментов"
+              disabled={harnessActionsCount === 0 || alwaysOpenActions}
               onClick={() => setAllHarnessActionsOpen(messages, liveActions, true)}
               className="p-1.5 text-slate-400 transition hover:bg-white/5 hover:text-slate-100 disabled:cursor-default disabled:opacity-40 disabled:hover:bg-transparent disabled:hover:text-slate-400"
             >
@@ -251,9 +302,13 @@ export function WorkspacePage() {
             <span className="h-4 w-px bg-slate-700/70" />
             <button
               type="button"
-              title="Свернуть все действия (Ctrl+Shift+-)"
-              aria-label="Свернуть все действия"
-              disabled={harnessActionsCount === 0}
+              title={
+                alwaysOpenActions
+                  ? 'Недоступно: включён режим «Все вызовы раскрыты»'
+                  : 'Свернуть все вызовы инструментов (Ctrl+Shift+-)'
+              }
+              aria-label="Свернуть все вызовы инструментов"
+              disabled={harnessActionsCount === 0 || alwaysOpenActions}
               onClick={() => setAllHarnessActionsOpen(messages, liveActions, false)}
               className="p-1.5 text-slate-400 transition hover:bg-white/5 hover:text-slate-100 disabled:cursor-default disabled:opacity-40 disabled:hover:bg-transparent disabled:hover:text-slate-400"
             >
@@ -261,65 +316,60 @@ export function WorkspacePage() {
             </button>
           </div>
 
-          <button
-            type="button"
-            role="switch"
-            aria-checked={rawTools}
+          <ToolbarSwitch
+            checked={alwaysOpenActions}
+            onToggle={toggleAlwaysOpenActions}
+            label="Все вызовы раскрыты"
             title={
-              rawTools
-                ? 'Raw-режим инструментов вкл.: показывается исходный JSON. Нажмите, чтобы отключить'
-                : 'Raw-режим инструментов выкл.: показывается человекочитаемое представление. Нажмите, чтобы включить'
+              alwaysOpenActions
+                ? 'Плашки вызовов инструментов всегда раскрыты. Нажмите, чтобы вернуть ручное сворачивание'
+                : 'Плашки вызовов инструментов сворачиваются вручную. Нажмите, чтобы держать их всегда раскрытыми'
             }
-            onClick={toggleRawTools}
-            className={`flex items-center gap-1.5 rounded-md border px-2 py-1 text-xs transition ${
-              rawTools
-                ? 'border-blue-500/50 bg-blue-600/20 text-blue-300'
-                : 'border-slate-700 bg-[#1e1f22] text-slate-400 hover:border-slate-600 hover:text-slate-200'
-            }`}
-          >
-            <span
-              className={`relative inline-flex h-3.5 w-6 shrink-0 items-center rounded-full transition-colors ${
-                rawTools ? 'bg-blue-500' : 'bg-slate-600'
-              }`}
-            >
-              <span
-                className={`absolute h-2.5 w-2.5 rounded-full bg-white shadow transition-transform ${
-                  rawTools ? 'translate-x-[13px]' : 'translate-x-[3px]'
-                }`}
-              />
-            </span>
-            <span>Raw JSON</span>
-          </button>
+          />
 
-          <button
-            type="button"
-            role="switch"
-            aria-checked={autoScroll}
+          <ToolbarSwitch
+            checked={fullWidth}
+            onToggle={toggleFullWidth}
+            label="Во всю ширину"
+            title={
+              fullWidth
+                ? 'Переписка занимает всю ширину панели. Нажмите, чтобы вернуть ограничение ширины'
+                : 'Ширина переписки ограничена для удобства чтения. Нажмите, чтобы растянуть на всю панель'
+            }
+          />
+
+          <ToolbarSwitch
+            checked={blockHeightUnlimited}
+            onToggle={toggleBlockHeightUnlimited}
+            label="Без лимита высоты"
+            title={
+              blockHeightUnlimited
+                ? 'Блоки рассуждений и вызовов инструментов показаны целиком. Нажмите, чтобы вернуть фиксированную высоту'
+                : 'Блоки рассуждений и вызовов инструментов ограничены по высоте. Нажмите, чтобы показывать их целиком'
+            }
+          />
+
+          <ToolbarSwitch
+            checked={rawTools}
+            onToggle={toggleRawTools}
+            label="Raw JSON"
+            title={
+              rawTools
+                ? 'Показан исходный JSON вызовов инструментов. Нажмите, чтобы перейти к читаемому виду'
+                : 'Показан читаемый вид вызовов инструментов. Нажмите, чтобы показать исходный JSON'
+            }
+          />
+
+          <ToolbarSwitch
+            checked={autoScroll}
+            onToggle={toggleAutoScroll}
+            label="Автопрокрутка"
             title={
               autoScroll
-                ? 'Автопрокрутка вкл. Нажмите, чтобы отключить'
-                : 'Автопрокрутка выкл. Нажмите, чтобы включить'
+                ? 'Автопрокрутка к новым сообщениям включена. Нажмите, чтобы отключить'
+                : 'Автопрокрутка к новым сообщениям отключена. Нажмите, чтобы включить'
             }
-            onClick={toggleAutoScroll}
-            className={`flex items-center gap-1.5 rounded-md border px-2 py-1 text-xs transition ${
-              autoScroll
-                ? 'border-blue-500/50 bg-blue-600/20 text-blue-300'
-                : 'border-slate-700 bg-[#1e1f22] text-slate-400 hover:border-slate-600 hover:text-slate-200'
-            }`}
-          >
-            <span
-              className={`relative inline-flex h-3.5 w-6 shrink-0 items-center rounded-full transition-colors ${
-                autoScroll ? 'bg-blue-500' : 'bg-slate-600'
-              }`}
-            >
-              <span
-                className={`absolute h-2.5 w-2.5 rounded-full bg-white shadow transition-transform ${
-                  autoScroll ? 'translate-x-[13px]' : 'translate-x-[3px]'
-                }`}
-              />
-            </span>
-            <span>Автопрокрутка</span>
-          </button>
+          />
 
           <div className="relative" ref={presetMenuRef}>
             <button
@@ -422,7 +472,11 @@ export function WorkspacePage() {
           tabIndex={-1}
           className="min-h-0 flex-1 overflow-y-auto p-5 outline-none"
         >
-          <div className="mx-auto max-w-xl rounded-xl border border-slate-700/60 bg-[#2b2d30] p-5 text-sm leading-relaxed text-slate-400">
+          <div
+            className={`mx-auto rounded-xl border border-slate-700/60 bg-[#2b2d30] p-5 text-sm leading-relaxed text-slate-400 ${
+              fullWidth ? 'max-w-none' : 'max-w-xl'
+            }`}
+          >
             <div className="mb-2 font-medium text-slate-200">Сессия готова</div>
             Опишите задачу ниже — OpenCode harness выполнит её в корне проекта
             <span className="mx-1 font-mono text-xs text-slate-500">{activeProject.path}</span>

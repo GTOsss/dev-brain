@@ -7,6 +7,9 @@ type RegularWorkspacePanel = 'explorer' | 'ai';
 const AUTO_SCROLL_KEY = 'ai-ide:auto-scroll';
 const ACTIVE_PANEL_KEY = 'ai-ide:active-panel';
 const RAW_TOOLS_KEY = 'ai-ide:raw-tools';
+const FULL_WIDTH_KEY = 'ai-ide:chat-full-width';
+const BLOCK_HEIGHT_UNLIMITED_KEY = 'ai-ide:block-height-unlimited';
+const ALWAYS_OPEN_ACTIONS_KEY = 'ai-ide:always-open-actions';
 
 function readAutoScroll(): boolean {
   try {
@@ -40,6 +43,36 @@ function writeRawTools(value: boolean) {
   }
 }
 
+function readBoolean(key: string, fallback: boolean): boolean {
+  try {
+    const raw = localStorage.getItem(key);
+    if (raw === null) return fallback;
+    return raw === 'true';
+  } catch {
+    return fallback;
+  }
+}
+
+function writeBoolean(key: string, value: boolean) {
+  try {
+    localStorage.setItem(key, value ? 'true' : 'false');
+  } catch {
+    // localStorage может быть недоступен
+  }
+}
+
+function readFullWidth(): boolean {
+  return readBoolean(FULL_WIDTH_KEY, false);
+}
+
+function readBlockHeightUnlimited(): boolean {
+  return readBoolean(BLOCK_HEIGHT_UNLIMITED_KEY, false);
+}
+
+function readAlwaysOpenActions(): boolean {
+  return readBoolean(ALWAYS_OPEN_ACTIONS_KEY, false);
+}
+
 function readActivePanel(): WorkspacePanel {
   try {
     const raw = localStorage.getItem(ACTIVE_PANEL_KEY);
@@ -70,6 +103,9 @@ interface WorkspaceState {
   commitReturn: CommitReturnState | null;
   autoScroll: boolean;
   rawTools: boolean;
+  fullWidth: boolean;
+  blockHeightUnlimited: boolean;
+  alwaysOpenActions: boolean;
   setPanel: (panel: WorkspacePanel) => void;
   togglePanel: (panel: WorkspacePanel) => void;
   openCommitPanel: () => void;
@@ -78,6 +114,12 @@ interface WorkspaceState {
   toggleAutoScroll: () => void;
   setRawTools: (value: boolean) => void;
   toggleRawTools: () => void;
+  setFullWidth: (value: boolean) => void;
+  toggleFullWidth: () => void;
+  setBlockHeightUnlimited: (value: boolean) => void;
+  toggleBlockHeightUnlimited: () => void;
+  setAlwaysOpenActions: (value: boolean) => void;
+  toggleAlwaysOpenActions: () => void;
 }
 
 export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
@@ -86,6 +128,9 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
   commitReturn: null,
   autoScroll: readAutoScroll(),
   rawTools: readRawTools(),
+  fullWidth: readFullWidth(),
+  blockHeightUnlimited: readBlockHeightUnlimited(),
+  alwaysOpenActions: readAlwaysOpenActions(),
 
   setAutoScroll: (value) => {
     writeAutoScroll(value);
@@ -103,6 +148,33 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
 
   toggleRawTools: () => {
     get().setRawTools(!get().rawTools);
+  },
+
+  setFullWidth: (value) => {
+    writeBoolean(FULL_WIDTH_KEY, value);
+    set({ fullWidth: value });
+  },
+
+  toggleFullWidth: () => {
+    get().setFullWidth(!get().fullWidth);
+  },
+
+  setBlockHeightUnlimited: (value) => {
+    writeBoolean(BLOCK_HEIGHT_UNLIMITED_KEY, value);
+    set({ blockHeightUnlimited: value });
+  },
+
+  toggleBlockHeightUnlimited: () => {
+    get().setBlockHeightUnlimited(!get().blockHeightUnlimited);
+  },
+
+  setAlwaysOpenActions: (value) => {
+    writeBoolean(ALWAYS_OPEN_ACTIONS_KEY, value);
+    set({ alwaysOpenActions: value });
+  },
+
+  toggleAlwaysOpenActions: () => {
+    get().setAlwaysOpenActions(!get().alwaysOpenActions);
   },
 
   setPanel: (panel) => {

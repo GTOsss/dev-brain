@@ -1,5 +1,6 @@
 import { CheckCircle2, ChevronRight, Circle, Loader2, Wrench, XCircle } from 'lucide-react';
 import type { MessageAction } from '@/shared/types';
+import { useWorkspaceStore } from '@/modules/workspace/store';
 import { useActionFoldingStore } from '../actionFolding';
 import {
   formatMetadataFields,
@@ -41,9 +42,11 @@ function StatusIcon({ status }: { status: string }) {
 function FieldsList({
   fields,
   muted = false,
+  unlimitedHeight = false,
 }: {
   fields: ToolInputField[];
   muted?: boolean;
+  unlimitedHeight?: boolean;
 }) {
   return (
     <div className="space-y-2">
@@ -53,9 +56,9 @@ function FieldsList({
             {field.label}
           </div>
           <pre
-            className={`max-h-60 overflow-auto whitespace-pre-wrap break-words rounded-md bg-black/30 p-2 font-mono text-[11px] ${
-              muted ? 'text-slate-400' : 'text-slate-300'
-            }`}
+            className={`whitespace-pre-wrap break-words rounded-md bg-black/30 p-2 font-mono text-[11px] ${
+              unlimitedHeight ? '' : 'max-h-60 overflow-auto'
+            } ${muted ? 'text-slate-400' : 'text-slate-300'}`}
           >
             {field.value}
           </pre>
@@ -74,8 +77,13 @@ function ActionItem({
   projectPath?: string | null;
   rawMode: boolean;
 }) {
-  const open = useActionFoldingStore((state) => Boolean(state.expanded[action.id]));
+  const openStored = useActionFoldingStore((state) => Boolean(state.expanded[action.id]));
   const setOpen = useActionFoldingStore((state) => state.setOpen);
+  const alwaysOpen = useWorkspaceStore((state) => state.alwaysOpenActions);
+  const unlimitedHeight = useWorkspaceStore((state) => state.blockHeightUnlimited);
+  const open = alwaysOpen || openStored;
+  const preOverflow = (maxHeightClass: string) =>
+    `${unlimitedHeight ? '' : `${maxHeightClass} overflow-auto `}whitespace-pre-wrap break-words rounded-md`;
 
   const duration =
     action.startedAt && action.finishedAt && action.finishedAt >= action.startedAt
@@ -97,12 +105,20 @@ function ActionItem({
       open={open}
       data-harness-action={action.id}
       onToggle={(event) => {
+        if (alwaysOpen) {
+          if (!event.currentTarget.open) event.currentTarget.open = true;
+          return;
+        }
         const nextOpen = event.currentTarget.open;
         if (nextOpen !== open) setOpen(action.id, nextOpen);
       }}
       className="group"
     >
-      <summary className="flex cursor-pointer list-none items-center gap-2 px-2.5 py-1.5 text-xs text-slate-300 transition hover:bg-white/5">
+      <summary
+        className={`flex list-none items-center gap-2 px-2.5 py-1.5 text-xs text-slate-300 transition ${
+          alwaysOpen ? 'cursor-default' : 'cursor-pointer hover:bg-white/5'
+        }`}
+      >
         <ChevronRight
           size={13}
           className="shrink-0 text-slate-500 transition-transform group-open:rotate-90"
@@ -124,7 +140,7 @@ function ActionItem({
                 <div className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-slate-500">
                   Вход
                 </div>
-                <pre className="max-h-52 overflow-auto whitespace-pre-wrap break-words rounded-md bg-black/30 p-2 font-mono text-[11px] text-slate-300">
+                <pre className={`${preOverflow('max-h-52')} bg-black/30 p-2 font-mono text-[11px] text-slate-300`}>
                   {inputText}
                 </pre>
               </div>
@@ -134,7 +150,7 @@ function ActionItem({
                 <div className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-slate-500">
                   Результат
                 </div>
-                <pre className="max-h-60 overflow-auto whitespace-pre-wrap break-words rounded-md bg-black/50 p-2 font-mono text-[11px] text-slate-200">
+                <pre className={`${preOverflow('max-h-60')} bg-black/50 p-2 font-mono text-[11px] text-slate-200`}>
                   {outputText}
                 </pre>
               </div>
@@ -144,7 +160,7 @@ function ActionItem({
                 <div className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-red-400">
                   Ошибка
                 </div>
-                <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-words rounded-md border border-red-500/30 bg-red-950/30 p-2 font-mono text-[11px] text-red-300">
+                <pre className={`${preOverflow('max-h-40')} border border-red-500/30 bg-red-950/30 p-2 font-mono text-[11px] text-red-300`}>
                   {action.error}
                 </pre>
               </div>
@@ -154,7 +170,7 @@ function ActionItem({
                 <div className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-slate-500">
                   Метаданные
                 </div>
-                <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-words rounded-md bg-black/30 p-2 font-mono text-[11px] text-slate-400">
+                <pre className={`${preOverflow('max-h-40')} bg-black/30 p-2 font-mono text-[11px] text-slate-400`}>
                   {metaText}
                 </pre>
               </div>
@@ -177,13 +193,13 @@ function ActionItem({
                         </span>
                       )}
                     </div>
-                    <pre className="max-h-52 overflow-auto whitespace-pre-wrap break-words rounded-md bg-black/30 p-2 font-mono text-[11px] text-slate-300">
+                    <pre className={`${preOverflow('max-h-52')} bg-black/30 p-2 font-mono text-[11px] text-slate-300`}>
                       {toolDisplay.command}
                     </pre>
                   </div>
                 )}
                 {toolDisplay.fields.length > 0 && (
-                  <FieldsList fields={toolDisplay.fields} />
+                  <FieldsList fields={toolDisplay.fields} unlimitedHeight={unlimitedHeight} />
                 )}
               </div>
             )}
@@ -192,7 +208,7 @@ function ActionItem({
                 <div className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-slate-500">
                   Результат
                 </div>
-                <pre className="max-h-60 overflow-auto whitespace-pre-wrap break-words rounded-md bg-black/50 p-2 font-mono text-[11px] text-slate-200">
+                <pre className={`${preOverflow('max-h-60')} bg-black/50 p-2 font-mono text-[11px] text-slate-200`}>
                   {outputText}
                 </pre>
               </div>
@@ -202,7 +218,7 @@ function ActionItem({
                 <div className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-red-400">
                   Ошибка
                 </div>
-                <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-words rounded-md border border-red-500/30 bg-red-950/30 p-2 font-mono text-[11px] text-red-300">
+                <pre className={`${preOverflow('max-h-40')} border border-red-500/30 bg-red-950/30 p-2 font-mono text-[11px] text-red-300`}>
                   {action.error}
                 </pre>
               </div>
@@ -212,7 +228,11 @@ function ActionItem({
                 <div className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-slate-500">
                   Метаданные
                 </div>
-                <FieldsList fields={metadataFields} muted />
+                <FieldsList
+                  fields={metadataFields}
+                  muted
+                  unlimitedHeight={unlimitedHeight}
+                />
               </div>
             )}
           </>
