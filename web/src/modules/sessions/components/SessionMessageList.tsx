@@ -23,6 +23,8 @@ interface SessionMessageListProps {
   liveActions: MessageAction[];
   liveTimeline: MessageTimelineSegment[];
   error: string | null;
+  projectPath?: string | null;
+  rawTools?: boolean;
 }
 
 function ChangedFiles({ files }: { files: string[] }) {
@@ -52,10 +54,14 @@ function TimelineContent({
   segments,
   actions,
   streamingReasoning = false,
+  projectPath,
+  rawTools = false,
 }: {
   segments: MessageTimelineSegment[];
   actions: MessageAction[];
   streamingReasoning?: boolean;
+  projectPath?: string | null;
+  rawTools?: boolean;
 }) {
   const actionsById = new Map(actions.map((action) => [action.id, action]));
   const nodes: ReactNode[] = [];
@@ -63,7 +69,14 @@ function TimelineContent({
 
   const flushActions = (key: number) => {
     if (pendingActions.length === 0) return;
-    nodes.push(<ActionTimeline key={`actions-${key}`} actions={pendingActions} />);
+    nodes.push(
+      <ActionTimeline
+        key={`actions-${key}`}
+        actions={pendingActions}
+        projectPath={projectPath}
+        rawMode={rawTools}
+      />,
+    );
     pendingActions = [];
   };
 
@@ -138,7 +151,15 @@ function FormAnswersContent({ answers }: { answers: MessageFormAnswers }) {
   );
 }
 
-function MessageBubble({ message }: { message: Message }) {
+function MessageBubble({
+  message,
+  projectPath,
+  rawTools,
+}: {
+  message: Message;
+  projectPath?: string | null;
+  rawTools?: boolean;
+}) {
   const role = String(message.role).toLowerCase();
   const isUser = role === 'user';
   const reasoning = message.meta?.reasoning ?? '';
@@ -182,11 +203,22 @@ function MessageBubble({ message }: { message: Message }) {
       )}
       {showBody &&
         (timeline.length > 0 ? (
-          <TimelineContent segments={timeline} actions={actions} />
+          <TimelineContent
+            segments={timeline}
+            actions={actions}
+            projectPath={projectPath}
+            rawTools={rawTools}
+          />
         ) : (
           <div className="flex flex-col gap-3">
             {reasoning && <ReasoningBlock content={reasoning} />}
-            {actions.length > 0 && <ActionTimeline actions={actions} />}
+            {actions.length > 0 && (
+              <ActionTimeline
+                actions={actions}
+                projectPath={projectPath}
+                rawMode={rawTools}
+              />
+            )}
             {role === 'assistant' ? (
               <MarkdownContent content={message.content} />
             ) : (
@@ -211,6 +243,8 @@ export function SessionMessageList({
   liveActions,
   liveTimeline,
   error,
+  projectPath,
+  rawTools,
 }: SessionMessageListProps) {
   const bottomRef = useRef<HTMLDivElement>(null);
   const lastSessionRef = useRef<string | null>(null);
@@ -265,7 +299,12 @@ export function SessionMessageList({
     >
       <div className="mx-auto flex w-full max-w-3xl flex-col gap-3">
         {messages.map((message) => (
-          <MessageBubble key={message.id} message={message} />
+          <MessageBubble
+            key={message.id}
+            message={message}
+            projectPath={projectPath}
+            rawTools={rawTools}
+          />
         ))}
 
         {showLive && (
@@ -284,6 +323,8 @@ export function SessionMessageList({
                 segments={liveTimeline}
                 actions={liveActions}
                 streamingReasoning={Boolean(reasoningStreaming)}
+                projectPath={projectPath}
+                rawTools={rawTools}
               />
             ) : (
               <div className="text-sm leading-relaxed">

@@ -55,6 +55,8 @@ export function WorkspacePage() {
   const sidebarVisible = useWorkspaceStore((s) => s.sidebarVisible);
   const autoScroll = useWorkspaceStore((s) => s.autoScroll);
   const toggleAutoScroll = useWorkspaceStore((s) => s.toggleAutoScroll);
+  const rawTools = useWorkspaceStore((s) => s.rawTools);
+  const toggleRawTools = useWorkspaceStore((s) => s.toggleRawTools);
   const commitModeOpen = activePanel === 'commit' && sidebarVisible;
   const openedFilePath = useFileTreeStore((s) => s.openedFilePath);
   const [folderPickerOpen, setFolderPickerOpen] = useState(false);
@@ -262,6 +264,36 @@ export function WorkspacePage() {
           <button
             type="button"
             role="switch"
+            aria-checked={rawTools}
+            title={
+              rawTools
+                ? 'Raw-режим инструментов вкл.: показывается исходный JSON. Нажмите, чтобы отключить'
+                : 'Raw-режим инструментов выкл.: показывается человекочитаемое представление. Нажмите, чтобы включить'
+            }
+            onClick={toggleRawTools}
+            className={`flex items-center gap-1.5 rounded-md border px-2 py-1 text-xs transition ${
+              rawTools
+                ? 'border-blue-500/50 bg-blue-600/20 text-blue-300'
+                : 'border-slate-700 bg-[#1e1f22] text-slate-400 hover:border-slate-600 hover:text-slate-200'
+            }`}
+          >
+            <span
+              className={`relative inline-flex h-3.5 w-6 shrink-0 items-center rounded-full transition-colors ${
+                rawTools ? 'bg-blue-500' : 'bg-slate-600'
+              }`}
+            >
+              <span
+                className={`absolute h-2.5 w-2.5 rounded-full bg-white shadow transition-transform ${
+                  rawTools ? 'translate-x-[13px]' : 'translate-x-[3px]'
+                }`}
+              />
+            </span>
+            <span>Raw JSON</span>
+          </button>
+
+          <button
+            type="button"
+            role="switch"
             aria-checked={autoScroll}
             title={
               autoScroll
@@ -381,6 +413,8 @@ export function WorkspacePage() {
           liveActions={liveActions}
           liveTimeline={liveTimeline}
           error={sessionError}
+          projectPath={activeProject.path}
+          rawTools={rawTools}
         />
       ) : (
         <div

@@ -6,6 +6,7 @@ type RegularWorkspacePanel = 'explorer' | 'ai';
 
 const AUTO_SCROLL_KEY = 'ai-ide:auto-scroll';
 const ACTIVE_PANEL_KEY = 'ai-ide:active-panel';
+const RAW_TOOLS_KEY = 'ai-ide:raw-tools';
 
 function readAutoScroll(): boolean {
   try {
@@ -18,6 +19,22 @@ function readAutoScroll(): boolean {
 function writeAutoScroll(value: boolean) {
   try {
     localStorage.setItem(AUTO_SCROLL_KEY, value ? 'true' : 'false');
+  } catch {
+    // localStorage может быть недоступен
+  }
+}
+
+function readRawTools(): boolean {
+  try {
+    return localStorage.getItem(RAW_TOOLS_KEY) === 'true';
+  } catch {
+    return false;
+  }
+}
+
+function writeRawTools(value: boolean) {
+  try {
+    localStorage.setItem(RAW_TOOLS_KEY, value ? 'true' : 'false');
   } catch {
     // localStorage может быть недоступен
   }
@@ -52,12 +69,15 @@ interface WorkspaceState {
   sidebarVisible: boolean;
   commitReturn: CommitReturnState | null;
   autoScroll: boolean;
+  rawTools: boolean;
   setPanel: (panel: WorkspacePanel) => void;
   togglePanel: (panel: WorkspacePanel) => void;
   openCommitPanel: () => void;
   closeCommitPanel: () => void;
   setAutoScroll: (value: boolean) => void;
   toggleAutoScroll: () => void;
+  setRawTools: (value: boolean) => void;
+  toggleRawTools: () => void;
 }
 
 export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
@@ -65,6 +85,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
   sidebarVisible: true,
   commitReturn: null,
   autoScroll: readAutoScroll(),
+  rawTools: readRawTools(),
 
   setAutoScroll: (value) => {
     writeAutoScroll(value);
@@ -73,6 +94,15 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
 
   toggleAutoScroll: () => {
     get().setAutoScroll(!get().autoScroll);
+  },
+
+  setRawTools: (value) => {
+    writeRawTools(value);
+    set({ rawTools: value });
+  },
+
+  toggleRawTools: () => {
+    get().setRawTools(!get().rawTools);
   },
 
   setPanel: (panel) => {

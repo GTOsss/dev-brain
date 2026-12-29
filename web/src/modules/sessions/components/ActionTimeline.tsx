@@ -1,10 +1,17 @@
 import { CheckCircle2, ChevronRight, Circle, Loader2, Wrench, XCircle } from 'lucide-react';
 import type { MessageAction } from '@/shared/types';
 import { useActionFoldingStore } from '../actionFolding';
+import {
+  formatMetadataFields,
+  formatToolInput,
+  type ToolInputField,
+} from '../toolDisplay';
 
 interface ActionTimelineProps {
   actions: MessageAction[];
   label?: string;
+  projectPath?: string | null;
+  rawMode?: boolean;
 }
 
 function formatValue(value: unknown) {
@@ -31,7 +38,42 @@ function StatusIcon({ status }: { status: string }) {
   return <Circle size={14} className="shrink-0 text-slate-500" />;
 }
 
-function ActionItem({ action }: { action: MessageAction }) {
+function FieldsList({
+  fields,
+  muted = false,
+}: {
+  fields: ToolInputField[];
+  muted?: boolean;
+}) {
+  return (
+    <div className="space-y-2">
+      {fields.map((field, index) => (
+        <div key={`${field.key}-${index}`}>
+          <div className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+            {field.label}
+          </div>
+          <pre
+            className={`max-h-60 overflow-auto whitespace-pre-wrap break-words rounded-md bg-black/30 p-2 font-mono text-[11px] ${
+              muted ? 'text-slate-400' : 'text-slate-300'
+            }`}
+          >
+            {field.value}
+          </pre>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function ActionItem({
+  action,
+  projectPath,
+  rawMode,
+}: {
+  action: MessageAction;
+  projectPath?: string | null;
+  rawMode: boolean;
+}) {
   const open = useActionFoldingStore((state) => Boolean(state.expanded[action.id]));
   const setOpen = useActionFoldingStore((state) => state.setOpen);
 
@@ -42,6 +84,13 @@ function ActionItem({ action }: { action: MessageAction }) {
   const inputText = formatValue(action.input);
   const outputText = formatValue(action.output);
   const metaText = action.metadata ? formatValue(action.metadata) : '';
+  const toolDisplay = formatToolInput(action, projectPath);
+  const metadataFields = formatMetadataFields(action.metadata, projectPath);
+  const summaryText = rawMode
+    ? action.title || action.status
+    : toolDisplay.summary || action.title || action.status;
+  const showStructuredInput =
+    toolDisplay.command !== undefined || toolDisplay.fields.length > 0;
 
   return (
     <details
@@ -62,56 +111,123 @@ function ActionItem({ action }: { action: MessageAction }) {
         <span className="shrink-0 rounded bg-white/10 px-1.5 py-0.5 font-mono text-[11px] text-slate-200">
           {action.tool}
         </span>
-        <span className="min-w-0 flex-1 truncate">{action.title || action.status}</span>
+        <span className="min-w-0 flex-1 truncate" title={summaryText}>
+          {summaryText}
+        </span>
         {duration && <span className="shrink-0 text-[10px] text-slate-500">{duration}</span>}
       </summary>
       <div className="space-y-2 border-t border-slate-700/50 bg-[#1e1f22] px-3 py-2 text-xs">
-        {inputText && (
-          <div>
-            <div className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-slate-500">
-              Вход
-            </div>
-            <pre className="max-h-52 overflow-auto whitespace-pre-wrap break-words rounded-md bg-black/30 p-2 font-mono text-[11px] text-slate-300">
-              {inputText}
-            </pre>
-          </div>
-        )}
-        {outputText && (
-          <div>
-            <div className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-slate-500">
-              Результат
-            </div>
-            <pre className="max-h-60 overflow-auto whitespace-pre-wrap break-words rounded-md bg-black/50 p-2 font-mono text-[11px] text-slate-200">
-              {outputText}
-            </pre>
-          </div>
-        )}
-        {action.error && (
-          <div>
-            <div className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-red-400">
-              Ошибка
-            </div>
-            <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-words rounded-md border border-red-500/30 bg-red-950/30 p-2 font-mono text-[11px] text-red-300">
-              {action.error}
-            </pre>
-          </div>
-        )}
-        {metaText && (
-          <div>
-            <div className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-slate-500">
-              Метаданные
-            </div>
-            <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-words rounded-md bg-black/30 p-2 font-mono text-[11px] text-slate-400">
-              {metaText}
-            </pre>
-          </div>
+        {rawMode ? (
+          <>
+            {inputText && (
+              <div>
+                <div className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+                  Вход
+                </div>
+                <pre className="max-h-52 overflow-auto whitespace-pre-wrap break-words rounded-md bg-black/30 p-2 font-mono text-[11px] text-slate-300">
+                  {inputText}
+                </pre>
+              </div>
+            )}
+            {outputText && (
+              <div>
+                <div className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+                  Результат
+                </div>
+                <pre className="max-h-60 overflow-auto whitespace-pre-wrap break-words rounded-md bg-black/50 p-2 font-mono text-[11px] text-slate-200">
+                  {outputText}
+                </pre>
+              </div>
+            )}
+            {action.error && (
+              <div>
+                <div className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-red-400">
+                  Ошибка
+                </div>
+                <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-words rounded-md border border-red-500/30 bg-red-950/30 p-2 font-mono text-[11px] text-red-300">
+                  {action.error}
+                </pre>
+              </div>
+            )}
+            {metaText && (
+              <div>
+                <div className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+                  Метаданные
+                </div>
+                <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-words rounded-md bg-black/30 p-2 font-mono text-[11px] text-slate-400">
+                  {metaText}
+                </pre>
+              </div>
+            )}
+          </>
+        ) : (
+          <>
+            {showStructuredInput && (
+              <div className="space-y-2">
+                <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+                  Вход
+                </div>
+                {toolDisplay.command !== undefined && (
+                  <div>
+                    <div className="mb-1 flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+                      <span>Команда</span>
+                      {toolDisplay.shell && (
+                        <span className="rounded bg-white/10 px-1.5 py-0.5 font-mono text-[10px] normal-case tracking-normal text-slate-200">
+                          {toolDisplay.shell}
+                        </span>
+                      )}
+                    </div>
+                    <pre className="max-h-52 overflow-auto whitespace-pre-wrap break-words rounded-md bg-black/30 p-2 font-mono text-[11px] text-slate-300">
+                      {toolDisplay.command}
+                    </pre>
+                  </div>
+                )}
+                {toolDisplay.fields.length > 0 && (
+                  <FieldsList fields={toolDisplay.fields} />
+                )}
+              </div>
+            )}
+            {outputText && (
+              <div>
+                <div className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+                  Результат
+                </div>
+                <pre className="max-h-60 overflow-auto whitespace-pre-wrap break-words rounded-md bg-black/50 p-2 font-mono text-[11px] text-slate-200">
+                  {outputText}
+                </pre>
+              </div>
+            )}
+            {action.error && (
+              <div>
+                <div className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-red-400">
+                  Ошибка
+                </div>
+                <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-words rounded-md border border-red-500/30 bg-red-950/30 p-2 font-mono text-[11px] text-red-300">
+                  {action.error}
+                </pre>
+              </div>
+            )}
+            {metadataFields.length > 0 && (
+              <div>
+                <div className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+                  Метаданные
+                </div>
+                <FieldsList fields={metadataFields} muted />
+              </div>
+            )}
+          </>
         )}
       </div>
     </details>
   );
 }
 
-export function ActionTimeline({ actions, label = 'Действия OpenCode' }: ActionTimelineProps) {
+export function ActionTimeline({
+  actions,
+  label = 'Действия OpenCode',
+  projectPath,
+  rawMode = false,
+}: ActionTimelineProps) {
   if (!actions.length) return null;
 
   return (
@@ -122,7 +238,12 @@ export function ActionTimeline({ actions, label = 'Действия OpenCode' }:
       </div>
       <div className="divide-y divide-slate-700/50">
         {actions.map((action, index) => (
-          <ActionItem key={`${action.id}-${index}`} action={action} />
+          <ActionItem
+            key={`${action.id}-${index}`}
+            action={action}
+            projectPath={projectPath}
+            rawMode={rawMode}
+          />
         ))}
       </div>
     </div>
