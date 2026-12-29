@@ -8,6 +8,7 @@ import type {
   HarnessPresetsResponse,
   Message,
   MessageAction,
+  MessageActionComment,
   MessageTimelineSegment,
   OpencodeForm,
   OpencodeFormAnswer,
@@ -105,6 +106,26 @@ function ensureActionSegment(
   return [...timeline, { type: 'action', actionId }];
 }
 
+function attachActionComment(
+  messages: Message[],
+  payload: { messageId: string; actionId: string; comment: MessageActionComment },
+): Message[] {
+  let changed = false;
+  const next = messages.map((message) => {
+    if (message.id !== payload.messageId || !message.actions) return message;
+    let actionChanged = false;
+    const actions = message.actions.map((action) => {
+      if (action.id !== payload.actionId) return action;
+      actionChanged = true;
+      return { ...action, comment: payload.comment };
+    });
+    if (!actionChanged) return message;
+    changed = true;
+    return { ...message, actions };
+  });
+  return changed ? next : messages;
+}
+
 const EMPTY_LIVE = {
   streaming: '',
   reasoningStreaming: '',
@@ -175,6 +196,7 @@ interface SessionsState {
   remove: (id: string) => Promise<void>;
   select: (id: string) => Promise<void>;
   sendMessage: (content: string) => Promise<void>;
+  requestActionComment: (messageId: string, actionId: string) => Promise<MessageActionComment>;
   replyForm: (formId: string, answer: OpencodeFormAnswer) => Promise<void>;
   cancelForm: (formId: string, message?: string) => Promise<void>;
   setHarness: (enabled: boolean) => Promise<void>;
@@ -421,6 +443,21 @@ export const useSessionsStore = create<SessionsState>((set, get) => ({
       },
     );
 
+    currentSocket.on(
+      'action:comment',
+      (payload: {
+        sessionId: string;
+        messageId: string;
+        actionId: string;
+        comment: MessageActionComment;
+      }) => {
+        if (payload.sessionId !== get().activeSessionId) return;
+        set((state) => ({
+          messages: attachActionComment(state.messages, payload),
+        }));
+      },
+    );
+
     currentSocket.on('session:updated', (payload: { sessionId: string; title: string }) => {
       set((state) => ({
         sessions: state.sessions.map((session) =>
@@ -584,6 +621,30 @@ export const useSessionsStore = create<SessionsState>((set, get) => ({
       error: null,
     });
     currentSocket.emit('session:send', { sessionId, content: trimmed });
+  },
+
+  requestActionComment: async (messageId, actionId) => {
+    const sessionId = get().activeSessionId;
+    if (!sessionId) throw new Error('Сессия не выбрана');
+    const response = await api<{
+      sessionId: string;
+      messageId: string;
+      actionId: string;
+      comment: MessageActionComment;
+    }>(
+      `/sessions/${sessionId}/messages/${messageId}/actions/${encodeURIComponent(actionId)}/comment`,
+      { method: 'POST' },
+    );
+    if (get().activeSessionId === sessionId) {
+      set((state) => ({
+        messages: attachActionComment(state.messages, {
+          messageId,
+          actionId,
+          comment: response.comment,
+        }),
+      }));
+    }
+    return response.comment;
   },
 
   replyForm: async (formId, answer) => {

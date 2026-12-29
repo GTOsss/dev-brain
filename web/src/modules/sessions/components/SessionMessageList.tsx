@@ -56,12 +56,16 @@ function TimelineContent({
   streamingReasoning = false,
   projectPath,
   rawTools = false,
+  sessionId,
+  messageId,
 }: {
   segments: MessageTimelineSegment[];
   actions: MessageAction[];
   streamingReasoning?: boolean;
   projectPath?: string | null;
   rawTools?: boolean;
+  sessionId?: string | null;
+  messageId?: string | null;
 }) {
   const actionsById = new Map(actions.map((action) => [action.id, action]));
   const nodes: ReactNode[] = [];
@@ -75,6 +79,8 @@ function TimelineContent({
         actions={pendingActions}
         projectPath={projectPath}
         rawMode={rawTools}
+        sessionId={sessionId}
+        messageId={messageId}
       />,
     );
     pendingActions = [];
@@ -153,10 +159,12 @@ function FormAnswersContent({ answers }: { answers: MessageFormAnswers }) {
 
 function MessageBubble({
   message,
+  sessionId,
   projectPath,
   rawTools,
 }: {
   message: Message;
+  sessionId?: string | null;
   projectPath?: string | null;
   rawTools?: boolean;
 }) {
@@ -208,6 +216,8 @@ function MessageBubble({
             actions={actions}
             projectPath={projectPath}
             rawTools={rawTools}
+            sessionId={sessionId}
+            messageId={message.id}
           />
         ) : (
           <div className="flex flex-col gap-3">
@@ -217,6 +227,8 @@ function MessageBubble({
                 actions={actions}
                 projectPath={projectPath}
                 rawMode={rawTools}
+                sessionId={sessionId}
+                messageId={message.id}
               />
             )}
             {role === 'assistant' ? (
@@ -305,6 +317,7 @@ export function SessionMessageList({
           <MessageBubble
             key={message.id}
             message={message}
+            sessionId={sessionId}
             projectPath={projectPath}
             rawTools={rawTools}
           />
@@ -328,6 +341,7 @@ export function SessionMessageList({
                 streamingReasoning={Boolean(reasoningStreaming)}
                 projectPath={projectPath}
                 rawTools={rawTools}
+                sessionId={sessionId}
               />
             ) : (
               <div className="text-sm leading-relaxed">

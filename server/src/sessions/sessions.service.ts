@@ -9,7 +9,11 @@ import { User } from '../entities/user.entity';
 import { CreateSessionDto } from './dto/create-session.dto';
 import { UpdateSessionDto } from './dto/update-session.dto';
 import { HarnessPresetsService } from '../harness/harness-presets.service';
-import type { MessageMeta, OpencodeAction } from '../opencode/opencode.types';
+import type {
+  MessageMeta,
+  OpencodeAction,
+  OpencodeActionComment,
+} from '../opencode/opencode.types';
 import { sanitizeForStorage, stripNullChars } from '../common/sanitize';
 
 @Injectable()
@@ -107,6 +111,55 @@ export class SessionsService {
     return this.messages.find({
       where: { sessionId: id },
       order: { createdAt: 'ASC' },
+    });
+  }
+
+  async findOwnedMessage(ownerId: string, sessionId: string, messageId: string) {
+    await this.findOwned(ownerId, sessionId);
+    const message = await this.messages.findOne({
+      where: { id: messageId, sessionId },
+    });
+    if (!message) throw new NotFoundException('Сообщение не найдено');
+    return message;
+  }
+
+  /**
+   * Привязывает комментарий LLM к действию harness внутри сообщения.
+   * Сообщение может обновляться параллельно (несколько комментариев в одном
+   * сообщении), поэтому читаем и меняем JSONB под блокировкой строки.
+   */
+  async setActionComment(
+    ownerId: string,
+    sessionId: string,
+    messageId: string,
+    actionId: string,
+    comment: OpencodeActionComment,
+  ): Promise<OpencodeActionComment> {
+    await this.findOwned(ownerId, sessionId);
+    const safeComment = sanitizeForStorage({
+      ...comment,
+      text: stripNullChars(comment.text).trim(),
+    });
+
+    return this.messages.manager.transaction(async (manager) => {
+      const repo = manager.getRepository(Message);
+      const message = await repo
+        .createQueryBuilder('message')
+        .setLock('pessimistic_write')
+        .where('message.id = :messageId', { messageId })
+        .andWhere('message.sessionId = :sessionId', { sessionId })
+        .getOne();
+      if (!message) throw new NotFoundException('Сообщение не найдено');
+
+      const actions = message.actions ?? [];
+      const index = actions.findIndex((item) => item.id === actionId);
+      if (index === -1) throw new NotFoundException('Действие не найдено');
+
+      const nextActions = actions.slice();
+      nextActions[index] = { ...actions[index], comment: safeComment };
+      message.actions = nextActions;
+      await repo.save(message);
+      return safeComment;
     });
   }
 

@@ -159,6 +159,13 @@ export interface Session {
   updatedAt: string;
 }
 
+export interface MessageActionComment {
+  text: string;
+  kind: string;
+  model?: string;
+  createdAt: number;
+}
+
 export interface MessageAction {
   id: string;
   callId?: string;
@@ -171,6 +178,7 @@ export interface MessageAction {
   metadata?: Record<string, unknown>;
   startedAt?: number;
   finishedAt?: number;
+  comment?: MessageActionComment | null;
 }
 
 export interface MessageUsage {

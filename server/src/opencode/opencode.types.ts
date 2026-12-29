@@ -1,3 +1,10 @@
+export interface OpencodeActionComment {
+  text: string;
+  kind: string;
+  model?: string;
+  createdAt: number;
+}
+
 export interface OpencodeAction {
   id: string;
   callId?: string;
@@ -10,6 +17,8 @@ export interface OpencodeAction {
   metadata?: Record<string, unknown>;
   startedAt?: number;
   finishedAt?: number;
+  /** Пояснение LLM к действию harness, привязанное к самому действию. */
+  comment?: OpencodeActionComment | null;
 }
 
 export interface OpencodeUsage {

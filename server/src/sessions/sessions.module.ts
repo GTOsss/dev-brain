@@ -8,6 +8,7 @@ import { User } from '../entities/user.entity';
 import { AuthModule } from '../auth/auth.module';
 import { HarnessModule } from '../harness/harness.module';
 import { OpencodeModule } from '../opencode/opencode.module';
+import { ActionCommentsModule } from '../action-comments/action-comments.module';
 import { SessionsController } from './sessions.controller';
 import { SessionsService } from './sessions.service';
 import { SessionsGateway } from './sessions.gateway';
@@ -18,6 +19,7 @@ import { SessionsGateway } from './sessions.gateway';
     AuthModule,
     HarnessModule,
     OpencodeModule,
+    ActionCommentsModule,
   ],
   controllers: [SessionsController],
   providers: [SessionsService, SessionsGateway],

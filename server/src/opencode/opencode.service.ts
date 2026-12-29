@@ -1,8 +1,10 @@
 import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { spawn, type ChildProcess } from 'child_process';
+import { randomUUID } from 'crypto';
 import { existsSync, readFileSync, statSync } from 'fs';
 import { promises as fs } from 'fs';
+import { tmpdir } from 'os';
 import * as path from 'path';
 import { HarnessPresetsService } from '../harness/harness-presets.service';
 import { stripNullChars } from '../common/sanitize';
@@ -279,7 +281,10 @@ export class OpencodeService {
    * Готовит изолированное окружение OpenCode: конфиг с провайдерами пресетов
    * и отдельные TMP/XDG-директории, не засоряющие проект пользователя.
    */
-  private async prepareEnvironment(projectPath: string) {
+  private async prepareEnvironment(
+    projectPath: string,
+    options?: { config?: Record<string, unknown>; configPath?: string },
+  ) {
     await this.harnessPresets.warmLocalModels();
     const tempSubdirs = ['tmp', 'cache', 'data', 'state', 'config', 'appdata', 'localappdata'];
     await Promise.all([
@@ -287,10 +292,11 @@ export class OpencodeService {
       fs.mkdir(this.tempDir, { recursive: true }),
       ...tempSubdirs.map((sub) => fs.mkdir(path.join(this.tempDir, sub), { recursive: true })),
     ]);
-    const configPath = path.join(this.systemDir, 'opencode.json');
+    const configPath = options?.configPath ?? path.join(this.systemDir, 'opencode.json');
+    await fs.mkdir(path.dirname(configPath), { recursive: true });
     await fs.writeFile(
       configPath,
-      JSON.stringify(this.buildOpencodeConfig(), null, 2) + '\n',
+      JSON.stringify(options?.config ?? this.buildOpencodeConfig(), null, 2) + '\n',
       'utf8',
     );
 
@@ -503,6 +509,218 @@ export class OpencodeService {
         return previous.mtimeMs !== after[relative].mtimeMs || previous.size !== after[relative].size;
       })
       .sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' }));
+  }
+
+  /**
+   * Чистый одноразовый вызов LLM через stateless endpoint OpenCode
+   * (`POST /api/experimental/generate/text`). Без сессии, инструментов, MCP,
+   * истории и файлов проекта — на вход только собранный промпт.
+   */
+  async completeText(input: {
+    prompt: string;
+    model?: string | null;
+    timeoutMs?: number;
+  }): Promise<string> {
+    const prompt = input.prompt?.trim();
+    if (!prompt) throw new Error('Пустой запрос к LLM');
+
+    const model = (
+      input.model ||
+      this.config.get<string>('OPENCODE_MODEL') ||
+      this.harnessPresets.getDefaultPreset()?.model ||
+      ''
+    ).trim();
+    const modelRef = model ? this.parseModelRef(model) : null;
+    if (model && !modelRef) {
+      throw new Error(`Некорректная модель OpenCode: ${model}`);
+    }
+
+    // Нейтральная рабочая директория вне проекта: OpenCode не должен видеть
+    // файлы и инструкции проекта пользователя.
+    const workspace = path.join(tmpdir(), 'ai-ide-commentary');
+    await fs.mkdir(workspace, { recursive: true });
+
+    const configPath = path.join(
+      this.systemDir,
+      'commentary',
+      `opencode-${randomUUID()}.json`,
+    );
+    const config: Record<string, unknown> = {
+      $schema: 'https://opencode.ai/config.json',
+      mcp: {},
+    };
+    const providers = this.harnessPresets.buildOpencodeProviders();
+    if (Object.keys(providers).length > 0) config.provider = providers;
+    if (model) config.model = model;
+
+    const prepared = await this.prepareEnvironment(workspace, { config, configPath });
+    const env = prepared.env;
+
+    let child: ChildProcess | null = null;
+    try {
+      if (model.startsWith('opencode-go/') || model.startsWith('opencode/')) {
+        await this.ensureGlobalAuth(env, workspace);
+      }
+      const bin = this.resolveBinary();
+      const server = await this.startOpencodeServer(bin, workspace, env, 20000);
+      child = server.child;
+      const timeoutMs =
+        input.timeoutMs && input.timeoutMs > 0
+          ? input.timeoutMs
+          : this.readPositiveNumber('OPENCODE_COMMENT_TIMEOUT_MS', 60000);
+
+      const response = await fetch(`${server.baseUrl}/api/experimental/generate/text`, {
+        method: 'POST',
+        headers: {
+          Authorization: server.authHeader,
+          Accept: 'application/json',
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ prompt, ...(modelRef ? { model: modelRef } : {}) }),
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+      const raw = await response.text();
+      let parsed: unknown = null;
+      if (raw) {
+        try {
+          parsed = JSON.parse(raw);
+        } catch {
+          parsed = raw;
+        }
+      }
+      if (!response.ok) {
+        throw new Error(this.extractApiError(parsed, response.status));
+      }
+      const text = this.extractGeneratedText(parsed);
+      if (!text.trim()) throw new Error('LLM вернула пустой ответ');
+      return text;
+    } finally {
+      if (child && !child.killed) {
+        try {
+          child.kill();
+        } catch {
+          // ignore
+        }
+      }
+      try {
+        await fs.unlink(configPath);
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  private extractGeneratedText(payload: unknown): string {
+    if (typeof payload === 'string') return payload;
+    if (!payload || typeof payload !== 'object') return '';
+    const record = payload as Record<string, unknown>;
+    const data =
+      record.data && typeof record.data === 'object'
+        ? (record.data as Record<string, unknown>)
+        : record;
+    if (typeof data.text === 'string') return data.text;
+    if (Array.isArray(data.content)) return this.contentToText(data.content) ?? '';
+    return '';
+  }
+
+  private startOpencodeServer(
+    bin: string,
+    cwd: string,
+    env: NodeJS.ProcessEnv,
+    timeoutMs: number,
+  ): Promise<{ child: ChildProcess; baseUrl: string; authHeader: string }> {
+    return new Promise((resolve, reject) => {
+      const args = ['serve', '--hostname', '127.0.0.1', '--port', '0'];
+      let child: ChildProcess;
+      try {
+        const isWindowsCmd =
+          process.platform === 'win32' && bin.toLowerCase().endsWith('.cmd');
+        if (isWindowsCmd) {
+          const quoted = [bin, ...args]
+            .map((arg) => `"${arg.replace(/"/g, '""')}"`)
+            .join(' ');
+          child = spawn(
+            process.env.ComSpec || 'cmd.exe',
+            ['/d', '/s', '/c', `"${quoted}"`],
+            {
+              cwd,
+              shell: false,
+              stdio: ['ignore', 'pipe', 'pipe'],
+              windowsHide: true,
+              env,
+            },
+          );
+        } else {
+          child = spawn(bin, args, {
+            cwd,
+            shell: false,
+            stdio: ['ignore', 'pipe', 'pipe'],
+            windowsHide: true,
+            env,
+          });
+        }
+      } catch (error) {
+        reject(error instanceof Error ? error : new Error(String(error)));
+        return;
+      }
+
+      let settled = false;
+      let stdoutBuffer = '';
+      let stderrTail = '';
+      let url = '';
+      let password = '';
+      let timer: NodeJS.Timeout | null = null;
+      const fail = (error: Error) => {
+        if (settled) return;
+        settled = true;
+        if (timer) clearTimeout(timer);
+        try {
+          if (!child.killed) child.kill();
+        } catch {
+          // ignore
+        }
+        reject(error);
+      };
+      timer = setTimeout(() => {
+        fail(new Error('OpenCode сервер не запустился за отведённое время'));
+      }, timeoutMs);
+
+      const handleLine = (line: string) => {
+        const listenMatch = /server listening on (https?:\/\/\S+)/i.exec(line);
+        if (listenMatch) url = listenMatch[1];
+        const passwordMatch = /server password (\S+)/i.exec(line);
+        if (passwordMatch) password = passwordMatch[1];
+        if (!settled && url && password) {
+          settled = true;
+          if (timer) clearTimeout(timer);
+          const baseUrl = url.replace(/\/+$/, '');
+          const authHeader = `Basic ${Buffer.from(`opencode:${password}`).toString('base64')}`;
+          resolve({ child, baseUrl, authHeader });
+        }
+      };
+
+      child.stdout?.on('error', () => undefined);
+      child.stderr?.on('error', () => undefined);
+      child.stdout?.on('data', (chunk: Buffer) => {
+        stdoutBuffer += chunk.toString('utf8');
+        const lines = stdoutBuffer.split('\n');
+        stdoutBuffer = lines.pop() ?? '';
+        for (const line of lines) handleLine(line.trim());
+      });
+      child.stderr?.on('data', (chunk: Buffer) => {
+        stderrTail = (stderrTail + chunk.toString('utf8')).slice(-4000);
+      });
+      child.on('error', (error) => fail(error));
+      child.on('exit', (code, signal) => {
+        if (settled) return;
+        const detail = stderrTail.trim();
+        fail(
+          new Error(
+            `OpenCode сервер завершился (${code ?? signal ?? 'unknown'})${detail ? `: ${detail.slice(-500)}` : ''}`,
+          ),
+        );
+      });
+    });
   }
 
   /**

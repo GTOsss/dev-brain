@@ -3,6 +3,7 @@ import {
   Controller,
   Delete,
   Get,
+  NotFoundException,
   Param,
   ParseUUIDPipe,
   Patch,
@@ -14,13 +15,31 @@ import { AuthGuard } from '../auth/auth.guard';
 import { CurrentUser } from '../auth/current-user.decorator';
 import { JwtUser } from '../auth/jwt-user';
 import { SessionsService } from './sessions.service';
+import { SessionsGateway } from './sessions.gateway';
 import { CreateSessionDto } from './dto/create-session.dto';
 import { UpdateSessionDto } from './dto/update-session.dto';
+import { ActionCommentsService } from '../action-comments/action-comments.service';
+import { HarnessPresetsService } from '../harness/harness-presets.service';
+import type { OpencodeActionComment } from '../opencode/opencode.types';
+
+interface ActionCommentResponse {
+  sessionId: string;
+  messageId: string;
+  actionId: string;
+  comment: OpencodeActionComment;
+}
 
 @Controller('sessions')
 @UseGuards(AuthGuard)
 export class SessionsController {
-  constructor(private readonly sessions: SessionsService) {}
+  private readonly commentRequests = new Map<string, Promise<ActionCommentResponse>>();
+
+  constructor(
+    private readonly sessions: SessionsService,
+    private readonly actionComments: ActionCommentsService,
+    private readonly harnessPresets: HarnessPresetsService,
+    private readonly gateway: SessionsGateway,
+  ) {}
 
   @Get()
   findAll(@CurrentUser() user: JwtUser, @Query('projectId') projectId?: string) {
@@ -49,5 +68,64 @@ export class SessionsController {
   @Get(':id/messages')
   getMessages(@CurrentUser() user: JwtUser, @Param('id', ParseUUIDPipe) id: string) {
     return this.sessions.getMessages(user.id, id);
+  }
+
+  @Post(':id/messages/:messageId/actions/:actionId/comment')
+  async commentAction(
+    @CurrentUser() user: JwtUser,
+    @Param('id', ParseUUIDPipe) sessionId: string,
+    @Param('messageId', ParseUUIDPipe) messageId: string,
+    @Param('actionId') actionId: string,
+  ): Promise<ActionCommentResponse> {
+    const key = `${sessionId}:${messageId}:${actionId}`;
+    const pending = this.commentRequests.get(key);
+    if (pending) return pending;
+
+    const request = this.commentActionInternal(user, sessionId, messageId, actionId).finally(
+      () => {
+        this.commentRequests.delete(key);
+      },
+    );
+    this.commentRequests.set(key, request);
+    return request;
+  }
+
+  private async commentActionInternal(
+    user: JwtUser,
+    sessionId: string,
+    messageId: string,
+    actionId: string,
+  ): Promise<ActionCommentResponse> {
+    const session = await this.sessions.findOwned(user.id, sessionId);
+    const message = await this.sessions.findOwnedMessage(user.id, sessionId, messageId);
+    const action = (message.actions ?? []).find((item) => item.id === actionId);
+    if (!action) throw new NotFoundException('Действие не найдено');
+
+    if (action.comment?.text) {
+      return { sessionId, messageId, actionId, comment: action.comment };
+    }
+
+    const preset = this.harnessPresets.findPreset(session.harnessPresetId) ?? null;
+    const defaultModel = await this.harnessPresets.resolveModel(preset);
+    const comment = await this.actionComments.commentAction(action, { defaultModel });
+    const saved = await this.sessions.setActionComment(
+      user.id,
+      sessionId,
+      messageId,
+      actionId,
+      comment,
+    );
+    const response: ActionCommentResponse = {
+      sessionId,
+      messageId,
+      actionId,
+      comment: saved,
+    };
+    this.gateway.broadcastActionComment(sessionId, {
+      messageId,
+      actionId,
+      comment: saved,
+    });
+    return response;
   }
 }

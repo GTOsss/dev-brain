@@ -24,6 +24,7 @@ import type {
   MessageFormAnswers,
   MessageMeta,
   OpencodeAction,
+  OpencodeActionComment,
   OpencodeEvent,
   OpencodeForm,
   OpencodeFormAnswer,
@@ -960,6 +961,16 @@ export class SessionsGateway implements OnGatewayConnection, OnModuleInit {
       );
       return null;
     }
+  }
+
+  broadcastActionComment(
+    sessionId: string,
+    payload: { messageId: string; actionId: string; comment: OpencodeActionComment },
+  ) {
+    this.emitToRoom(`session:${sessionId}`, 'action:comment', {
+      sessionId,
+      ...payload,
+    });
   }
 
   private emitToRoom(room: string, event: string, payload: unknown) {

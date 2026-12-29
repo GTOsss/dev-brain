@@ -1,7 +1,17 @@
-import { CheckCircle2, ChevronRight, Circle, Loader2, Wrench, XCircle } from 'lucide-react';
+import { useState, type MouseEvent } from 'react';
+import {
+  CheckCircle2,
+  ChevronRight,
+  Circle,
+  Loader2,
+  MessageCircleQuestionMark,
+  Wrench,
+  XCircle,
+} from 'lucide-react';
 import type { MessageAction } from '@/shared/types';
 import { useWorkspaceStore } from '@/modules/workspace/store';
 import { useActionFoldingStore } from '../actionFolding';
+import { useSessionsStore } from '../store';
 import {
   formatMetadataFields,
   formatToolInput,
@@ -13,6 +23,8 @@ interface ActionTimelineProps {
   label?: string;
   projectPath?: string | null;
   rawMode?: boolean;
+  sessionId?: string | null;
+  messageId?: string | null;
 }
 
 function formatValue(value: unknown) {
@@ -68,19 +80,60 @@ function FieldsList({
   );
 }
 
+function MetadataTiles({
+  fields,
+  muted = false,
+  unlimitedHeight = false,
+}: {
+  fields: ToolInputField[];
+  muted?: boolean;
+  unlimitedHeight?: boolean;
+}) {
+  return (
+    <div className="grid gap-2 [grid-template-columns:repeat(auto-fit,minmax(160px,1fr))]">
+      {fields.map((field, index) => (
+        <div
+          key={`${field.key}-${index}`}
+          className={`min-w-0 rounded-md bg-black/30 p-2 ${
+            field.multiline ? 'col-span-full' : ''
+          }`}
+        >
+          <div className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+            {field.label}
+          </div>
+          <pre
+            className={`whitespace-pre-wrap break-words font-mono text-[11px] ${
+              unlimitedHeight ? '' : field.multiline ? 'max-h-40 overflow-auto' : ''
+            } ${muted ? 'text-slate-400' : 'text-slate-300'}`}
+          >
+            {field.value}
+          </pre>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 function ActionItem({
   action,
   projectPath,
   rawMode,
+  sessionId,
+  messageId,
 }: {
   action: MessageAction;
   projectPath?: string | null;
   rawMode: boolean;
+  sessionId?: string | null;
+  messageId?: string | null;
 }) {
   const openStored = useActionFoldingStore((state) => Boolean(state.expanded[action.id]));
   const setOpen = useActionFoldingStore((state) => state.setOpen);
   const alwaysOpen = useWorkspaceStore((state) => state.alwaysOpenActions);
   const unlimitedHeight = useWorkspaceStore((state) => state.blockHeightUnlimited);
+  const requestActionComment = useSessionsStore((state) => state.requestActionComment);
+  const [commentLoading, setCommentLoading] = useState(false);
+  const [commentError, setCommentError] = useState<string | null>(null);
   const open = alwaysOpen || openStored;
   const preOverflow = (maxHeightClass: string) =>
     `${unlimitedHeight ? '' : `${maxHeightClass} overflow-auto `}whitespace-pre-wrap break-words rounded-md`;
@@ -91,7 +144,6 @@ function ActionItem({
       : null;
   const inputText = formatValue(action.input);
   const outputText = formatValue(action.output);
-  const metaText = action.metadata ? formatValue(action.metadata) : '';
   const toolDisplay = formatToolInput(action, projectPath);
   const metadataFields = formatMetadataFields(action.metadata, projectPath);
   const summaryText = rawMode
@@ -99,6 +151,26 @@ function ActionItem({
     : toolDisplay.summary || action.title || action.status;
   const showStructuredInput =
     toolDisplay.command !== undefined || toolDisplay.fields.length > 0;
+  const canExplain = Boolean(sessionId && messageId && toolDisplay.command !== undefined);
+
+  const handleExplain = async (event: MouseEvent<HTMLButtonElement>) => {
+    event.preventDefault();
+    event.stopPropagation();
+    if (!sessionId || !messageId) return;
+    if (!alwaysOpen) setOpen(action.id, true);
+    if (action.comment?.text || commentLoading) return;
+    setCommentError(null);
+    setCommentLoading(true);
+    try {
+      await requestActionComment(messageId, action.id);
+    } catch (error) {
+      setCommentError(
+        error instanceof Error ? error.message : 'Не удалось получить объяснение',
+      );
+    } finally {
+      setCommentLoading(false);
+    }
+  };
 
   return (
     <details
@@ -130,9 +202,47 @@ function ActionItem({
         <span className="min-w-0 flex-1 truncate" title={summaryText}>
           {summaryText}
         </span>
+        {canExplain && (
+          <button
+            type="button"
+            onClick={handleExplain}
+            disabled={commentLoading}
+            title={
+              action.comment?.text
+                ? 'Показать объяснение LLM'
+                : 'Объяснить действие с помощью LLM'
+            }
+            aria-label="Объяснить действие с помощью LLM"
+            className={`inline-flex h-5 w-5 shrink-0 items-center justify-center rounded transition hover:bg-white/10 hover:text-blue-300 disabled:cursor-wait ${
+              action.comment?.text ? 'text-blue-400' : 'text-slate-400'
+            }`}
+          >
+            {commentLoading ? (
+              <Loader2 size={13} className="animate-spin" />
+            ) : (
+              <MessageCircleQuestionMark size={13} />
+            )}
+          </button>
+        )}
         {duration && <span className="shrink-0 text-[10px] text-slate-500">{duration}</span>}
       </summary>
       <div className="space-y-2 border-t border-slate-700/50 bg-[#1e1f22] px-3 py-2 text-xs">
+        {action.comment?.text && (
+          <div className="rounded-md border border-blue-500/30 bg-blue-950/20 p-2">
+            <div className="mb-1 flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wide text-blue-300">
+              <MessageCircleQuestionMark size={12} />
+              Объяснение LLM
+            </div>
+            <div className="whitespace-pre-wrap break-words text-[11px] leading-relaxed text-slate-200">
+              {action.comment.text}
+            </div>
+          </div>
+        )}
+        {commentError && (
+          <div className="rounded-md border border-red-500/40 bg-red-950/30 p-2 text-[11px] leading-relaxed text-red-300">
+            {commentError}
+          </div>
+        )}
         {rawMode ? (
           <>
             {inputText && (
@@ -165,14 +275,16 @@ function ActionItem({
                 </pre>
               </div>
             )}
-            {metaText && (
+            {metadataFields.length > 0 && (
               <div>
                 <div className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-slate-500">
                   Метаданные
                 </div>
-                <pre className={`${preOverflow('max-h-40')} bg-black/30 p-2 font-mono text-[11px] text-slate-400`}>
-                  {metaText}
-                </pre>
+                <MetadataTiles
+                  fields={metadataFields}
+                  muted
+                  unlimitedHeight={unlimitedHeight}
+                />
               </div>
             )}
           </>
@@ -228,7 +340,7 @@ function ActionItem({
                 <div className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-slate-500">
                   Метаданные
                 </div>
-                <FieldsList
+                <MetadataTiles
                   fields={metadataFields}
                   muted
                   unlimitedHeight={unlimitedHeight}
@@ -247,6 +359,8 @@ export function ActionTimeline({
   label = 'Действия OpenCode',
   projectPath,
   rawMode = false,
+  sessionId,
+  messageId,
 }: ActionTimelineProps) {
   if (!actions.length) return null;
 
@@ -263,6 +377,8 @@ export function ActionTimeline({
             action={action}
             projectPath={projectPath}
             rawMode={rawMode}
+            sessionId={sessionId}
+            messageId={messageId}
           />
         ))}
       </div>
