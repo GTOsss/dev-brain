@@ -21,6 +21,36 @@ export interface OpencodeAction {
   comment?: OpencodeActionComment | null;
 }
 
+/** Запрос OpenCode на разрешение действия (событие `permission.asked`). */
+export interface OpencodePermissionRequest {
+  id: string;
+  sessionID: string;
+  action: string;
+  resources: string[];
+  save?: string[];
+  metadata?: Record<string, unknown>;
+  source?: {
+    type?: string;
+    messageID?: string;
+    id?: string;
+  };
+  message?: string;
+}
+
+export interface OpencodePermissionReply {
+  decision: 'once' | 'reject';
+  message?: string;
+}
+
+/** Ожидающий подтверждения пользователя действие в безопасном режиме. */
+export interface OpencodePendingPermission {
+  request: OpencodePermissionRequest;
+  action: OpencodeAction | null;
+  hint: string;
+  hintLoading: boolean;
+  hintError: string | null;
+}
+
 export interface OpencodeUsage {
   cost: number;
   input: number;
@@ -155,6 +185,13 @@ export type OpencodeEvent =
       message?: string;
     }
   | { type: 'formError'; content: string; formId: string }
+  | { type: 'permission'; content: string; permission: OpencodePermissionRequest }
+  | {
+      type: 'permissionSettled';
+      content: string;
+      requestId: string;
+      decision?: string;
+    }
   | { type: 'error'; content: string }
   | { type: 'done'; content: string };
 
@@ -168,8 +205,15 @@ export interface OpencodeRunOptions {
   sessionId?: string | null;
   /** Модель выбранного пресета harness (`provider/model`). */
   model?: string | null;
+  /** Безопасный режим: каждое действие harness требует подтверждения пользователя. */
+  safeMode?: boolean;
   onEvent: (event: OpencodeEvent) => void;
   onSessionId?: (sessionId: string) => void;
   /** Вызывается, когда становится доступно управление формами запущенной сессии. */
   onReady?: (controls: OpencodeFormControls) => void;
+  /**
+   * Запрос решения пользователя по действию в безопасном режиме.
+   * Если не задан, запросы разрешения автоматически отклоняются.
+   */
+  onPermissionRequest?: (request: OpencodePermissionRequest) => Promise<OpencodePermissionReply>;
 }

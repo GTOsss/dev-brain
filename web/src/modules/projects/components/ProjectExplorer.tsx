@@ -1964,7 +1964,7 @@ export function ProjectExplorer() {
             }}
           >
             <Copy size={13} />
-            Копировать относительный путь
+            Копировать относительный путь (Ctrl+Shift+C)
           </button>
           <button
             type="button"

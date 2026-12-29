@@ -17,6 +17,7 @@ import {
   useLanguageSettingsDialogStore,
 } from '@/modules/editor';
 import { rebuildProject } from '@/modules/editor/commands';
+import { isCopyRelativePathShortcut } from '@/shared/ui/shortcuts';
 
 export function AppLayout() {
   const user = useAuthStore((s) => s.user);
@@ -83,6 +84,40 @@ export function AppLayout() {
         window.dispatchEvent(new CustomEvent('ai-ide:focus-explorer'));
       });
     });
+  }, [showNotice]);
+
+  const copyRelativePath = useCallback(() => {
+    if (!useProjectsStore.getState().activeProjectId) return;
+    const treeState = useFileTreeStore.getState();
+    const editorState = useEditorStore.getState();
+    const activeTab =
+      editorState.tabs.find((tab) => tab.uri === editorState.activeUri) ?? null;
+    const treeElement = document.querySelector<HTMLElement>(
+      '[role="tree"][aria-label="Файлы проекта"]',
+    );
+    const treeFocused = Boolean(
+      treeElement &&
+        document.activeElement &&
+        treeElement.contains(document.activeElement),
+    );
+    const selectedPath = treeState.selectedPath || null;
+    const activeFilePath = activeTab?.relativePath || null;
+    const relativePath = treeFocused
+      ? selectedPath ?? activeFilePath
+      : activeFilePath ?? selectedPath;
+    if (!relativePath) {
+      showNotice('Нет выбранного файла или папки');
+      return;
+    }
+    const clipboard = navigator.clipboard;
+    if (!clipboard?.writeText) {
+      showNotice('Буфер обмена недоступен');
+      return;
+    }
+    void clipboard.writeText(relativePath).then(
+      () => showNotice(`Скопирован путь: ${relativePath}`),
+      () => showNotice('Не удалось скопировать путь'),
+    );
   }, [showNotice]);
 
   const selectF1Target = useCallback(
@@ -165,6 +200,16 @@ export function AppLayout() {
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       const isMod = event.ctrlKey || event.metaKey;
+
+      // Ctrl+Shift+C: копировать относительный путь выбранного файла/папки,
+      // перехватывая браузерное сочетание открытия DevTools.
+      if (isCopyRelativePathShortcut(event)) {
+        event.preventDefault();
+        event.stopPropagation();
+        if (event.repeat) return;
+        copyRelativePath();
+        return;
+      }
 
       // Ctrl+S как в WebStorm: сохранить все изменённые буферы и запустить пересборку.
       if (event.code === 'KeyS' && isMod && !event.altKey) {
@@ -328,7 +373,7 @@ export function AppLayout() {
     };
     window.addEventListener('keydown', onKeyDown, true);
     return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [closeF1Menu, openF1Menu, selectF1Target]);
+  }, [closeF1Menu, openF1Menu, selectF1Target, copyRelativePath]);
 
   const panelButtonClass = (active: boolean) =>
     `relative flex h-11 w-11 items-center justify-center rounded-lg transition ${

@@ -154,6 +154,7 @@ export interface Session {
   ownerId: string;
   harnessEnabled: boolean;
   harnessPresetId?: string | null;
+  safeMode?: boolean;
   opencodeSessionId?: string | null;
   createdAt: string;
   updatedAt: string;
@@ -179,6 +180,29 @@ export interface MessageAction {
   startedAt?: number;
   finishedAt?: number;
   comment?: MessageActionComment | null;
+}
+
+export interface SessionPermissionRequest {
+  id: string;
+  sessionID: string;
+  action: string;
+  resources: string[];
+  save?: string[];
+  metadata?: Record<string, unknown>;
+  source?: {
+    type?: string;
+    messageID?: string;
+    id?: string;
+  };
+  message?: string;
+}
+
+export interface SessionPermission {
+  request: SessionPermissionRequest;
+  action?: MessageAction | null;
+  hint?: string;
+  hintLoading?: boolean;
+  hintError?: string | null;
 }
 
 export interface MessageUsage {

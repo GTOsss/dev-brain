@@ -1,5 +1,5 @@
 import { FormEvent, useLayoutEffect, useRef, useState } from 'react';
-import { Loader2, Send } from 'lucide-react';
+import { Loader2, Send, ShieldCheck } from 'lucide-react';
 import { useWorkspaceStore } from '@/modules/workspace/store';
 import { readSessionDraft, writeSessionDraft } from '../drafts';
 
@@ -7,11 +7,22 @@ interface SessionComposerProps {
   sessionId: string;
   onSend: (content: string) => Promise<void>;
   disabled?: boolean;
+  safeMode?: boolean;
+  onToggleSafeMode?: () => void;
+  /** true — композер внутри фиксированного нижнего дока (безопасный режим). */
+  docked?: boolean;
 }
 
 const MAX_TEXTAREA_HEIGHT = 200;
 
-export function SessionComposer({ sessionId, onSend, disabled = false }: SessionComposerProps) {
+export function SessionComposer({
+  sessionId,
+  onSend,
+  disabled = false,
+  safeMode = false,
+  onToggleSafeMode,
+  docked = true,
+}: SessionComposerProps) {
   const [input, setInput] = useState(() => readSessionDraft(sessionId));
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
@@ -49,14 +60,25 @@ export function SessionComposer({ sessionId, onSend, disabled = false }: Session
   const canSend = Boolean(input.trim()) && !busy;
 
   return (
-    <form className="shrink-0 border-t border-black/40 bg-[#2b2d30] px-4 py-3" onSubmit={submit}>
-      <div className={`mx-auto w-full ${fullWidth ? 'max-w-none' : 'max-w-3xl'}`}>
+    <form
+      className={
+        docked
+          ? 'flex h-full min-h-0 flex-col overflow-hidden border-t border-black/40 bg-[#2b2d30] px-4 py-3'
+          : 'shrink-0 border-t border-black/40 bg-[#2b2d30] px-4 py-3'
+      }
+      onSubmit={submit}
+    >
+      <div
+        className={`mx-auto w-full ${docked ? 'flex min-h-0 flex-1 flex-col justify-end' : ''} ${
+          fullWidth ? 'max-w-none' : 'max-w-3xl'
+        }`}
+      >
         {sendError && (
-          <div className="mb-2 rounded-lg border border-red-500/40 bg-red-950/40 px-3 py-1.5 text-xs text-red-300">
+          <div className="mb-2 shrink-0 rounded-lg border border-red-500/40 bg-red-950/40 px-3 py-1.5 text-xs text-red-300">
             {sendError}
           </div>
         )}
-        <div className="flex items-end gap-3">
+        <div className="flex shrink-0 items-end gap-3">
           <textarea
             ref={textareaRef}
             data-session-composer="true"
@@ -86,6 +108,37 @@ export function SessionComposer({ sessionId, onSend, disabled = false }: Session
             disabled={busy}
           />
           <button
+            type="button"
+            role="switch"
+            aria-checked={safeMode}
+            aria-label="Безопасный режим"
+            title={
+              safeMode
+                ? 'Безопасный режим включён: каждое действие harness выполняется только после вашего подтверждения (Enter — разрешить, Backspace — отклонить)'
+                : 'Включить безопасный режим: действия harness будут выполняться только после вашего подтверждения'
+            }
+            onClick={onToggleSafeMode}
+            disabled={!onToggleSafeMode}
+            className={`mb-0.5 flex h-10 shrink-0 items-center gap-2 rounded-xl border px-2.5 transition disabled:cursor-default disabled:opacity-60 ${
+              safeMode
+                ? 'border-emerald-500/50 bg-emerald-600/20 text-emerald-300'
+                : 'border-slate-700 bg-[#1e1f22] text-slate-400 hover:border-slate-600 hover:text-slate-200'
+            }`}
+          >
+            <ShieldCheck size={15} className="shrink-0" />
+            <span
+              className={`relative inline-flex h-3.5 w-6 shrink-0 items-center rounded-full transition-colors ${
+                safeMode ? 'bg-emerald-500' : 'bg-slate-600'
+              }`}
+            >
+              <span
+                className={`absolute h-2.5 w-2.5 rounded-full bg-white shadow transition-transform ${
+                  safeMode ? 'translate-x-[13px]' : 'translate-x-[3px]'
+                }`}
+              />
+            </span>
+          </button>
+          <button
             type="submit"
             disabled={!canSend}
             aria-label={busy ? 'Отправка…' : 'Отправить сообщение'}
@@ -94,9 +147,6 @@ export function SessionComposer({ sessionId, onSend, disabled = false }: Session
           >
             {busy ? <Loader2 size={17} className="animate-spin" /> : <Send size={17} />}
           </button>
-        </div>
-        <div className="mt-1.5 text-[11px] text-slate-500">
-          Enter — отправить, Shift+Enter — новая строка, Esc — к чату (прокрутка PageUp/PageDown)
         </div>
       </div>
     </form>

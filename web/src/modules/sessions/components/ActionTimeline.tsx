@@ -9,6 +9,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import type { MessageAction } from '@/shared/types';
+import { MarkdownContent } from '@/shared/ui/MarkdownContent';
 import { useWorkspaceStore } from '@/modules/workspace/store';
 import { useActionFoldingStore } from '../actionFolding';
 import { useSessionsStore } from '../store';
@@ -132,9 +133,14 @@ function ActionItem({
   const alwaysOpen = useWorkspaceStore((state) => state.alwaysOpenActions);
   const unlimitedHeight = useWorkspaceStore((state) => state.blockHeightUnlimited);
   const requestActionComment = useSessionsStore((state) => state.requestActionComment);
+  const streamingComment = useSessionsStore((state) =>
+    messageId ? state.actionCommentStreaming[`${messageId}:${action.id}`] ?? '' : '',
+  );
   const [commentLoading, setCommentLoading] = useState(false);
   const [commentError, setCommentError] = useState<string | null>(null);
   const open = alwaysOpen || openStored;
+  const commentText = action.comment?.text || streamingComment;
+  const hasComment = Boolean(commentText);
   const preOverflow = (maxHeightClass: string) =>
     `${unlimitedHeight ? '' : `${maxHeightClass} overflow-auto `}whitespace-pre-wrap break-words rounded-md`;
 
@@ -208,13 +214,13 @@ function ActionItem({
             onClick={handleExplain}
             disabled={commentLoading}
             title={
-              action.comment?.text
+              hasComment
                 ? 'Показать объяснение LLM'
                 : 'Объяснить действие с помощью LLM'
             }
             aria-label="Объяснить действие с помощью LLM"
             className={`inline-flex h-5 w-5 shrink-0 items-center justify-center rounded transition hover:bg-white/10 hover:text-blue-300 disabled:cursor-wait ${
-              action.comment?.text ? 'text-blue-400' : 'text-slate-400'
+              hasComment ? 'text-blue-400' : 'text-slate-400'
             }`}
           >
             {commentLoading ? (
@@ -227,15 +233,20 @@ function ActionItem({
         {duration && <span className="shrink-0 text-[10px] text-slate-500">{duration}</span>}
       </summary>
       <div className="space-y-2 border-t border-slate-700/50 bg-[#1e1f22] px-3 py-2 text-xs">
-        {action.comment?.text && (
+        {commentText && (
           <div className="rounded-md border border-blue-500/30 bg-blue-950/20 p-2">
             <div className="mb-1 flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wide text-blue-300">
-              <MessageCircleQuestionMark size={12} />
+              {commentLoading && !action.comment?.text ? (
+                <Loader2 size={12} className="animate-spin" />
+              ) : (
+                <MessageCircleQuestionMark size={12} />
+              )}
               Объяснение LLM
             </div>
-            <div className="whitespace-pre-wrap break-words text-[11px] leading-relaxed text-slate-200">
-              {action.comment.text}
-            </div>
+            <MarkdownContent
+              content={commentText}
+              className="text-[14px] leading-relaxed"
+            />
           </div>
         )}
         {commentError && (

@@ -17,5 +17,17 @@ services:
       timeout: 5s
       retries: 10
 
+  # Полигон для испытаний безопасного режима: живой Alpine-контейнер,
+  # в который можно заходить через `docker exec -it ai-ide-playground sh`.
+  playground:
+    image: alpine:3.20
+    container_name: ai-ide-playground
+    restart: unless-stopped
+    command: ["tail", "-f", "/dev/null"]
+    tty: true
+    working_dir: /workspace
+    volumes:
+      - ./temp/playground:/workspace
+
 volumes:
   ai_ide_postgres_data:

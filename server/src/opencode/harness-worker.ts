@@ -11,7 +11,12 @@ import * as path from 'path';
 import { ConfigService } from '@nestjs/config';
 import { HarnessPresetsService } from '../harness/harness-presets.service';
 import { OpencodeService } from './opencode.service';
-import type { OpencodeFormControls, OpencodeResult } from './opencode.types';
+import type {
+  OpencodeFormControls,
+  OpencodePermissionReply,
+  OpencodePermissionRequest,
+  OpencodeResult,
+} from './opencode.types';
 import type {
   HarnessControlRequest,
   HarnessJob,
@@ -42,6 +47,15 @@ const controlDir = path.join(runDir, 'control');
 
 let formControls: OpencodeFormControls | null = null;
 let processingControls = false;
+const pendingPermissions = new Map<
+  string,
+  (reply: OpencodePermissionReply) => void
+>();
+
+const waitPermissionReply = (request: OpencodePermissionRequest) =>
+  new Promise<OpencodePermissionReply>((resolve) => {
+    pendingPermissions.set(request.id, resolve);
+  });
 
 const pollControls = async () => {
   if (!formControls || processingControls) return;
@@ -75,14 +89,25 @@ const pollControls = async () => {
           await formControls.replyForm(request.formId, request.answer);
         } else if (request.type === 'form-cancel') {
           await formControls.cancelForm(request.formId, request.message);
+        } else if (request.type === 'permission-reply') {
+          const resolve = pendingPermissions.get(request.requestId);
+          if (resolve) {
+            pendingPermissions.delete(request.requestId);
+            resolve({
+              decision: request.decision,
+              ...(request.message ? { message: request.message } : {}),
+            });
+          }
         }
       } catch (error) {
         // Ошибка отправки ответа не должна ронять прогон; форма остаётся в UI.
-        writeEvent({
-          type: 'formError',
-          content: error instanceof Error ? error.message : String(error),
-          formId: request.formId,
-        });
+        if (request.type !== 'permission-reply') {
+          writeEvent({
+            type: 'formError',
+            content: error instanceof Error ? error.message : String(error),
+            formId: request.formId,
+          });
+        }
       }
     }
   } finally {
@@ -171,6 +196,7 @@ const main = async () => {
     result = await opencode.run(parsed.projectPath, parsed.prompt, {
       sessionId: parsed.opencodeSessionId ?? null,
       model: parsed.model ?? null,
+      safeMode: parsed.safeMode === true,
       onEvent: (event) => writeEvent(event),
       onSessionId: (sessionId) => {
         opencodeSessionId = sessionId;
@@ -181,6 +207,18 @@ const main = async () => {
         formControls = controls;
         void pollControls();
       },
+      ...(parsed.safeMode
+        ? {
+            onPermissionRequest: async (request: OpencodePermissionRequest) => {
+              writeEvent({
+                type: 'permission',
+                content: request.action || 'action',
+                permission: request,
+              });
+              return waitPermissionReply(request);
+            },
+          }
+        : {}),
     });
   } finally {
     clearInterval(controlTimer);

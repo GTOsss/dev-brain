@@ -14,6 +14,7 @@ import type {
   OpencodeForm,
   OpencodeFormAnswer,
   OpencodeFormField,
+  OpencodePermissionRequest,
   OpencodeResult,
   OpencodeRunOptions,
   OpencodeTimelineSegment,
@@ -24,6 +25,7 @@ class OpencodeApiError extends Error {
   constructor(
     message: string,
     readonly status: number,
+    readonly payload?: unknown,
   ) {
     super(message);
     this.name = 'OpencodeApiError';
@@ -59,6 +61,56 @@ interface OpencodeModelRef {
 interface ProjectFileState {
   mtimeMs: number;
   size: number;
+}
+
+/**
+ * Правила безопасного режима: любое действие harness требует подтверждения
+ * пользователя. Инструмент вопросов разрешён, чтобы модель могла уточнить
+ * причину отказа через UI вопросов.
+ */
+const SAFE_MODE_PERMISSIONS = [
+  { action: '*', resource: '*', effect: 'ask' },
+  { action: 'question', resource: '*', effect: 'allow' },
+];
+
+const REJECTED_WITHOUT_UI_MESSAGE =
+  'This non-interactive run cannot ask the user for permission, so the request was rejected. Continue without this action.';
+
+function parsePermissionRequest(data: Record<string, any>): OpencodePermissionRequest | null {
+  const id = typeof data.id === 'string' ? data.id : '';
+  const sessionID = typeof data.sessionID === 'string' ? data.sessionID : '';
+  if (!id || !sessionID) return null;
+  const resources = Array.isArray(data.resources)
+    ? data.resources.filter((item: unknown): item is string => typeof item === 'string')
+    : [];
+  const save = Array.isArray(data.save)
+    ? data.save.filter((item: unknown): item is string => typeof item === 'string')
+    : undefined;
+  const metadata =
+    data.metadata && typeof data.metadata === 'object' && !Array.isArray(data.metadata)
+      ? (data.metadata as Record<string, unknown>)
+      : undefined;
+  const rawSource =
+    data.source && typeof data.source === 'object' && !Array.isArray(data.source)
+      ? (data.source as Record<string, unknown>)
+      : null;
+  const source = rawSource
+    ? {
+        ...(typeof rawSource.type === 'string' ? { type: rawSource.type } : {}),
+        ...(typeof rawSource.messageID === 'string' ? { messageID: rawSource.messageID } : {}),
+        ...(typeof rawSource.id === 'string' ? { id: rawSource.id } : {}),
+      }
+    : undefined;
+  return {
+    id,
+    sessionID,
+    action: typeof data.action === 'string' ? data.action : '',
+    resources,
+    ...(save && save.length > 0 ? { save } : {}),
+    ...(metadata ? { metadata } : {}),
+    ...(source && Object.keys(source).length > 0 ? { source } : {}),
+    ...(typeof data.message === 'string' && data.message ? { message: data.message } : {}),
+  };
 }
 
 type ProjectFileManifest = Record<string, ProjectFileState>;
@@ -511,6 +563,12 @@ export class OpencodeService {
       .sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' }));
   }
 
+  private isModelNotFoundError(payload: unknown): boolean {
+    if (!payload || typeof payload !== 'object') return false;
+    const record = payload as Record<string, unknown>;
+    return record._tag === 'ModelNotFoundError';
+  }
+
   /**
    * Чистый одноразовый вызов LLM через stateless endpoint OpenCode
    * (`POST /api/experimental/generate/text`). Без сессии, инструментов, MCP,
@@ -569,32 +627,394 @@ export class OpencodeService {
           ? input.timeoutMs
           : this.readPositiveNumber('OPENCODE_COMMENT_TIMEOUT_MS', 60000);
 
-      const response = await fetch(`${server.baseUrl}/api/experimental/generate/text`, {
-        method: 'POST',
-        headers: {
-          Authorization: server.authHeader,
-          Accept: 'application/json',
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({ prompt, ...(modelRef ? { model: modelRef } : {}) }),
-        signal: AbortSignal.timeout(timeoutMs),
-      });
-      const raw = await response.text();
+      // После старта сервера провайдеры и модели подгружаются асинхронно:
+      // первые запросы могут вернуть ModelNotFoundError, хотя модель есть.
+      const MODEL_READY_TIMEOUT_MS = 15000;
+      const MODEL_READY_RETRY_INTERVAL_MS = 300;
+      const readyDeadline = Date.now() + Math.min(timeoutMs, MODEL_READY_TIMEOUT_MS);
+
       let parsed: unknown = null;
-      if (raw) {
-        try {
-          parsed = JSON.parse(raw);
-        } catch {
-          parsed = raw;
+      for (;;) {
+        const attemptTimeoutMs = Math.max(
+          1000,
+          Math.min(timeoutMs, readyDeadline - Date.now() || timeoutMs),
+        );
+        const response = await fetch(`${server.baseUrl}/api/experimental/generate/text`, {
+          method: 'POST',
+          headers: {
+            Authorization: server.authHeader,
+            Accept: 'application/json',
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({ prompt, ...(modelRef ? { model: modelRef } : {}) }),
+          signal: AbortSignal.timeout(attemptTimeoutMs),
+        });
+        const raw = await response.text();
+        parsed = null;
+        if (raw) {
+          try {
+            parsed = JSON.parse(raw);
+          } catch {
+            parsed = raw;
+          }
         }
+        if (response.ok) break;
+
+        const canRetry =
+          this.isModelNotFoundError(parsed) &&
+          Date.now() + MODEL_READY_RETRY_INTERVAL_MS < readyDeadline;
+        if (!canRetry) {
+          throw new Error(this.extractApiError(parsed, response.status));
+        }
+        await new Promise((resolve) => setTimeout(resolve, MODEL_READY_RETRY_INTERVAL_MS));
       }
-      if (!response.ok) {
-        throw new Error(this.extractApiError(parsed, response.status));
-      }
+
       const text = this.extractGeneratedText(parsed);
       if (!text.trim()) throw new Error('LLM вернула пустой ответ');
       return text;
     } finally {
+      if (child && !child.killed) {
+        try {
+          child.kill();
+        } catch {
+          // ignore
+        }
+      }
+      try {
+        await fs.unlink(configPath);
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  /**
+   * Поточный вариант `completeText`: поднимает временный OpenCode-сервер,
+   * создаёт одноразовую сессию с запретом всех инструментов в нейтральной
+   * директории и стримит только текст ответа через SSE. Рассуждения модели
+   * игнорируются.
+   */
+  async streamText(input: {
+    prompt: string;
+    model?: string | null;
+    timeoutMs?: number;
+    onDelta: (delta: string) => void;
+  }): Promise<string> {
+    const prompt = input.prompt?.trim();
+    if (!prompt) throw new Error('Пустой запрос к LLM');
+
+    const model = (
+      input.model ||
+      this.config.get<string>('OPENCODE_MODEL') ||
+      this.harnessPresets.getDefaultPreset()?.model ||
+      ''
+    ).trim();
+    const modelRef = model ? this.parseModelRef(model) : null;
+    if (model && !modelRef) {
+      throw new Error(`Некорректная модель OpenCode: ${model}`);
+    }
+
+    const workspace = path.join(tmpdir(), 'ai-ide-commentary');
+    await fs.mkdir(workspace, { recursive: true });
+
+    const configPath = path.join(
+      this.systemDir,
+      'commentary',
+      `opencode-${randomUUID()}.json`,
+    );
+    const config: Record<string, unknown> = {
+      $schema: 'https://opencode.ai/config.json',
+      mcp: {},
+    };
+    const providers = this.harnessPresets.buildOpencodeProviders();
+    if (Object.keys(providers).length > 0) config.provider = providers;
+    if (model) config.model = model;
+
+    const prepared = await this.prepareEnvironment(workspace, { config, configPath });
+    const env = prepared.env;
+    const timeoutMs =
+      input.timeoutMs && input.timeoutMs > 0
+        ? input.timeoutMs
+        : this.readPositiveNumber('OPENCODE_COMMENT_TIMEOUT_MS', 60000);
+
+    let child: ChildProcess | null = null;
+    let sseAbort: AbortController | null = null;
+    let timeoutTimer: NodeJS.Timeout | null = null;
+    let streamSessionId: string | null = null;
+    let serverBaseUrl = '';
+    let serverAuthHeader = '';
+
+    try {
+      if (model.startsWith('opencode-go/') || model.startsWith('opencode/')) {
+        await this.ensureGlobalAuth(env, workspace);
+      }
+      const bin = this.resolveBinary();
+      const server = await this.startOpencodeServer(bin, workspace, env, 20000);
+      child = server.child;
+      serverBaseUrl = server.baseUrl;
+      serverAuthHeader = server.authHeader;
+
+      const request = async (
+        endpoint: string,
+        method = 'GET',
+        body?: unknown,
+        requestTimeoutMs = 30000,
+      ): Promise<unknown> => {
+        const response = await fetch(`${serverBaseUrl}${endpoint}`, {
+          method,
+          headers: {
+            Authorization: serverAuthHeader,
+            Accept: 'application/json',
+            ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+          },
+          body: body !== undefined ? JSON.stringify(body) : undefined,
+          signal: AbortSignal.timeout(requestTimeoutMs),
+        });
+        const raw = await response.text();
+        let parsed: unknown = null;
+        if (raw) {
+          try {
+            parsed = JSON.parse(raw);
+          } catch {
+            parsed = raw;
+          }
+        }
+        if (!response.ok) {
+          throw new OpencodeApiError(
+            this.extractApiError(parsed, response.status),
+            response.status,
+            parsed,
+          );
+        }
+        return parsed;
+      };
+
+      const sseController = new AbortController();
+      sseAbort = sseController;
+      const sseResponse = await fetch(`${serverBaseUrl}/api/event`, {
+        headers: {
+          Authorization: serverAuthHeader,
+          Accept: 'text/event-stream',
+        },
+        signal: sseController.signal,
+      });
+      if (!sseResponse.ok || !sseResponse.body) {
+        throw new Error(`Поток событий OpenCode недоступен (${sseResponse.status})`);
+      }
+
+      let text = '';
+      const textParts = new Map<string, string>();
+      let done = false;
+      let promptStarted = false;
+      let failure: Error | null = null;
+      let resolveDone!: () => void;
+      const donePromise = new Promise<void>((resolve) => {
+        resolveDone = resolve;
+      });
+
+      const complete = () => {
+        if (done) return;
+        done = true;
+        resolveDone();
+      };
+      const fail = (error: Error) => {
+        if (!failure) failure = error;
+        complete();
+      };
+      const appendText = (chunk: string) => {
+        if (!chunk) return;
+        text += chunk;
+        input.onDelta(chunk);
+      };
+      const getPartKey = (data: Record<string, any>) =>
+        `${String(data.assistantMessageID ?? '')}:${String(data.ordinal ?? 0)}`;
+
+      const handleEvent = (event: OpencodeSseEvent) => {
+        if (done) return;
+        const type = event.type ?? '';
+        if (!type) return;
+        const data = (event.data ?? {}) as Record<string, any>;
+        const sid = typeof data.sessionID === 'string' ? data.sessionID : null;
+        if (!sid || sid !== streamSessionId) return;
+
+        switch (type) {
+          case 'session.text.started': {
+            const key = getPartKey(data);
+            if (!textParts.has(key)) textParts.set(key, '');
+            break;
+          }
+          case 'session.text.delta': {
+            const key = getPartKey(data);
+            const delta = typeof data.delta === 'string' ? data.delta : '';
+            if (!delta) break;
+            if (!textParts.has(key)) textParts.set(key, '');
+            textParts.set(key, (textParts.get(key) ?? '') + delta);
+            appendText(delta);
+            break;
+          }
+          case 'session.text.ended': {
+            const key = getPartKey(data);
+            const full = typeof data.text === 'string' ? data.text : '';
+            const current = textParts.get(key) ?? '';
+            if (full && current.length < full.length && full.startsWith(current)) {
+              textParts.set(key, full);
+              appendText(full.slice(current.length));
+            } else if (full && !textParts.has(key)) {
+              textParts.set(key, full);
+              appendText(full);
+            }
+            break;
+          }
+          case 'session.execution.succeeded': {
+            if (promptStarted) complete();
+            break;
+          }
+          case 'session.execution.failed': {
+            if (!promptStarted) break;
+            const err = data.error as unknown;
+            const message =
+              err &&
+              typeof err === 'object' &&
+              typeof (err as Record<string, unknown>).message === 'string'
+                ? String((err as Record<string, unknown>).message)
+                : typeof err === 'string'
+                  ? err
+                  : 'Ошибка OpenCode';
+            fail(new Error(message));
+            break;
+          }
+          case 'session.execution.interrupted': {
+            if (!promptStarted) break;
+            fail(new Error('Выполнение OpenCode было прервано'));
+            break;
+          }
+          default:
+            // Рассуждения и прочие события не стримим и не обрабатываем.
+            break;
+        }
+      };
+
+      void (async () => {
+        const reader = sseResponse.body!.getReader();
+        const decoder = new TextDecoder();
+        let buffer = '';
+        let dataLines: string[] = [];
+        try {
+          while (true) {
+            const { done: streamDone, value } = await reader.read();
+            if (streamDone) break;
+            buffer += decoder.decode(value, { stream: true });
+            let newline = -1;
+            while ((newline = buffer.indexOf('\n')) >= 0) {
+              const line = buffer.slice(0, newline).replace(/\r$/, '');
+              buffer = buffer.slice(newline + 1);
+              if (line === '') {
+                if (dataLines.length > 0) {
+                  const payload = dataLines.join('\n');
+                  dataLines = [];
+                  try {
+                    handleEvent(JSON.parse(payload) as OpencodeSseEvent);
+                  } catch {
+                    // ignore malformed event
+                  }
+                }
+              } else if (line.startsWith('data:')) {
+                dataLines.push(line.slice(5).trimStart());
+              }
+            }
+          }
+          if (dataLines.length > 0) {
+            try {
+              handleEvent(JSON.parse(dataLines.join('\n')) as OpencodeSseEvent);
+            } catch {
+              // ignore malformed event
+            }
+          }
+          if (!done) fail(new Error('Поток событий OpenCode завершился до получения ответа'));
+        } catch (error) {
+          if (!sseController.signal.aborted && !done) {
+            fail(error instanceof Error ? error : new Error(String(error)));
+          }
+        }
+      })();
+
+      timeoutTimer = setTimeout(() => {
+        fail(new Error('LLM не ответила за отведённое время'));
+      }, timeoutMs);
+
+      const created = await request('/api/session', 'POST', {
+        location: { directory: workspace },
+        permissions: [{ action: '*', resource: '*', effect: 'deny' }],
+        ...(modelRef ? { model: modelRef } : {}),
+      });
+      const createdData = ((created as Record<string, any> | null)?.data ?? created) as
+        | Record<string, any>
+        | null;
+      const createdSessionId =
+        createdData && typeof createdData.id === 'string' ? createdData.id : null;
+      if (!createdSessionId) throw new Error('OpenCode не вернул идентификатор сессии');
+      streamSessionId = createdSessionId;
+
+      const sessionPath = `/api/session/${encodeURIComponent(createdSessionId)}`;
+      if (modelRef) {
+        await request(`${sessionPath}/model`, 'POST', { model: modelRef });
+      }
+
+      // Как и в completeText: после старта сервера провайдеры и модели
+      // подгружаются асинхронно, поэтому первый prompt может вернуть ModelNotFoundError.
+      const MODEL_READY_TIMEOUT_MS = 15000;
+      const MODEL_READY_RETRY_INTERVAL_MS = 300;
+      const overallDeadline = Date.now() + timeoutMs;
+      const readyDeadline = Date.now() + Math.min(timeoutMs, MODEL_READY_TIMEOUT_MS);
+      for (;;) {
+        if (done) {
+          throw failure ?? new Error('LLM не ответила за отведённое время');
+        }
+        promptStarted = true;
+        try {
+          const remainingMs = Math.max(1000, overallDeadline - Date.now());
+          await request(`${sessionPath}/prompt`, 'POST', { text: prompt }, remainingMs);
+          break;
+        } catch (error) {
+          if (done && failure) throw failure;
+          const canRetry =
+            error instanceof OpencodeApiError &&
+            this.isModelNotFoundError(error.payload) &&
+            Date.now() + MODEL_READY_RETRY_INTERVAL_MS < readyDeadline &&
+            Date.now() + MODEL_READY_RETRY_INTERVAL_MS < overallDeadline;
+          if (!canRetry) throw error;
+          promptStarted = false;
+          await new Promise((resolve) =>
+            setTimeout(resolve, MODEL_READY_RETRY_INTERVAL_MS),
+          );
+        }
+      }
+
+      await donePromise;
+      if (failure) throw failure;
+      if (!text.trim()) throw new Error('LLM вернула пустой ответ');
+      return text;
+    } finally {
+      if (timeoutTimer) clearTimeout(timeoutTimer);
+      try {
+        sseAbort?.abort();
+      } catch {
+        // ignore
+      }
+      if (streamSessionId && serverBaseUrl && serverAuthHeader) {
+        try {
+          await fetch(
+            `${serverBaseUrl}/api/session/${encodeURIComponent(streamSessionId)}`,
+            {
+              method: 'DELETE',
+              headers: { Authorization: serverAuthHeader },
+              signal: AbortSignal.timeout(2000),
+            },
+          );
+        } catch {
+          // ignore
+        }
+      }
       if (child && !child.killed) {
         try {
           child.kill();
@@ -815,6 +1235,7 @@ export class OpencodeService {
       let sseAbort: AbortController | null = null;
       let stopping = false;
       let promptStarted = false;
+      let pendingPermissionCount = 0;
       let resolveDone!: () => void;
       const donePromise = new Promise<void>((r) => {
         resolveDone = r;
@@ -888,8 +1309,13 @@ export class OpencodeService {
       watchdogTimer = setInterval(() => {
         if (completed) return;
         const now = Date.now();
-        // Пока OpenCode ждёт ответа пользователя на вопрос, бездействие модели не считается таймаутом.
-        if (pendingForms.size === 0 && now - lastActivityAt > idleTimeoutMs) {
+        // Пока OpenCode ждёт ответа пользователя на вопрос или подтверждения действия,
+        // бездействие модели не считается таймаутом.
+        if (
+          pendingForms.size === 0 &&
+          pendingPermissionCount === 0 &&
+          now - lastActivityAt > idleTimeoutMs
+        ) {
           const message = `OpenCode не отвечает более ${Math.round(idleTimeoutMs / 1000)} с — выполнение остановлено`;
           if (!errorText) errorText = message;
           emit({ type: 'error', content: message });
@@ -1016,19 +1442,76 @@ export class OpencodeService {
 
         if (type === 'permission.asked') {
           const data = (event.data ?? {}) as Record<string, any>;
-          const permissionSession = typeof data.sessionID === 'string' ? data.sessionID : null;
-          if (permissionSession && permissionSession !== sessionId) return;
-          const requestID = typeof data.id === 'string' ? data.id : null;
-          if (permissionSession && requestID) {
-            void apiRequest(
-              `/api/session/${encodeURIComponent(permissionSession)}/permission/${encodeURIComponent(requestID)}/reply`,
+          const request = parsePermissionRequest(data);
+          if (!request) return;
+          lastActivityAt = Date.now();
+          const sendReply = async (decision: 'once' | 'reject', message?: string) => {
+            await apiRequest(
+              `/api/session/${encodeURIComponent(request.sessionID)}/permission/${encodeURIComponent(request.id)}/reply`,
               'POST',
               {
-                decision: 'reject',
-                message:
-                  'This non-interactive run cannot ask the user for permission, so the request was rejected. Continue without this action.',
+                decision,
+                ...(decision === 'reject' && message ? { message } : {}),
               },
-            ).catch(() => undefined);
+            );
+          };
+
+          if (!options.onPermissionRequest) {
+            void sendReply('reject', REJECTED_WITHOUT_UI_MESSAGE).catch(() => undefined);
+            return;
+          }
+
+          // Не блокируем чтение SSE: ждём решения пользователя в отдельной задаче.
+          pendingPermissionCount += 1;
+          void (async () => {
+            try {
+              const reply = await options.onPermissionRequest!(request);
+              const decision = reply.decision === 'once' ? 'once' : 'reject';
+              await sendReply(decision, reply.message);
+              emit({
+                type: 'permissionSettled',
+                content: decision === 'once' ? 'Действие разрешено' : 'Действие отклонено',
+                requestId: request.id,
+                decision,
+              });
+            } catch (error) {
+              const message = error instanceof Error ? error.message : String(error);
+              if (
+                error instanceof OpencodeApiError &&
+                (error.status === 404 || error.status === 409)
+              ) {
+                emit({
+                  type: 'permissionSettled',
+                  content: 'Запрос разрешения уже закрыт',
+                  requestId: request.id,
+                });
+                return;
+              }
+              emit({ type: 'error', content: `Не удалось ответить на запрос разрешения: ${message}` });
+              emit({
+                type: 'permissionSettled',
+                content: 'Запрос разрешения закрыт с ошибкой',
+                requestId: request.id,
+                decision: 'reject',
+              });
+            } finally {
+              lastActivityAt = Date.now();
+              pendingPermissionCount = Math.max(0, pendingPermissionCount - 1);
+            }
+          })();
+          return;
+        }
+
+        if (type === 'permission.replied') {
+          const data = (event.data ?? {}) as Record<string, any>;
+          const requestId = typeof data.requestID === 'string' ? data.requestID : null;
+          if (requestId) {
+            emit({
+              type: 'permissionSettled',
+              content: 'Ответ на запрос разрешения отправлен',
+              requestId,
+              ...(typeof data.reply === 'string' ? { decision: data.reply } : {}),
+            });
           }
           return;
         }
@@ -1594,6 +2077,11 @@ export class OpencodeService {
           if (agent) {
             await apiRequest(`${sessionPath}/agent`, 'POST', { agent });
           }
+          // Правила безопасного режима применяются к сессии на каждый прогон:
+          // так переключатель работает и для уже созданных сессий OpenCode.
+          await apiRequest(sessionPath, 'PATCH', {
+            permissions: options.safeMode ? SAFE_MODE_PERMISSIONS : [],
+          });
 
           options.onReady?.({ replyForm, cancelForm });
           promptStarted = true;

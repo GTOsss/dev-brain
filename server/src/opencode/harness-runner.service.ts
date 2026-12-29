@@ -84,6 +84,7 @@ export class HarnessRunnerService {
     prompt: string;
     opencodeSessionId: string | null;
     model: string | null;
+    safeMode?: boolean;
   }): Promise<HarnessJob> {
     const dir = this.runDir(input.sessionId);
     await fs.rm(dir, { recursive: true, force: true });
@@ -97,6 +98,7 @@ export class HarnessRunnerService {
       prompt: input.prompt,
       opencodeSessionId: input.opencodeSessionId,
       model: input.model,
+      safeMode: input.safeMode === true,
       config: this.buildConfig(),
       createdAt: Date.now(),
     };
@@ -200,6 +202,20 @@ export class HarnessRunnerService {
     await this.writeControl(sessionId, {
       type: 'form-cancel',
       formId,
+      ...(message ? { message } : {}),
+    });
+  }
+
+  async replyPermission(
+    sessionId: string,
+    requestId: string,
+    decision: 'once' | 'reject',
+    message?: string,
+  ): Promise<void> {
+    await this.writeControl(sessionId, {
+      type: 'permission-reply',
+      requestId,
+      decision,
       ...(message ? { message } : {}),
     });
   }

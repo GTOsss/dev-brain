@@ -26,6 +26,8 @@ export interface ResolvedCliAction {
 export interface CommentActionOptions {
   /** Модель из пресета сессии, если в конфиге комментариев не задана своя. */
   defaultModel?: string | null;
+  /** Колбэк для дельт итогового текста ответа (без рассуждений). */
+  onDelta?: (delta: string) => void;
 }
 
 const SHELL_TOOL_NAMES = new Set([
@@ -127,10 +129,16 @@ export function buildActionCommentPrompt(prompt: string, command: string): strin
   return `${trimmedPrompt}\n\nКоманда:\n${command}`;
 }
 
+interface InFlightComment {
+  promise: Promise<OpencodeActionComment>;
+  listeners: Set<(delta: string) => void>;
+}
+
 @Injectable()
 export class ActionCommentsService {
   private readonly logger = new Logger(ActionCommentsService.name);
   private readonly configFile: string;
+  private readonly inFlight = new Map<string, InFlightComment>();
 
   constructor(
     private readonly harnessPresets: HarnessPresetsService,
@@ -188,7 +196,61 @@ export class ActionCommentsService {
     }
   }
 
-  async commentAction(
+  /**
+   * Проверяет, можно ли автоматически запросить комментарий для действия
+   * (используется безопасным режимом до запуска подсказки).
+   */
+  isCommentingEnabled(action: OpencodeAction): boolean {
+    const config = this.loadConfig();
+    if (config.enabled === false) return false;
+    const resolved = resolveCliAction(action);
+    if (!resolved) return false;
+    const kindConfig = config.kinds?.[resolved.kind];
+    if (!kindConfig || kindConfig.enabled === false) return false;
+    return Boolean((kindConfig.prompt ?? '').trim());
+  }
+
+  /**
+   * Запрашивает комментарий к действию. Одинаковые одновременные запросы
+   * (безопасный режим и ручной эндпоинт) объединяются по id действия.
+   */
+  commentAction(
+    action: OpencodeAction,
+    options: CommentActionOptions = {},
+  ): Promise<OpencodeActionComment> {
+    const key = action.id?.trim() || `${action.tool}:${JSON.stringify(action.input ?? '')}`;
+    const existing = this.inFlight.get(key);
+    if (existing) {
+      if (options.onDelta) existing.listeners.add(options.onDelta);
+      return existing.promise;
+    }
+
+    const listeners = new Set<(delta: string) => void>();
+    if (options.onDelta) listeners.add(options.onDelta);
+
+    const entry: InFlightComment = {
+      promise: Promise.resolve() as unknown as Promise<OpencodeActionComment>,
+      listeners,
+    };
+    const promise = this.runCommentAction(action, {
+      ...options,
+      onDelta:
+        listeners.size > 0
+          ? (delta: string) => {
+              for (const listener of listeners) listener(delta);
+            }
+          : undefined,
+    });
+    entry.promise = promise;
+    this.inFlight.set(key, entry);
+    const cleanup = () => {
+      if (this.inFlight.get(key) === entry) this.inFlight.delete(key);
+    };
+    void promise.then(cleanup, cleanup);
+    return promise;
+  }
+
+  private async runCommentAction(
     action: OpencodeAction,
     options: CommentActionOptions = {},
   ): Promise<OpencodeActionComment> {
@@ -223,7 +285,19 @@ export class ActionCommentsService {
 
     let text: string;
     try {
-      text = await this.opencode.completeText({ prompt, model });
+      if (options.onDelta) {
+        const onDelta = options.onDelta;
+        text = await this.opencode.streamText({
+          prompt,
+          model,
+          onDelta: (delta) => {
+            const cleanedDelta = stripNullChars(delta);
+            if (cleanedDelta) onDelta(cleanedDelta);
+          },
+        });
+      } else {
+        text = await this.opencode.completeText({ prompt, model });
+      }
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       this.logger.warn(`Не удалось получить LLM-комментарий к действию ${action.id}: ${message}`);

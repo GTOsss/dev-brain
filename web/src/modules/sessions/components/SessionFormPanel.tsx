@@ -23,6 +23,8 @@ interface SessionFormPanelProps {
   formError: { formId: string | null; message: string } | null;
   onSubmit: (formId: string, answer: OpencodeFormAnswer) => Promise<void>;
   onCancel: (formId: string, message?: string) => Promise<void>;
+  /** true — панель внутри фиксированного нижнего дока (безопасный режим). */
+  docked?: boolean;
 }
 
 type DraftValue = string | boolean | string[];
@@ -221,12 +223,81 @@ function fieldInputClass(extra = '') {
   return `w-full rounded-lg border border-slate-700 bg-[#1e1f22] px-3 py-2 text-sm text-slate-100 outline-none transition placeholder:text-slate-500 focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 disabled:cursor-default disabled:opacity-60 ${extra}`;
 }
 
+type DigitTarget =
+  | { type: 'string-option'; fieldKey: string; optionValue: string; number: number }
+  | { type: 'multiselect-option'; fieldKey: string; optionValue: string; number: number }
+  | { type: 'toggle'; fieldKey: string; number: number };
+
+function buildDigitTargets(
+  visibleFields: OpencodeFormField[],
+  busy: boolean,
+): DigitTarget[] {
+  if (busy) return [];
+  const targets: DigitTarget[] = [];
+  const push = (
+    target:
+      | Omit<Extract<DigitTarget, { type: 'string-option' }>, 'number'>
+      | Omit<Extract<DigitTarget, { type: 'multiselect-option' }>, 'number'>
+      | Omit<Extract<DigitTarget, { type: 'toggle' }>, 'number'>,
+  ) => {
+    if (targets.length >= 9) return;
+    targets.push({ ...target, number: targets.length + 1 } as DigitTarget);
+  };
+
+  for (const field of visibleFields) {
+    if (field.type === 'boolean' || field.type === 'external') {
+      push({ type: 'toggle', fieldKey: field.key });
+      continue;
+    }
+    if (field.type !== 'string' && field.type !== 'multiselect') continue;
+    const options = field.options ?? [];
+    for (const option of options) {
+      if (field.type === 'string') {
+        push({
+          type: 'string-option',
+          fieldKey: field.key,
+          optionValue: option.value,
+        });
+      } else {
+        push({
+          type: 'multiselect-option',
+          fieldKey: field.key,
+          optionValue: option.value,
+        });
+      }
+    }
+  }
+  return targets;
+}
+
+function isEditableElement(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  if (target.isContentEditable) return true;
+  const editable = target.closest?.('[contenteditable]');
+  if (editable && editable.getAttribute('contenteditable') !== 'false') return true;
+  const tag = target.tagName;
+  return tag === 'INPUT' || tag === 'TEXTAREA';
+}
+
+function DigitBadge({ number }: { number: number }) {
+  return (
+    <span
+      data-form-digit-badge={number}
+      aria-hidden="true"
+      className="inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded border border-slate-600 bg-[#1e1f22] px-1 font-mono text-[10px] leading-none text-slate-300"
+    >
+      {number}
+    </span>
+  );
+}
+
 export function SessionFormPanel({
   form,
   formsCount,
   formError,
   onSubmit,
   onCancel,
+  docked = true,
 }: SessionFormPanelProps) {
   const [draft, setDraft] = useState<Record<string, DraftValue>>(() =>
     buildInitialDraft(form),
@@ -236,14 +307,20 @@ export function SessionFormPanel({
   const [submitting, setSubmitting] = useState(false);
   const [cancelling, setCancelling] = useState(false);
   const panelRef = useRef<HTMLDivElement>(null);
+  const busyRef = useRef(false);
 
   const visibleMap = computeVisibleMap(form, draft);
   const busy = submitting || cancelling;
+  busyRef.current = busy;
+  const visibleFields = form.fields.filter((field) => visibleMap[field.key]);
+  const digitTargets = buildDigitTargets(visibleFields, busy);
+  const fullWidth = useWorkspaceStore((s) => s.fullWidth);
 
   const serverError =
     formError && (formError.formId === null || formError.formId === form.id)
       ? formError.message
       : null;
+  const errorText = localError || serverError;
 
   useEffect(() => {
     if (!serverError) return;
@@ -251,11 +328,10 @@ export function SessionFormPanel({
     setCancelling(false);
   }, [serverError]);
 
+  // При появлении/смене формы фокус ставится на корень, а не в текстовое поле:
+  // экранная клавиатура/IME не активируются, цифры сразу выбирают варианты.
   useEffect(() => {
-    const node = panelRef.current?.querySelector<HTMLElement>(
-      'input, textarea, button[data-form-autofocus="true"]',
-    );
-    node?.focus({ preventScroll: true });
+    panelRef.current?.focus({ preventScroll: true });
   }, [form.id]);
 
   const updateValue = (key: string, value: DraftValue) => {
@@ -290,19 +366,20 @@ export function SessionFormPanel({
     );
   };
 
-  const handleSubmit = async (event: FormEvent) => {
-    event.preventDefault();
-    if (busy) return;
+  const submitAnswer = async () => {
+    if (busyRef.current || busy) return;
     const { answer, errors } = buildAnswer(form, draft);
     if (errors.length > 0) {
       setLocalError(errors.join('\n'));
       return;
     }
     setLocalError(null);
+    busyRef.current = true;
     setSubmitting(true);
     try {
       await onSubmit(form.id, answer);
     } catch (error) {
+      busyRef.current = false;
       setSubmitting(false);
       setLocalError(
         error instanceof Error ? error.message : 'Не удалось отправить ответ',
@@ -310,13 +387,20 @@ export function SessionFormPanel({
     }
   };
 
+  const handleSubmit = (event: FormEvent) => {
+    event.preventDefault();
+    void submitAnswer();
+  };
+
   const handleCancel = async () => {
-    if (busy) return;
+    if (busyRef.current || busy) return;
     setLocalError(null);
+    busyRef.current = true;
     setCancelling(true);
     try {
       await onCancel(form.id);
     } catch (error) {
+      busyRef.current = false;
       setCancelling(false);
       setLocalError(
         error instanceof Error ? error.message : 'Не удалось отменить вопрос',
@@ -324,21 +408,118 @@ export function SessionFormPanel({
     }
   };
 
-  const errorText = localError || serverError;
-  const visibleFields = form.fields.filter((field) => visibleMap[field.key]);
-  const fullWidth = useWorkspaceStore((s) => s.fullWidth);
+  const optionNumber = (fieldKey: string, optionValue: string) =>
+    digitTargets.find(
+      (target) =>
+        (target.type === 'string-option' || target.type === 'multiselect-option') &&
+        target.fieldKey === fieldKey &&
+        target.optionValue === optionValue,
+    )?.number;
+
+  const toggleNumber = (fieldKey: string) =>
+    digitTargets.find(
+      (target) => target.type === 'toggle' && target.fieldKey === fieldKey,
+    )?.number;
+
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      const isSubmitCombo =
+        event.key === 'Enter' &&
+        (event.ctrlKey || event.metaKey) &&
+        !event.shiftKey &&
+        !event.altKey;
+      if (isSubmitCombo) {
+        event.preventDefault();
+        event.stopPropagation();
+        if (event.repeat || busy) return;
+        void submitAnswer();
+        return;
+      }
+
+      if (event.repeat) return;
+      const root = panelRef.current;
+      if (!root) return;
+
+      if (
+        event.key === 'Tab' &&
+        !event.shiftKey &&
+        !event.ctrlKey &&
+        !event.metaKey &&
+        !event.altKey
+      ) {
+        const active = document.activeElement as HTMLElement | null;
+        if (!active) return;
+        const isRoot = active === root;
+        const isSelectable = Boolean(
+          active.closest?.('[data-form-selectable="true"]'),
+        );
+        if (!isRoot && !isSelectable) return;
+        const textInput = Array.from(
+          root.querySelectorAll<HTMLElement>('[data-form-text-input="true"]'),
+        ).find((element) => !(element as HTMLInputElement).disabled);
+        if (!textInput) return;
+        event.preventDefault();
+        event.stopPropagation();
+        textInput.focus({ preventScroll: true });
+        return;
+      }
+
+      if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+      const code =
+        event.code ||
+        (/^[1-9]$/.test(event.key) ? `Digit${event.key}` : '');
+      const digitMatch = /^(?:Digit|Numpad)([1-9])$/.exec(code);
+      if (!digitMatch) return;
+      if (busy) return;
+      if (isEditableElement(event.target)) return;
+      const number = Number(digitMatch[1]);
+      const target = digitTargets.find((item) => item.number === number);
+      if (!target) return;
+      const field = visibleFields.find((item) => item.key === target.fieldKey);
+      if (!field) return;
+
+      event.preventDefault();
+      event.stopPropagation();
+      if (target.type === 'string-option') {
+        updateValue(field.key, target.optionValue);
+      } else if (target.type === 'multiselect-option') {
+        toggleMultiselectOption(field, target.optionValue);
+      } else {
+        updateValue(field.key, draft[field.key] !== true);
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown, true);
+    return () => window.removeEventListener('keydown', handleKeyDown, true);
+  }, [busy, digitTargets, draft, form, onSubmit, visibleFields]);
 
   return (
-    <div className="shrink-0 border-t border-black/40 bg-[#2b2d30] px-4 py-3">
-      <div className={`mx-auto w-full ${fullWidth ? 'max-w-none' : 'max-w-3xl'}`}>
+    <div
+      className={
+        docked
+          ? 'flex h-full min-h-0 flex-col border-t border-black/40 bg-[#2b2d30] px-4 py-3'
+          : 'shrink-0 border-t border-black/40 bg-[#2b2d30] px-4 py-3'
+      }
+    >
+      <div
+        className={`mx-auto w-full ${
+          docked ? 'flex h-full min-h-0 flex-col' : ''
+        } ${fullWidth ? 'max-w-none' : 'max-w-3xl'}`}
+      >
         <div
           ref={panelRef}
+          tabIndex={-1}
           role="region"
           aria-label="Вопрос OpenCode harness"
-          className="overflow-hidden rounded-xl border border-slate-700/80 bg-[#25272b] shadow-lg shadow-black/20"
+          className={`overflow-hidden rounded-xl border border-slate-700/80 bg-[#25272b] shadow-lg shadow-black/20 outline-none ${
+            docked ? 'flex h-full min-h-0 flex-col' : ''
+          }`}
         >
-          <form onSubmit={handleSubmit}>
-            <div className="flex items-start gap-3 border-b border-slate-700/70 px-3.5 py-3">
+          <form
+            onSubmit={handleSubmit}
+            className={docked ? 'flex h-full min-h-0 flex-col' : undefined}
+          >
+            <div className="flex shrink-0 items-start gap-3 border-b border-slate-700/70 px-3.5 py-3">
               <div className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-blue-600/20 text-blue-400">
                 <MessageCircleQuestion size={16} />
               </div>
@@ -357,7 +538,13 @@ export function SessionFormPanel({
               </div>
             </div>
 
-            <div className="max-h-[42vh] space-y-4 overflow-y-auto px-3.5 py-3">
+            <div
+              className={
+                docked
+                  ? 'min-h-0 flex-1 space-y-4 overflow-y-auto px-3.5 py-3'
+                  : 'max-h-[42vh] space-y-4 overflow-y-auto px-3.5 py-3'
+              }
+            >
               {visibleFields.length === 0 && (
                 <div className="text-sm text-slate-400">
                   У вопроса нет полей для ответа. Можно продолжить выполнение.
@@ -374,6 +561,7 @@ export function SessionFormPanel({
                   (item) => !options.some((option) => option.value === item),
                 );
                 const customInput = customInputs[field.key] ?? '';
+                const fieldToggleNumber = toggleNumber(field.key);
 
                 return (
                   <div key={field.key} className="space-y-1.5">
@@ -391,8 +579,12 @@ export function SessionFormPanel({
 
                     {field.type === 'boolean' && (
                       <label className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-slate-700 bg-[#1e1f22] px-3 py-2 text-sm text-slate-200 transition hover:border-slate-600">
+                        {fieldToggleNumber !== undefined && (
+                          <DigitBadge number={fieldToggleNumber} />
+                        )}
                         <input
                           type="checkbox"
+                          data-form-selectable="true"
                           checked={value === true}
                           onChange={(event) => updateValue(field.key, event.target.checked)}
                           className="mt-0.5 h-4 w-4 shrink-0 accent-blue-500"
@@ -415,8 +607,12 @@ export function SessionFormPanel({
                           </a>
                         )}
                         <label className="flex cursor-pointer items-start gap-2.5 text-sm text-slate-200">
+                          {fieldToggleNumber !== undefined && (
+                            <DigitBadge number={fieldToggleNumber} />
+                          )}
                           <input
                             type="checkbox"
+                            data-form-selectable="true"
                             checked={value === true}
                             onChange={(event) => updateValue(field.key, event.target.checked)}
                             className="mt-0.5 h-4 w-4 shrink-0 accent-blue-500"
@@ -429,6 +625,7 @@ export function SessionFormPanel({
                     {field.type === 'number' || field.type === 'integer' ? (
                       <input
                         type="number"
+                        data-form-text-input="true"
                         value={stringValue}
                         min={field.minimum}
                         max={field.maximum}
@@ -444,10 +641,12 @@ export function SessionFormPanel({
                           <div className="flex flex-col gap-1.5">
                             {options.map((option) => {
                               const selected = stringValue === option.value;
+                              const number = optionNumber(field.key, option.value);
                               return (
                                 <button
                                   key={option.value}
                                   type="button"
+                                  data-form-selectable="true"
                                   disabled={busy}
                                   onClick={() => updateValue(field.key, option.value)}
                                   className={`flex w-full items-start gap-2.5 rounded-lg border px-3 py-2 text-left text-sm transition disabled:cursor-default disabled:opacity-60 ${
@@ -456,6 +655,7 @@ export function SessionFormPanel({
                                       : 'border-slate-700 bg-[#1e1f22] text-slate-300 hover:border-slate-600 hover:bg-[#25272b]'
                                   }`}
                                 >
+                                  {number !== undefined && <DigitBadge number={number} />}
                                   <span
                                     className={`mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full border ${
                                       selected
@@ -483,6 +683,7 @@ export function SessionFormPanel({
                         {(options.length === 0 || field.custom) && (
                           <input
                             type="text"
+                            data-form-text-input="true"
                             value={stringValue}
                             placeholder={
                               options.length > 0
@@ -501,10 +702,12 @@ export function SessionFormPanel({
                           <div className="flex flex-col gap-1.5">
                             {options.map((option) => {
                               const selected = selectedValues.includes(option.value);
+                              const number = optionNumber(field.key, option.value);
                               return (
                                 <button
                                   key={option.value}
                                   type="button"
+                                  data-form-selectable="true"
                                   disabled={busy}
                                   onClick={() => toggleMultiselectOption(field, option.value)}
                                   className={`flex w-full items-start gap-2.5 rounded-lg border px-3 py-2 text-left text-sm transition disabled:cursor-default disabled:opacity-60 ${
@@ -513,6 +716,7 @@ export function SessionFormPanel({
                                       : 'border-slate-700 bg-[#1e1f22] text-slate-300 hover:border-slate-600 hover:bg-[#25272b]'
                                   }`}
                                 >
+                                  {number !== undefined && <DigitBadge number={number} />}
                                   <span
                                     className={`mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded border ${
                                       selected
@@ -550,6 +754,7 @@ export function SessionFormPanel({
                           <div className="flex items-center gap-2">
                             <input
                               type="text"
+                              data-form-text-input="true"
                               value={customInput}
                               placeholder="Свой вариант ответа…"
                               disabled={busy}
@@ -614,7 +819,7 @@ export function SessionFormPanel({
               )}
             </div>
 
-            <div className="flex items-center justify-between gap-3 border-t border-slate-700/70 bg-[#2b2d30] px-3.5 py-2.5">
+            <div className="flex shrink-0 items-center justify-between gap-3 border-t border-slate-700/70 bg-[#2b2d30] px-3.5 py-2.5">
               <button
                 type="button"
                 disabled={busy}
@@ -631,6 +836,8 @@ export function SessionFormPanel({
               <button
                 type="submit"
                 disabled={busy}
+                title="Ответить (Ctrl+Enter)"
+                aria-label="Ответить (Ctrl+Enter)"
                 className="inline-flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white shadow-md shadow-blue-900/30 transition hover:bg-blue-500 disabled:cursor-default disabled:bg-slate-600 disabled:shadow-none"
               >
                 {submitting ? (
@@ -638,7 +845,7 @@ export function SessionFormPanel({
                 ) : (
                   <Send size={15} />
                 )}
-                {submitting ? 'Отправка…' : 'Ответить'}
+                {submitting ? 'Отправка…' : 'Ответить (Ctrl+Enter)'}
               </button>
             </div>
           </form>

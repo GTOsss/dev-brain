@@ -13,6 +13,7 @@ import type {
   OpencodeForm,
   OpencodeFormAnswer,
   Session,
+  SessionPermission,
 } from '@/shared/types';
 
 let socket: Socket | null = null;
@@ -106,6 +107,20 @@ function ensureActionSegment(
   return [...timeline, { type: 'action', actionId }];
 }
 
+function actionCommentKey(messageId: string, actionId: string): string {
+  return `${messageId}:${actionId}`;
+}
+
+function omitActionCommentStreaming(
+  streaming: Record<string, string>,
+  key: string,
+): Record<string, string> {
+  if (!(key in streaming)) return streaming;
+  const next = { ...streaming };
+  delete next[key];
+  return next;
+}
+
 function attachActionComment(
   messages: Message[],
   payload: { messageId: string; actionId: string; comment: MessageActionComment },
@@ -134,6 +149,7 @@ const EMPTY_LIVE = {
   liveTimeline: [] as MessageTimelineSegment[],
   forms: [] as OpencodeForm[],
   formError: null as { formId: string | null; message: string } | null,
+  permissions: [] as SessionPermission[],
 };
 
 function emitWithAck<T>(
@@ -187,6 +203,8 @@ interface SessionsState {
   liveTimeline: MessageTimelineSegment[];
   forms: OpencodeForm[];
   formError: { formId: string | null; message: string } | null;
+  permissions: SessionPermission[];
+  actionCommentStreaming: Record<string, string>;
   connected: boolean;
   connect: (token: string) => void;
   disconnect: () => void;
@@ -199,8 +217,14 @@ interface SessionsState {
   requestActionComment: (messageId: string, actionId: string) => Promise<MessageActionComment>;
   replyForm: (formId: string, answer: OpencodeFormAnswer) => Promise<void>;
   cancelForm: (formId: string, message?: string) => Promise<void>;
+  replyPermission: (
+    requestId: string,
+    decision: 'once' | 'reject',
+    message?: string,
+  ) => Promise<void>;
   setHarness: (enabled: boolean) => Promise<void>;
   setHarnessPreset: (presetId: string) => Promise<void>;
+  setSafeMode: (enabled: boolean) => Promise<void>;
   reset: () => void;
 }
 
@@ -222,6 +246,8 @@ export const useSessionsStore = create<SessionsState>((set, get) => ({
   liveTimeline: [],
   forms: [],
   formError: null,
+  permissions: [],
+  actionCommentStreaming: {},
   connected: false,
 
   connect: (token) => {
@@ -263,6 +289,7 @@ export const useSessionsStore = create<SessionsState>((set, get) => ({
         connected: false,
         pending: false,
         ...EMPTY_LIVE,
+        actionCommentStreaming: {},
         error: CONNECTION_LOST_ERROR,
       });
     });
@@ -284,6 +311,7 @@ export const useSessionsStore = create<SessionsState>((set, get) => ({
         liveActions?: MessageAction[];
         liveTimeline?: MessageTimelineSegment[];
         liveForms?: OpencodeForm[];
+        livePermissions?: SessionPermission[];
       }) => {
         if (payload.sessionId !== get().activeSessionId) return;
         set((state) => {
@@ -310,6 +338,9 @@ export const useSessionsStore = create<SessionsState>((set, get) => ({
             ...(Array.isArray(payload.liveActions) ? { liveActions: payload.liveActions } : {}),
             ...(Array.isArray(payload.liveTimeline) ? { liveTimeline: payload.liveTimeline } : {}),
             ...(Array.isArray(payload.liveForms) ? { forms: payload.liveForms } : {}),
+            ...(Array.isArray(payload.livePermissions)
+              ? { permissions: payload.livePermissions }
+              : {}),
           };
         });
       },
@@ -366,6 +397,81 @@ export const useSessionsStore = create<SessionsState>((set, get) => ({
       (payload: { sessionId: string; formId: string | null; message: string }) => {
         if (payload.sessionId !== get().activeSessionId) return;
         set({ formError: { formId: payload.formId, message: payload.message } });
+      },
+    );
+
+    currentSocket.on(
+      'permission:request',
+      (payload: { sessionId: string; permission: SessionPermission }) => {
+        if (payload.sessionId !== get().activeSessionId) return;
+        set((state) => {
+          if (state.permissions.some((item) => item.request.id === payload.permission.request.id)) {
+            return { pending: true };
+          }
+          return {
+            permissions: [...state.permissions, payload.permission],
+            pending: true,
+          };
+        });
+      },
+    );
+
+    currentSocket.on(
+      'permission:settled',
+      (payload: { sessionId: string; requestId: string }) => {
+        if (payload.sessionId !== get().activeSessionId) return;
+        set((state) => ({
+          permissions: state.permissions.filter(
+            (item) => item.request.id !== payload.requestId,
+          ),
+        }));
+      },
+    );
+
+    currentSocket.on(
+      'permission:hint:delta',
+      (payload: { sessionId: string; requestId: string; delta: string }) => {
+        if (payload.sessionId !== get().activeSessionId || !payload.delta) return;
+        set((state) => ({
+          permissions: state.permissions.map((item) =>
+            item.request.id === payload.requestId
+              ? {
+                  ...item,
+                  hint: (item.hint ?? '') + payload.delta,
+                  hintLoading: true,
+                  hintError: null,
+                }
+              : item,
+          ),
+        }));
+      },
+    );
+
+    currentSocket.on(
+      'permission:hint',
+      (payload: { sessionId: string; requestId: string; hint: string }) => {
+        if (payload.sessionId !== get().activeSessionId) return;
+        set((state) => ({
+          permissions: state.permissions.map((item) =>
+            item.request.id === payload.requestId
+              ? { ...item, hint: payload.hint, hintLoading: false, hintError: null }
+              : item,
+          ),
+        }));
+      },
+    );
+
+    currentSocket.on(
+      'permission:hint:error',
+      (payload: { sessionId: string; requestId: string; message: string }) => {
+        if (payload.sessionId !== get().activeSessionId) return;
+        set((state) => ({
+          permissions: state.permissions.map((item) =>
+            item.request.id === payload.requestId
+              ? { ...item, hintLoading: false, hintError: payload.message }
+              : item,
+          ),
+        }));
       },
     );
 
@@ -444,6 +550,40 @@ export const useSessionsStore = create<SessionsState>((set, get) => ({
     );
 
     currentSocket.on(
+      'action:comment:delta',
+      (payload: {
+        sessionId: string;
+        messageId: string;
+        actionId: string;
+        delta: string;
+      }) => {
+        if (payload.sessionId !== get().activeSessionId) return;
+        if (!payload.delta) return;
+        const key = actionCommentKey(payload.messageId, payload.actionId);
+        set((state) => ({
+          actionCommentStreaming: {
+            ...state.actionCommentStreaming,
+            [key]: (state.actionCommentStreaming[key] ?? '') + payload.delta,
+          },
+        }));
+      },
+    );
+
+    currentSocket.on(
+      'action:comment:error',
+      (payload: { sessionId: string; messageId: string; actionId: string }) => {
+        if (payload.sessionId !== get().activeSessionId) return;
+        const key = actionCommentKey(payload.messageId, payload.actionId);
+        set((state) => ({
+          actionCommentStreaming: omitActionCommentStreaming(
+            state.actionCommentStreaming,
+            key,
+          ),
+        }));
+      },
+    );
+
+    currentSocket.on(
       'action:comment',
       (payload: {
         sessionId: string;
@@ -452,8 +592,13 @@ export const useSessionsStore = create<SessionsState>((set, get) => ({
         comment: MessageActionComment;
       }) => {
         if (payload.sessionId !== get().activeSessionId) return;
+        const key = actionCommentKey(payload.messageId, payload.actionId);
         set((state) => ({
           messages: attachActionComment(state.messages, payload),
+          actionCommentStreaming: omitActionCommentStreaming(
+            state.actionCommentStreaming,
+            key,
+          ),
         }));
       },
     );
@@ -484,6 +629,7 @@ export const useSessionsStore = create<SessionsState>((set, get) => ({
       connected: false,
       pending: false,
       ...EMPTY_LIVE,
+      actionCommentStreaming: {},
     });
   },
 
@@ -509,6 +655,7 @@ export const useSessionsStore = create<SessionsState>((set, get) => ({
       error: null,
       pending: false,
       ...EMPTY_LIVE,
+      actionCommentStreaming: {},
     });
     try {
       const sessions = await api<Session[]>(`/sessions?projectId=${encodeURIComponent(projectId)}`);
@@ -547,6 +694,7 @@ export const useSessionsStore = create<SessionsState>((set, get) => ({
         messagesLoading: false,
         pending: false,
         ...EMPTY_LIVE,
+        actionCommentStreaming: {},
       }));
       if (socket?.connected) socket.emit('session:join', { sessionId: session.id });
     } catch (error) {
@@ -567,7 +715,15 @@ export const useSessionsStore = create<SessionsState>((set, get) => ({
       set({
         sessions: rest,
         activeSessionId: nextActive,
-        ...(wasActive ? { messages: [], messagesLoading: false, pending: false, ...EMPTY_LIVE } : {}),
+        ...(wasActive
+          ? {
+              messages: [],
+              messagesLoading: false,
+              pending: false,
+              ...EMPTY_LIVE,
+              actionCommentStreaming: {},
+            }
+          : {}),
       });
       if (wasActive && nextActive) void get().select(nextActive);
     } catch (error) {
@@ -588,6 +744,7 @@ export const useSessionsStore = create<SessionsState>((set, get) => ({
       error: null,
       pending: false,
       ...EMPTY_LIVE,
+      actionCommentStreaming: {},
     });
     if (socket?.connected) socket.emit('session:join', { sessionId: id });
     try {
@@ -626,25 +783,48 @@ export const useSessionsStore = create<SessionsState>((set, get) => ({
   requestActionComment: async (messageId, actionId) => {
     const sessionId = get().activeSessionId;
     if (!sessionId) throw new Error('Сессия не выбрана');
-    const response = await api<{
-      sessionId: string;
-      messageId: string;
-      actionId: string;
-      comment: MessageActionComment;
-    }>(
-      `/sessions/${sessionId}/messages/${messageId}/actions/${encodeURIComponent(actionId)}/comment`,
-      { method: 'POST' },
-    );
-    if (get().activeSessionId === sessionId) {
-      set((state) => ({
-        messages: attachActionComment(state.messages, {
-          messageId,
-          actionId,
-          comment: response.comment,
-        }),
-      }));
+    const key = actionCommentKey(messageId, actionId);
+    set((state) => ({
+      actionCommentStreaming: omitActionCommentStreaming(
+        state.actionCommentStreaming,
+        key,
+      ),
+    }));
+    try {
+      const response = await api<{
+        sessionId: string;
+        messageId: string;
+        actionId: string;
+        comment: MessageActionComment;
+      }>(
+        `/sessions/${sessionId}/messages/${messageId}/actions/${encodeURIComponent(actionId)}/comment`,
+        { method: 'POST' },
+      );
+      if (get().activeSessionId === sessionId) {
+        set((state) => ({
+          messages: attachActionComment(state.messages, {
+            messageId,
+            actionId,
+            comment: response.comment,
+          }),
+          actionCommentStreaming: omitActionCommentStreaming(
+            state.actionCommentStreaming,
+            key,
+          ),
+        }));
+      }
+      return response.comment;
+    } catch (error) {
+      if (get().activeSessionId === sessionId) {
+        set((state) => ({
+          actionCommentStreaming: omitActionCommentStreaming(
+            state.actionCommentStreaming,
+            key,
+          ),
+        }));
+      }
+      throw error;
     }
-    return response.comment;
   },
 
   replyForm: async (formId, answer) => {
@@ -685,6 +865,18 @@ export const useSessionsStore = create<SessionsState>((set, get) => ({
     }
   },
 
+  replyPermission: async (requestId, decision, message) => {
+    const sessionId = get().activeSessionId;
+    const currentSocket = socket;
+    if (!sessionId || !currentSocket) throw new Error(CONNECTION_LOST_ERROR);
+    await emitWithAck(currentSocket, 'session:permission-reply', {
+      sessionId,
+      requestId,
+      decision,
+      ...(message ? { message } : {}),
+    });
+  },
+
   setHarness: async (enabled) => {
     const sessionId = get().activeSessionId;
     if (!sessionId) return;
@@ -721,6 +913,26 @@ export const useSessionsStore = create<SessionsState>((set, get) => ({
     }
   },
 
+  setSafeMode: async (enabled) => {
+    const sessionId = get().activeSessionId;
+    if (!sessionId) return;
+    try {
+      const updated = await api<Session>(`/sessions/${sessionId}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ safeMode: enabled }),
+      });
+      set((state) => ({
+        sessions: state.sessions.map((session) =>
+          session.id === sessionId ? { ...session, ...updated } : session,
+        ),
+      }));
+    } catch (error) {
+      set({
+        error: error instanceof Error ? error.message : 'Не удалось переключить безопасный режим',
+      });
+    }
+  },
+
   reset: () => {
     const previous = get().activeSessionId;
     if (previous) socket?.emit('session:leave', { sessionId: previous });
@@ -734,6 +946,7 @@ export const useSessionsStore = create<SessionsState>((set, get) => ({
       error: null,
       pending: false,
       ...EMPTY_LIVE,
+      actionCommentStreaming: {},
     });
   },
 }));

@@ -262,6 +262,27 @@ export function SessionMessageList({
   const lastSessionRef = useRef<string | null>(null);
   const autoScroll = useWorkspaceStore((s) => s.autoScroll);
   const fullWidth = useWorkspaceStore((s) => s.fullWidth);
+  // Комментарий к действию (подсказка) не должен запускать автоскролл чата:
+  // зависимости от сообщений и liveActions сворачиваем к значимым для ленты полям.
+  const liveActionsScrollKey = liveActions
+    .map(
+      (action) =>
+        `${action.id}:${action.status}:${action.title ?? ''}:${(action.output ?? '').length}:${(action.error ?? '').length}`,
+    )
+    .join('|');
+  const messagesScrollKey = messages
+    .map(
+      (message) =>
+        `${message.id}:${message.content.length}:${message.meta?.timeline?.length ?? 0}:${(message.meta?.reasoning ?? '').length}:${
+          (message.actions ?? [])
+            .map(
+              (action) =>
+                `${action.id}:${action.status}:${(action.output ?? '').length}:${(action.error ?? '').length}`,
+            )
+            .join(',')
+        }`,
+    )
+    .join('|');
 
   // WebStorm Expand All / Collapse All для действий harness открытой AI-сессии:
   // Ctrl+Shift+= / Ctrl+Shift+Numpad+ раскрывает все действия,
@@ -291,11 +312,11 @@ export function SessionMessageList({
   }, [
     autoScroll,
     sessionId,
-    messages,
+    messagesScrollKey,
     streaming,
     reasoningStreaming,
     liveStatus,
-    liveActions,
+    liveActionsScrollKey,
     liveTimeline,
     pending,
     error,

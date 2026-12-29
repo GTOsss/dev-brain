@@ -379,12 +379,6 @@ export function AiSessionsPanel() {
         </div>
       )}
 
-      <div className="shrink-0 border-t border-black/30 px-3 py-2 text-[11px] leading-relaxed text-slate-500">
-        <div>↑/↓, PageUp/PageDown — выбор, Enter — открыть, Esc — поиск</div>
-        <div className="mt-1">
-          Сессии запускаются через OpenCode harness в корне открытого проекта.
-        </div>
-      </div>
     </div>
   );
 }

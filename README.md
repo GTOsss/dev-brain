@@ -7,7 +7,7 @@
 - **server** — NestJS, TypeScript, TypeORM, PostgreSQL, Socket.IO
 - **web** — React, TypeScript, Vite, Zustand, Tailwind CSS, React Router
 - **web/src-tauri** — Tauri desktop-оболочка для UI (без переноса логики бэкенда)
-- **infra** — docker-compose.yml (PostgreSQL)
+- **infra** — docker-compose.yml (PostgreSQL и Alpine-полигон `playground` для испытаний безопасного режима)
 
 ## Быстрый старт
 
@@ -83,7 +83,7 @@ npm run prod           # Postgres в Docker + сборка + NestJS API :3001 + 
 
 ```
 ai-ide/
-├── docker-compose.yml        # PostgreSQL для разработки
+├── docker-compose.yml        # PostgreSQL и Alpine-полигон для разработки
 ├── data/harness-presets.json # Пресеты моделей harness
 ├── scripts/wait-for-api.mjs  # Ожидание готовности API перед стартом WebUI
 ├── server/                   # NestJS API (модульная структура по фичам)

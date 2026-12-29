@@ -88,6 +88,9 @@ export class SessionsService {
       // Запоминаем выбор пользователя, чтобы новые сессии открывались с тем же harness.
       await this.users.update({ id: ownerId }, { harnessEnabled: dto.harnessEnabled });
     }
+    if (dto.safeMode !== undefined) {
+      session.safeMode = dto.safeMode;
+    }
     if (dto.harnessPresetId !== undefined) {
       const presetId =
         dto.harnessPresetId === null

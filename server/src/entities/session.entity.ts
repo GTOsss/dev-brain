@@ -43,6 +43,10 @@ export class Session {
   @Column({ name: 'harness_preset_id', type: 'varchar', nullable: true })
   harnessPresetId: string | null;
 
+  /** Безопасный режим: действия harness выполняются только после апрува пользователя. */
+  @Column({ name: 'safe_mode', default: false })
+  safeMode: boolean;
+
   @Column({ name: 'opencode_session_id', type: 'varchar', nullable: true })
   opencodeSessionId: string | null;
 

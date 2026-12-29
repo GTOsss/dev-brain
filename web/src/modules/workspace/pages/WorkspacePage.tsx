@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import {
   Check,
   FileCode2,
@@ -21,8 +21,12 @@ import { useSessionsStore } from '@/modules/sessions';
 import { SessionComposer } from '@/modules/sessions/components/SessionComposer';
 import { SessionFormPanel } from '@/modules/sessions/components/SessionFormPanel';
 import { SessionMessageList } from '@/modules/sessions/components/SessionMessageList';
+import { SessionPermissionPanel } from '@/modules/sessions/components/SessionPermissionPanel';
 import { CommitMainView } from '@/modules/git';
 import { useWorkspaceStore } from '@/modules/workspace/store';
+
+/** Единая фиксированная высота нижнего дока AI-сессии (не зависит от содержимого). */
+export const SESSION_DOCK_HEIGHT = 'clamp(360px, 46vh, 480px)';
 
 function ToolbarSwitch({
   checked,
@@ -84,12 +88,15 @@ export function WorkspacePage() {
     liveTimeline,
     forms,
     formError,
+    permissions,
     connected,
     error: sessionError,
     sendMessage,
     replyForm,
     cancelForm,
+    replyPermission,
     setHarnessPreset,
+    setSafeMode,
   } = useSessionsStore();
   const setPanel = useWorkspaceStore((s) => s.setPanel);
   const activePanel = useWorkspaceStore((s) => s.activePanel);
@@ -148,6 +155,7 @@ export function WorkspacePage() {
   const activeProject = projects.find((p) => p.id === activeProjectId) ?? null;
   const activeSession =
     sessions.find((s) => s.id === activeSessionId && s.projectId === activeProject?.id) ?? null;
+  const dockFixed = Boolean(activeSession?.safeMode);
 
   if (!activeProject) {
     return (
@@ -485,23 +493,52 @@ export function WorkspacePage() {
         </div>
       )}
 
-      {forms.length > 0 ? (
-        <SessionFormPanel
-          key={forms[0].id}
-          form={forms[0]}
-          formsCount={forms.length}
-          formError={formError}
-          onSubmit={replyForm}
-          onCancel={cancelForm}
-        />
-      ) : (
-        <SessionComposer
-          key={activeSession.id}
-          sessionId={activeSession.id}
-          disabled={pending || !connected}
-          onSend={sendMessage}
-        />
-      )}
+      <div
+        data-session-dock="true"
+        data-session-dock-fixed={dockFixed ? 'true' : undefined}
+        className={`flex shrink-0 flex-col ${
+          dockFixed ? 'min-h-0 overflow-hidden' : ''
+        }`}
+        style={
+          dockFixed
+            ? ({
+                '--session-dock-height': SESSION_DOCK_HEIGHT,
+                height: 'var(--session-dock-height)',
+              } as CSSProperties)
+            : undefined
+        }
+      >
+        {permissions.length > 0 ? (
+          <SessionPermissionPanel
+            key={permissions[0].request.id}
+            permission={permissions[0]}
+            permissionsCount={permissions.length}
+            projectPath={activeProject.path}
+            onReply={replyPermission}
+            docked={dockFixed}
+          />
+        ) : forms.length > 0 ? (
+          <SessionFormPanel
+            key={forms[0].id}
+            form={forms[0]}
+            formsCount={forms.length}
+            formError={formError}
+            onSubmit={replyForm}
+            onCancel={cancelForm}
+            docked={dockFixed}
+          />
+        ) : (
+          <SessionComposer
+            key={activeSession.id}
+            sessionId={activeSession.id}
+            disabled={pending || !connected}
+            safeMode={Boolean(activeSession.safeMode)}
+            onToggleSafeMode={() => void setSafeMode(!activeSession.safeMode)}
+            onSend={sendMessage}
+            docked={dockFixed}
+          />
+        )}
+      </div>
     </div>
   );
 }

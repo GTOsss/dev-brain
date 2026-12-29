@@ -13,6 +13,7 @@ import { Server, Socket } from 'socket.io';
 import { SessionsService } from './sessions.service';
 import { HarnessRunnerService } from '../opencode/harness-runner.service';
 import { HarnessPresetsService } from '../harness/harness-presets.service';
+import { ActionCommentsService, resolveCliAction } from '../action-comments/action-comments.service';
 import { MessageRole } from '../entities/message.entity';
 import { UserRole } from '../entities/user.entity';
 import { SessionRun, SessionRunStatus } from '../entities/session-run.entity';
@@ -28,6 +29,8 @@ import type {
   OpencodeEvent,
   OpencodeForm,
   OpencodeFormAnswer,
+  OpencodePendingPermission,
+  OpencodePermissionRequest,
   OpencodeTimelineSegment,
 } from '../opencode/opencode.types';
 
@@ -47,6 +50,8 @@ interface LiveSessionState {
   actions: OpencodeAction[];
   timeline: OpencodeTimelineSegment[];
   forms: OpencodeForm[];
+  /** Запросы действий, ожидающие подтверждения пользователя в безопасном режиме. */
+  permissions: OpencodePendingPermission[];
   /** Ответ на вопрос, который нужно зафиксировать в истории перед продолжением ответа. */
   pendingFormAnswer: PendingFormAnswer | null;
   /** Последнее сохранённое промежуточное сообщение (на случай пустого продолжения). */
@@ -65,6 +70,8 @@ const LOST_RUN_ERROR =
   'Не удалось синхронизировать запуск harness: данные прогона потеряны или не были созданы. Попробуйте отправить сообщение ещё раз.';
 const WORKER_LOST_ERROR =
   'Не удалось синхронизировать запуск harness: процесс OpenCode завершился, не сохранив результат. Попробуйте отправить сообщение ещё раз.';
+const SAFE_MODE_REJECT_MESSAGE =
+  'Пользователь отклонил это действие в безопасном режиме. Не повторяй его без указаний пользователя. Спроси пользователя через форму вопроса (инструмент question), почему он отклонил действие и как следует действовать дальше, и учти его ответ.';
 
 function createLiveState(): LiveSessionState {
   return {
@@ -74,6 +81,7 @@ function createLiveState(): LiveSessionState {
     actions: [],
     timeline: [],
     forms: [],
+    permissions: [],
     pendingFormAnswer: null,
     lastCommittedMessageId: null,
   };
@@ -184,6 +192,7 @@ export class SessionsGateway implements OnGatewayConnection, OnModuleInit {
     private readonly sessions: SessionsService,
     private readonly harnessRuns: HarnessRunnerService,
     private readonly harnessPresets: HarnessPresetsService,
+    private readonly actionComments: ActionCommentsService,
   ) {}
 
   async onModuleInit() {
@@ -281,6 +290,7 @@ export class SessionsGateway implements OnGatewayConnection, OnModuleInit {
               liveActions: live.actions,
               liveTimeline: live.timeline,
               liveForms: live.forms,
+              livePermissions: live.permissions,
             }
           : {}),
       });
@@ -362,6 +372,55 @@ export class SessionsGateway implements OnGatewayConnection, OnModuleInit {
           ? body.message.trim()
           : undefined;
       await this.harnessRuns.cancelForm(body.sessionId, body.formId, message);
+      return { ok: true };
+    } catch (error) {
+      return { ok: false, error: errorMessage(error) };
+    }
+  }
+
+  @SubscribeMessage('session:permission-reply')
+  async onPermissionReply(
+    @ConnectedSocket() client: AuthenticatedSocket,
+    @MessageBody()
+    body: {
+      sessionId: string;
+      requestId: string;
+      decision?: 'once' | 'reject';
+      message?: string;
+    },
+  ): Promise<{ ok: boolean; error?: string }> {
+    const user = client.data.user;
+    if (!user || !body?.sessionId || !body?.requestId) {
+      return { ok: false, error: 'Некорректный запрос' };
+    }
+    if (body.decision !== 'once' && body.decision !== 'reject') {
+      return { ok: false, error: 'Некорректное решение' };
+    }
+    try {
+      await this.sessions.findOwned(user.id, body.sessionId);
+    } catch {
+      return { ok: false, error: 'Сессия не найдена или нет доступа' };
+    }
+    const live = this.liveSessions.get(body.sessionId);
+    if (!this.activeSessions.has(body.sessionId) || !live) {
+      return { ok: false, error: 'В сессии нет активного выполнения' };
+    }
+    if (!live.permissions.some((item) => item.request.id === body.requestId)) {
+      return { ok: false, error: 'Запрос подтверждения уже закрыт или не найден' };
+    }
+    const decision = body.decision;
+    const message =
+      decision === 'reject'
+        ? (typeof body.message === 'string' && body.message.trim()) ||
+          SAFE_MODE_REJECT_MESSAGE
+        : undefined;
+    try {
+      await this.harnessRuns.replyPermission(
+        body.sessionId,
+        body.requestId,
+        decision,
+        message,
+      );
       return { ok: true };
     } catch (error) {
       return { ok: false, error: errorMessage(error) };
@@ -469,6 +528,7 @@ export class SessionsGateway implements OnGatewayConnection, OnModuleInit {
           prompt: opencodePrompt,
           opencodeSessionId: session.opencodeSessionId,
           model: model ?? null,
+          safeMode: session.safeMode === true,
         });
         await this.consumeRun(job, live);
       } catch (error) {
@@ -741,6 +801,180 @@ export class SessionsGateway implements OnGatewayConnection, OnModuleInit {
     }
   }
 
+  private addPendingPermission(
+    sessionId: string,
+    live: LiveSessionState,
+    request: OpencodePermissionRequest,
+  ): void {
+    if (!request?.id || live.permissions.some((item) => item.request.id === request.id)) {
+      return;
+    }
+    const sourceId = request.source?.id;
+    const matchedAction =
+      (sourceId
+        ? live.actions.find(
+            (item) => item.id === sourceId || item.callId === sourceId,
+          )
+        : undefined) ?? null;
+    const action =
+      matchedAction ??
+      (request.action === 'shell' && request.resources.length > 0
+        ? {
+            id: sourceId ?? request.id,
+            tool: 'shell',
+            status: 'running',
+            input: { command: request.resources.join('\n') },
+          }
+        : null);
+    const existingHint = action?.comment?.text ?? '';
+    let needsHint = false;
+    if (!existingHint && action && resolveCliAction(action)) {
+      const commentService = this.actionComments as ActionCommentsService & {
+        isCommentingEnabled?: (candidate: OpencodeAction) => boolean;
+      };
+      needsHint =
+        typeof commentService.isCommentingEnabled === 'function'
+          ? commentService.isCommentingEnabled(action)
+          : true;
+    }
+    const pending: OpencodePendingPermission = {
+      request,
+      action,
+      hint: existingHint,
+      hintLoading: needsHint,
+      hintError: null,
+    };
+    live.permissions.push(pending);
+    this.emitToRoom(`session:${sessionId}`, 'permission:request', {
+      sessionId,
+      permission: pending,
+    });
+    if (needsHint) {
+      void this.generatePermissionHint(sessionId, live, request.id);
+    }
+  }
+
+  private async generatePermissionHint(
+    sessionId: string,
+    live: LiveSessionState,
+    requestId: string,
+  ): Promise<void> {
+    const findPending = () =>
+      live.permissions.find((item) => item.request.id === requestId) ?? null;
+    const pending = findPending();
+    if (!pending?.action) return;
+    const action = pending.action;
+    const room = `session:${sessionId}`;
+
+    try {
+      const session = await this.sessions.findById(sessionId).catch(() => null);
+      const preset = this.harnessPresets.findPreset(session?.harnessPresetId) ?? null;
+      const defaultModel = await this.harnessPresets.resolveModel(preset);
+      const comment = await this.actionComments.commentAction(action, {
+        defaultModel,
+        onDelta: (delta) => {
+          const current = findPending();
+          if (!current) return;
+          current.hint += delta;
+          this.emitToRoom(room, 'permission:hint:delta', {
+            sessionId,
+            requestId,
+            delta,
+          });
+        },
+      });
+
+      // Обновляем действие в live.actions иммутабельно, чтобы комментарий
+      // попал в сохраняемое сообщение ассистента.
+      const actionIndex = live.actions.findIndex((item) => item.id === action.id);
+      let updatedAction: OpencodeAction = { ...action, comment };
+      if (actionIndex !== -1) {
+        const existing = live.actions[actionIndex];
+        updatedAction = { ...existing, comment };
+        live.actions = live.actions.map((item, index) =>
+          index === actionIndex ? updatedAction : item,
+        );
+        this.emitToRoom(room, 'tool:event', {
+          sessionId,
+          type: 'tool',
+          content: updatedAction.title || updatedAction.tool || 'action',
+          action: updatedAction,
+        });
+      }
+
+      const current = findPending();
+      if (current) {
+        current.hint = comment.text;
+        current.hintLoading = false;
+        current.hintError = null;
+        current.action = updatedAction;
+        this.emitToRoom(room, 'permission:hint', {
+          sessionId,
+          requestId,
+          hint: comment.text,
+        });
+      }
+
+      // Если действие уже принадлежит сохранённому сообщению (например,
+      // префиксу, сохранённому на вопросе), сохраняем комментарий сразу.
+      await this.persistActionCommentInSavedMessage(
+        session,
+        sessionId,
+        action.id,
+        comment,
+      );
+    } catch (error) {
+      const current = findPending();
+      if (!current) {
+        this.logger.warn(
+          `Не удалось получить подсказку для закрытого запроса ${requestId} сессии ${sessionId}: ${errorMessage(error)}`,
+        );
+        return;
+      }
+      current.hintLoading = false;
+      current.hintError = errorMessage(error);
+      this.emitToRoom(room, 'permission:hint:error', {
+        sessionId,
+        requestId,
+        message: current.hintError,
+      });
+    }
+  }
+
+  private async persistActionCommentInSavedMessage(
+    session: { ownerId: string } | null,
+    sessionId: string,
+    actionId: string,
+    comment: OpencodeActionComment,
+  ): Promise<void> {
+    if (!session?.ownerId) return;
+    try {
+      const messages = await this.sessions.getMessages(session.ownerId, sessionId);
+      const savedMessage = [...messages]
+        .reverse()
+        .find((message) =>
+          (message.actions ?? []).some((action) => action.id === actionId),
+        );
+      if (!savedMessage) return;
+      const saved = await this.sessions.setActionComment(
+        session.ownerId,
+        sessionId,
+        savedMessage.id,
+        actionId,
+        comment,
+      );
+      this.broadcastActionComment(sessionId, {
+        messageId: savedMessage.id,
+        actionId,
+        comment: saved,
+      });
+    } catch (error) {
+      this.logger.warn(
+        `Не удалось сохранить комментарий к действию ${actionId} в истории сессии ${sessionId}: ${errorMessage(error)}`,
+      );
+    }
+  }
+
   private async applyLiveEvent(
     sessionId: string,
     live: LiveSessionState,
@@ -785,17 +1019,22 @@ export class SessionsGateway implements OnGatewayConnection, OnModuleInit {
       });
     } else if (event.type === 'tool') {
       const index = live.actions.findIndex((action) => action.id === event.action.id);
+      let nextAction = event.action;
       if (index === -1) {
-        live.actions.push(event.action);
+        live.actions.push(nextAction);
         live.timeline.push({ type: 'action', actionId: event.action.id });
       } else {
-        live.actions[index] = event.action;
+        const existing = live.actions[index];
+        if (existing?.comment?.text && !event.action.comment?.text) {
+          nextAction = { ...event.action, comment: existing.comment };
+        }
+        live.actions[index] = nextAction;
       }
       this.emitToRoom(room, 'tool:event', {
         sessionId,
         type: 'tool',
         content: event.content,
-        action: event.action,
+        action: nextAction,
       });
       if (
         live.pendingFormAnswer &&
@@ -834,6 +1073,19 @@ export class SessionsGateway implements OnGatewayConnection, OnModuleInit {
         sessionId,
         formId: event.formId,
         message: event.content,
+      });
+    } else if (event.type === 'permission') {
+      this.addPendingPermission(sessionId, live, event.permission);
+    } else if (event.type === 'permissionSettled') {
+      const index = live.permissions.findIndex(
+        (item) => item.request.id === event.requestId,
+      );
+      if (index === -1) return;
+      live.permissions.splice(index, 1);
+      this.emitToRoom(room, 'permission:settled', {
+        sessionId,
+        requestId: event.requestId,
+        ...(event.decision ? { decision: event.decision } : {}),
       });
     } else if (event.type === 'error') {
       this.emitToRoom(room, 'tool:event', {
@@ -968,6 +1220,26 @@ export class SessionsGateway implements OnGatewayConnection, OnModuleInit {
     payload: { messageId: string; actionId: string; comment: OpencodeActionComment },
   ) {
     this.emitToRoom(`session:${sessionId}`, 'action:comment', {
+      sessionId,
+      ...payload,
+    });
+  }
+
+  broadcastActionCommentDelta(
+    sessionId: string,
+    payload: { messageId: string; actionId: string; delta: string },
+  ) {
+    this.emitToRoom(`session:${sessionId}`, 'action:comment:delta', {
+      sessionId,
+      ...payload,
+    });
+  }
+
+  broadcastActionCommentError(
+    sessionId: string,
+    payload: { messageId: string; actionId: string; message?: string },
+  ) {
+    this.emitToRoom(`session:${sessionId}`, 'action:comment:error', {
       sessionId,
       ...payload,
     });

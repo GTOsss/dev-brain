@@ -14,6 +14,22 @@ export function isStageToIndexShortcut(event: KeyboardEvent): boolean {
   return key === 'a' || key === 'а' || key === 'ф';
 }
 
+/**
+ * Ctrl+Shift+C (как в WebStorm) — скопировать относительный путь
+ * выбранного файла или папки.
+ *
+ * Как и для Ctrl+Alt+A, учитываем физический код клавиши: на русской
+ * раскладке KeyC даёт кириллическую «с».
+ */
+export function isCopyRelativePathShortcut(event: KeyboardEvent): boolean {
+  if (!(event.ctrlKey || event.metaKey) || !event.shiftKey || event.altKey) {
+    return false;
+  }
+  if (event.code === 'KeyC') return true;
+  const key = event.key.toLowerCase();
+  return key === 'c' || key === 'с';
+}
+
 export type FoldAllCommand = 'expand-all' | 'collapse-all';
 
 /**

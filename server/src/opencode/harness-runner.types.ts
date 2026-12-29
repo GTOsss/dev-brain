@@ -22,6 +22,8 @@ export interface HarnessJob {
   prompt: string;
   opencodeSessionId: string | null;
   model: string | null;
+  /** Безопасный режим: действия harness выполняются только после апрува пользователя. */
+  safeMode?: boolean;
   config: HarnessRunConfig;
   createdAt: number;
 }
@@ -41,11 +43,19 @@ export type HarnessControlRequest =
       type: 'form-cancel';
       formId: string;
       message?: string;
+    }
+  | {
+      id: string;
+      type: 'permission-reply';
+      requestId: string;
+      decision: 'once' | 'reject';
+      message?: string;
     };
 
 export type HarnessControlPayload =
   | Omit<Extract<HarnessControlRequest, { type: 'form-reply' }>, 'id'>
-  | Omit<Extract<HarnessControlRequest, { type: 'form-cancel' }>, 'id'>;
+  | Omit<Extract<HarnessControlRequest, { type: 'form-cancel' }>, 'id'>
+  | Omit<Extract<HarnessControlRequest, { type: 'permission-reply' }>, 'id'>;
 
 export interface HarnessLogRecord {
   seq: number;

@@ -107,25 +107,43 @@ export class SessionsController {
 
     const preset = this.harnessPresets.findPreset(session.harnessPresetId) ?? null;
     const defaultModel = await this.harnessPresets.resolveModel(preset);
-    const comment = await this.actionComments.commentAction(action, { defaultModel });
-    const saved = await this.sessions.setActionComment(
-      user.id,
-      sessionId,
-      messageId,
-      actionId,
-      comment,
-    );
-    const response: ActionCommentResponse = {
-      sessionId,
-      messageId,
-      actionId,
-      comment: saved,
-    };
-    this.gateway.broadcastActionComment(sessionId, {
-      messageId,
-      actionId,
-      comment: saved,
-    });
-    return response;
+    try {
+      const comment = await this.actionComments.commentAction(action, {
+        defaultModel,
+        onDelta: (delta) => {
+          this.gateway.broadcastActionCommentDelta(sessionId, {
+            messageId,
+            actionId,
+            delta,
+          });
+        },
+      });
+      const saved = await this.sessions.setActionComment(
+        user.id,
+        sessionId,
+        messageId,
+        actionId,
+        comment,
+      );
+      const response: ActionCommentResponse = {
+        sessionId,
+        messageId,
+        actionId,
+        comment: saved,
+      };
+      this.gateway.broadcastActionComment(sessionId, {
+        messageId,
+        actionId,
+        comment: saved,
+      });
+      return response;
+    } catch (error) {
+      this.gateway.broadcastActionCommentError(sessionId, {
+        messageId,
+        actionId,
+        message: error instanceof Error ? error.message : String(error),
+      });
+      throw error;
+    }
   }
 }
