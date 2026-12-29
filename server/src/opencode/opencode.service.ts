@@ -5,6 +5,7 @@ import { existsSync, readFileSync, statSync } from 'fs';
 import { promises as fs } from 'fs';
 import * as path from 'path';
 import { HarnessPresetsService } from '../harness/harness-presets.service';
+import { stripNullChars } from '../common/sanitize';
 import type {
   OpencodeAction,
   OpencodeEvent,
@@ -369,38 +370,40 @@ export class OpencodeService {
 
   private contentToText(content: unknown): string | undefined {
     if (content === undefined || content === null) return undefined;
-    if (typeof content === 'string') return content;
+    if (typeof content === 'string') return stripNullChars(content);
     if (Array.isArray(content)) {
       const parts = content
         .map((item) => {
-          if (typeof item === 'string') return item;
+          if (typeof item === 'string') return stripNullChars(item);
           if (item && typeof item === 'object') {
             const record = item as Record<string, unknown>;
-            if (record.type === 'text' && typeof record.text === 'string') return record.text;
+            if (record.type === 'text' && typeof record.text === 'string') {
+              return stripNullChars(record.text);
+            }
             if (record.type === 'file') {
               const name =
                 typeof record.name === 'string' && record.name ? record.name : record.uri;
-              return typeof name === 'string' ? `[файл: ${name}]` : '[файл]';
+              return typeof name === 'string' ? `[файл: ${stripNullChars(name)}]` : '[файл]';
             }
             try {
-              return JSON.stringify(item);
+              return stripNullChars(JSON.stringify(item));
             } catch {
-              return String(item);
+              return stripNullChars(String(item));
             }
           }
-          return String(item);
+          return stripNullChars(String(item));
         })
         .filter((part): part is string => Boolean(part));
       return parts.length ? parts.join('\n') : undefined;
     }
     if (typeof content === 'object') {
       try {
-        return JSON.stringify(content);
+        return stripNullChars(JSON.stringify(content));
       } catch {
-        return String(content);
+        return stripNullChars(String(content));
       }
     }
-    return String(content);
+    return stripNullChars(String(content));
   }
 
   private normalizeForm(raw: Record<string, any>): OpencodeForm | null {

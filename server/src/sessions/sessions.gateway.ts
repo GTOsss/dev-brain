@@ -659,13 +659,21 @@ export class SessionsGateway implements OnGatewayConnection, OnModuleInit {
     } catch (error) {
       // Каталог прогона не удаляем: после перезапуска сервера прогон
       // восстановится и повторит сохранение результата (идемпотентно).
+      const message = `Не удалось сохранить результат harness: ${errorMessage(error)}`;
       this.logger.error(
         `Не удалось сохранить результат прогона ${job.runId}: ${errorMessage(error)}`,
       );
+      await this.sessions
+        .finishRun(job.runId, SessionRunStatus.FAILED, message)
+        .catch((finishError) => {
+          this.logger.warn(
+            `Не удалось отметить прогон ${job.runId} как ошибочный: ${errorMessage(finishError)}`,
+          );
+        });
       this.emitToRoom(room, 'tool:event', {
         sessionId,
         type: 'error',
-        content: `Не удалось сохранить результат harness: ${errorMessage(error)}`,
+        content: message,
       });
     }
   }

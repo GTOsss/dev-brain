@@ -10,6 +10,7 @@ import { CreateSessionDto } from './dto/create-session.dto';
 import { UpdateSessionDto } from './dto/update-session.dto';
 import { HarnessPresetsService } from '../harness/harness-presets.service';
 import type { MessageMeta, OpencodeAction } from '../opencode/opencode.types';
+import { sanitizeForStorage, stripNullChars } from '../common/sanitize';
 
 @Injectable()
 export class SessionsService {
@@ -77,7 +78,7 @@ export class SessionsService {
   async update(ownerId: string, id: string, dto: UpdateSessionDto) {
     const session = await this.findOwned(ownerId, id);
 
-    if (dto.title !== undefined) session.title = dto.title.trim();
+    if (dto.title !== undefined) session.title = stripNullChars(dto.title).trim();
     if (dto.harnessEnabled !== undefined) {
       session.harnessEnabled = dto.harnessEnabled;
       // Запоминаем выбор пользователя, чтобы новые сессии открывались с тем же harness.
@@ -120,14 +121,18 @@ export class SessionsService {
       createdAt?: Date;
     },
   ) {
+    const actions = extra?.actions?.length
+      ? sanitizeForStorage(extra.actions)
+      : null;
+    const meta = extra?.meta ? sanitizeForStorage(extra.meta) : null;
     const message = this.messages.create({
       ...(extra?.id ? { id: extra.id } : {}),
       ...(extra?.createdAt ? { createdAt: extra.createdAt } : {}),
       sessionId,
       role,
-      content,
-      actions: extra?.actions?.length ? extra.actions : null,
-      meta: extra?.meta ?? null,
+      content: stripNullChars(content),
+      actions,
+      meta,
     });
     const saved = await this.messages.save(message);
     await this.sessions.update({ id: sessionId }, { updatedAt: new Date() });
@@ -200,7 +205,7 @@ export class SessionsService {
   }
 
   async touchTitle(sessionId: string, title: string) {
-    const next = title.slice(0, 80);
+    const next = stripNullChars(title).slice(0, 80);
     await this.sessions.update({ id: sessionId }, { title: next });
     return next;
   }
