@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Brain, ChevronRight } from 'lucide-react';
+import { MarkdownContent } from '@/shared/ui/MarkdownContent';
 import { useWorkspaceStore } from '@/modules/workspace/store';
 
 interface ReasoningBlockProps {
@@ -74,9 +75,9 @@ export function ReasoningBlock({ content, streaming = false }: ReasoningBlockPro
       </summary>
       <div
         ref={bodyRef}
-        className="max-h-72 overflow-auto border-t border-violet-500/20 bg-black/20 px-3 py-2 text-sm leading-relaxed text-slate-300 whitespace-pre-wrap break-words"
+        className="max-h-72 overflow-auto border-t border-violet-500/20 bg-black/20 px-3 py-2"
       >
-        {displayContent}
+        <MarkdownContent content={displayContent} className="text-slate-300" />
       </div>
     </details>
   );

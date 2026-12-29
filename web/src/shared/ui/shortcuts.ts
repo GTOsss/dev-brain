@@ -13,3 +13,32 @@ export function isStageToIndexShortcut(event: KeyboardEvent): boolean {
   const key = event.key.toLowerCase();
   return key === 'a' || key === 'а' || key === 'ф';
 }
+
+export type FoldAllCommand = 'expand-all' | 'collapse-all';
+
+/**
+ * WebStorm Expand All / Collapse All:
+ * Ctrl+Shift+Numpad + / Ctrl+Shift+= и Ctrl+Shift+Numpad - / Ctrl+Shift+-.
+ */
+export function getFoldAllShortcut(event: KeyboardEvent): FoldAllCommand | null {
+  if (!(event.ctrlKey || event.metaKey) || !event.shiftKey || event.altKey) {
+    return null;
+  }
+  if (
+    event.code === 'NumpadAdd' ||
+    event.code === 'Equal' ||
+    event.key === '+' ||
+    event.key === '='
+  ) {
+    return 'expand-all';
+  }
+  if (
+    event.code === 'NumpadSubtract' ||
+    event.code === 'Minus' ||
+    event.key === '-' ||
+    event.key === '_'
+  ) {
+    return 'collapse-all';
+  }
+  return null;
+}

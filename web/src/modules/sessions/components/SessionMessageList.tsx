@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, type ReactNode } from 'react';
 import { FileCode2, Loader2 } from 'lucide-react';
 import type {
   Message,
@@ -7,7 +7,9 @@ import type {
   MessageTimelineSegment,
 } from '@/shared/types';
 import { MarkdownContent } from '@/shared/ui/MarkdownContent';
+import { getFoldAllShortcut } from '@/shared/ui/shortcuts';
 import { useWorkspaceStore } from '@/modules/workspace/store';
+import { setAllHarnessActionsOpen } from '../actionFolding';
 import { ActionTimeline } from './ActionTimeline';
 import { ReasoningBlock } from './ReasoningBlock';
 
@@ -213,6 +215,22 @@ export function SessionMessageList({
   const bottomRef = useRef<HTMLDivElement>(null);
   const lastSessionRef = useRef<string | null>(null);
   const autoScroll = useWorkspaceStore((s) => s.autoScroll);
+
+  // WebStorm Expand All / Collapse All для действий harness открытой AI-сессии:
+  // Ctrl+Shift+= / Ctrl+Shift+Numpad+ раскрывает все действия,
+  // Ctrl+Shift+- / Ctrl+Shift+Numpad- сворачивает все действия.
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      const command = getFoldAllShortcut(event);
+      if (!command) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (event.repeat) return;
+      setAllHarnessActionsOpen(messages, liveActions, command === 'expand-all');
+    };
+    window.addEventListener('keydown', handleKeyDown, true);
+    return () => window.removeEventListener('keydown', handleKeyDown, true);
+  }, [messages, liveActions]);
 
   useLayoutEffect(() => {
     if (!autoScroll) return;

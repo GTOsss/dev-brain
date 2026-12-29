@@ -1,5 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
-import { Check, FileCode2, FolderOpen, MessageSquare, Settings, Sparkles } from 'lucide-react';
+import {
+  Check,
+  FileCode2,
+  FoldVertical,
+  FolderOpen,
+  MessageSquare,
+  Settings,
+  Sparkles,
+  UnfoldVertical,
+} from 'lucide-react';
 import { useAuthStore } from '@/modules/auth';
 import {
   FolderPickerDialog,
@@ -7,6 +16,7 @@ import {
   useFileTreeStore,
   useProjectsStore,
 } from '@/modules/projects';
+import { setAllHarnessActionsOpen } from '@/modules/sessions/actionFolding';
 import { useSessionsStore } from '@/modules/sessions';
 import { SessionComposer } from '@/modules/sessions/components/SessionComposer';
 import { SessionFormPanel } from '@/modules/sessions/components/SessionFormPanel';
@@ -211,6 +221,9 @@ export function WorkspacePage() {
     messages.length > 0 ||
     pending ||
     Boolean(streaming || reasoningStreaming || liveTimeline.length > 0 || sessionError);
+  const harnessActionsCount =
+    messages.reduce((count, message) => count + (message.actions?.length ?? 0), 0) +
+    liveActions.length;
 
   return (
     <div className="flex h-full min-w-0 flex-col bg-[#1e1f22]">
@@ -222,6 +235,30 @@ export function WorkspacePage() {
         </div>
 
         <div className="flex shrink-0 items-center gap-2">
+          <div className="flex shrink-0 items-center overflow-hidden rounded-md border border-slate-700 bg-[#1e1f22]">
+            <button
+              type="button"
+              title="Развернуть все действия (Ctrl+Shift+=)"
+              aria-label="Развернуть все действия"
+              disabled={harnessActionsCount === 0}
+              onClick={() => setAllHarnessActionsOpen(messages, liveActions, true)}
+              className="p-1.5 text-slate-400 transition hover:bg-white/5 hover:text-slate-100 disabled:cursor-default disabled:opacity-40 disabled:hover:bg-transparent disabled:hover:text-slate-400"
+            >
+              <UnfoldVertical size={14} />
+            </button>
+            <span className="h-4 w-px bg-slate-700/70" />
+            <button
+              type="button"
+              title="Свернуть все действия (Ctrl+Shift+-)"
+              aria-label="Свернуть все действия"
+              disabled={harnessActionsCount === 0}
+              onClick={() => setAllHarnessActionsOpen(messages, liveActions, false)}
+              className="p-1.5 text-slate-400 transition hover:bg-white/5 hover:text-slate-100 disabled:cursor-default disabled:opacity-40 disabled:hover:bg-transparent disabled:hover:text-slate-400"
+            >
+              <FoldVertical size={14} />
+            </button>
+          </div>
+
           <button
             type="button"
             role="switch"
