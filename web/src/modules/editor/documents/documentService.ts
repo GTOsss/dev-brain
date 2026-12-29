@@ -508,6 +508,40 @@ class DocumentService {
     }
   }
 
+  /**
+   * Убирает вкладки, модели и черновики удалённых файлов (и файлов внутри удалённой папки).
+   * Вызывается после успешной операции delete на сервере.
+   */
+  async deletePath(relativePath: string): Promise<void> {
+    if (!relativePath) return;
+    const isAffected = (value: string) =>
+      value === relativePath || value.startsWith(`${relativePath}/`);
+    const affectedTabs = useEditorStore
+      .getState()
+      .tabs.filter((tab) => isAffected(tab.relativePath));
+    if (affectedTabs.length === 0) return;
+
+    for (const tab of affectedTabs) {
+      this.clearAutoSaveTimers(tab.uri);
+      this.clearDraftTimer(tab.uri);
+      this.lastDraftWriteAt.delete(tab.uri);
+      const meta = editorModelService.getMeta(tab.uri);
+      if (meta) removeFileDraft(meta.projectId, meta.relativePath);
+      useEditorStore.getState().closeTab(tab.uri);
+      editorModelService.disposeModel(tab.uri);
+      editorViewStates.delete(tab.uri);
+      useProblemsStore.getState().clearUri(tab.uri);
+    }
+
+    const activeUri = useEditorStore.getState().activeUri;
+    const activeTab = useEditorStore.getState().tabs.find((tab) => tab.uri === activeUri);
+    if (activeTab) {
+      useFileTreeStore.getState().openFile(activeTab.relativePath);
+    } else {
+      useFileTreeStore.getState().closeFile();
+    }
+  }
+
   /* --------------------------------- сохранение --------------------------------- */
 
   async saveUri(

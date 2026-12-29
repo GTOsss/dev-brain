@@ -324,9 +324,11 @@ export class JsonLanguageProvider implements LanguageProvider {
         },
       });
       await this.reconfigure();
+      if (this.disposed || !this.service) return;
       this.initialized = true;
       this.setStatus('ready');
     } catch (error) {
+      if (this.disposed) return;
       this.setStatus('error', `Не удалось запустить JSON Language Service: ${String(error)}`);
       this.ctx.log('error', `JSON provider: ${String(error)}`);
     }
@@ -408,8 +410,10 @@ export class JsonLanguageProvider implements LanguageProvider {
   }
 
   private async reconfigure(): Promise<void> {
-    if (!this.service) return;
+    const service = this.service;
+    if (!service || this.disposed) return;
     const settings = await this.ctx.getSettings();
+    if (this.disposed || this.service !== service) return;
     const jsonSettings = settings.json ?? {};
     const configs: any[] = [];
     const userSchemas = Array.isArray(jsonSettings.schemas) ? jsonSettings.schemas : [];
@@ -438,8 +442,9 @@ export class JsonLanguageProvider implements LanguageProvider {
         configs.push({ uri: entry.url, fileMatch: entry.fileMatch });
       }
     }
+    if (this.disposed || this.service !== service) return;
     this.schemaConfigs = configs;
-    this.service.configure({
+    service.configure({
       validate: jsonSettings.validate !== false,
       allowComments: true,
       schemas: configs,
@@ -449,7 +454,7 @@ export class JsonLanguageProvider implements LanguageProvider {
       if (!this.languageIds.includes(document.languageId)) continue;
       this.documents.set(document.uri, {
         version: document.version,
-        jsonDoc: this.service.parseJSONDocument(document),
+        jsonDoc: service.parseJSONDocument(document),
       });
       this.scheduleValidation(document.uri);
     }
@@ -473,6 +478,7 @@ export class JsonLanguageProvider implements LanguageProvider {
     const entry = this.documents.get(uri);
     if (!document || !entry) return;
     const settings = await this.ctx.getSettings();
+    if (!this.service || this.disposed) return;
     const isJsonc = document.languageId === 'jsonc';
     const diagnostics: Diagnostic[] = await this.service.doValidation(
       document,

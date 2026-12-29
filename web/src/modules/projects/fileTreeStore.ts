@@ -79,6 +79,10 @@ interface FileTreeState {
     newPath: string,
     options?: { onRenamed?: (from: string, to: string) => void | Promise<void> },
   ) => Promise<string>;
+  deleteEntry: (
+    relativePath: string,
+    options?: { onDeleted?: (path: string) => void | Promise<void> },
+  ) => Promise<void>;
 }
 
 function storageKey(projectId: string) {
@@ -591,5 +595,75 @@ export const useFileTreeStore = create<FileTreeState>((set, get) => ({
     await get().revealPath(finalPath);
     void get().refreshGitStatus();
     return finalPath;
+  },
+
+  deleteEntry: async (relativePath, options) => {
+    const projectId = get().projectId;
+    if (!projectId) throw new Error('Проект не открыт');
+    if (!relativePath) throw new Error('Не указан путь для удаления');
+
+    await api<{ ok: boolean; path: string }>(
+      `/projects/${projectId}/file-operation`,
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          operation: 'delete',
+          path: relativePath,
+        }),
+      },
+    );
+
+    await options?.onDeleted?.(relativePath);
+    if (get().projectId !== projectId) return;
+
+    const state = get();
+    const isAffected = (value: string) =>
+      value === relativePath || value.startsWith(`${relativePath}/`);
+    const parent = parentPath(relativePath);
+
+    const expanded: Record<string, boolean> = {};
+    for (const [key, value] of Object.entries(state.expanded)) {
+      if (key === ROOT_PATH || !isAffected(key)) {
+        expanded[key] = value;
+      }
+    }
+
+    const directories: Record<string, DirectoryState> = {};
+    for (const [key, directory] of Object.entries(state.directories)) {
+      if (isAffected(key)) continue;
+      if (key === parent && directory.entries.some((entry) => isAffected(entry.path))) {
+        directories[key] = {
+          ...directory,
+          entries: directory.entries.filter((entry) => !isAffected(entry.path)),
+        };
+      } else {
+        directories[key] = directory;
+      }
+    }
+
+    const selectedPath =
+      state.selectedPath !== null && isAffected(state.selectedPath)
+        ? parent
+        : state.selectedPath;
+    const selectedType =
+      state.selectedPath !== null && isAffected(state.selectedPath)
+        ? 'directory'
+        : state.selectedType;
+    const openedFilePath =
+      state.openedFilePath !== null && isAffected(state.openedFilePath)
+        ? null
+        : state.openedFilePath;
+
+    set({
+      expanded,
+      directories,
+      selectedPath,
+      selectedType,
+      openedFilePath,
+    });
+    savePersisted(get());
+
+    await get().loadDirectory(parent, { force: true });
+    void get().refreshGitStatus();
   },
 }));

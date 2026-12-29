@@ -23,6 +23,7 @@ import {
   Plus,
   RefreshCw,
   Search,
+  Trash2,
   X,
 } from 'lucide-react';
 import type { GitFileStatus, Project, ProjectEntry } from '@/shared/types';
@@ -104,6 +105,7 @@ interface ContextMenuState {
   y: number;
   entry: ProjectEntry;
   isGhost: boolean;
+  viaKeyboard: boolean;
 }
 
 interface MergedEntry {
@@ -293,6 +295,9 @@ export function ProjectExplorer() {
   const [renameName, setRenameName] = useState('');
   const [renameError, setRenameError] = useState<string | null>(null);
   const [renaming, setRenaming] = useState(false);
+  const [deleteDialog, setDeleteDialog] = useState<RenameDialogState | null>(null);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [deleting, setDeleting] = useState(false);
   const [staging, setStaging] = useState(false);
   const [stageNotice, setStageNotice] = useState<StageNotice | null>(null);
 
@@ -305,6 +310,7 @@ export function ProjectExplorer() {
   const createMenuSecondRef = useRef<HTMLButtonElement | null>(null);
   const createInputRef = useRef<HTMLInputElement | null>(null);
   const renameInputRef = useRef<HTMLInputElement | null>(null);
+  const contextMenuRef = useRef<HTMLDivElement | null>(null);
   const stageNoticeTimerRef = useRef<number | null>(null);
   const speedSearchOpen = speedSearch !== null;
 
@@ -358,17 +364,33 @@ export function ProjectExplorer() {
   useEffect(() => {
     if (!contextMenu) return;
     const closeMenu = () => setContextMenu(null);
+    const handleContextMenu = (event: MouseEvent) => {
+      // Нативное событие contextmenu может прийти с задержкой (например, после
+      // отпускания клавиши ContextMenu уже на пункте нашего меню) — не закрываем его.
+      if (contextMenuRef.current?.contains(event.target as Node)) return;
+      closeMenu();
+    };
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') closeMenu();
     };
     document.addEventListener('mousedown', closeMenu);
-    document.addEventListener('contextmenu', closeMenu);
+    document.addEventListener('contextmenu', handleContextMenu);
     document.addEventListener('keydown', handleKeyDown);
     window.addEventListener('blur', closeMenu);
     window.addEventListener('resize', closeMenu);
+    const frame = contextMenu.viaKeyboard
+      ? window.requestAnimationFrame(() => {
+          const firstItem =
+            contextMenuRef.current?.querySelector<HTMLButtonElement>(
+              'button:not(:disabled)',
+            );
+          firstItem?.focus({ preventScroll: true });
+        })
+      : null;
     return () => {
+      if (frame !== null) window.cancelAnimationFrame(frame);
       document.removeEventListener('mousedown', closeMenu);
-      document.removeEventListener('contextmenu', closeMenu);
+      document.removeEventListener('contextmenu', handleContextMenu);
       document.removeEventListener('keydown', handleKeyDown);
       window.removeEventListener('blur', closeMenu);
       window.removeEventListener('resize', closeMenu);
@@ -728,6 +750,42 @@ export function ProjectExplorer() {
     }
   };
 
+  const openDeleteDialog = (entry: ProjectEntry, isGhost: boolean) => {
+    if (entry.path === ROOT_PATH || isGhost) return;
+    setContextMenu(null);
+    setDeleteDialog({ entry, isGhost });
+    setDeleteError(null);
+  };
+
+  const closeDeleteDialog = () => {
+    if (deleting) return;
+    setDeleteDialog(null);
+    setDeleteError(null);
+    window.requestAnimationFrame(() => treeRef.current?.focus({ preventScroll: true }));
+  };
+
+  const submitDelete = async () => {
+    if (!deleteDialog || deleting) return;
+    setDeleting(true);
+    setDeleteError(null);
+    try {
+      await useFileTreeStore.getState().deleteEntry(deleteDialog.entry.path, {
+        onDeleted: async (deletedPath) => {
+          await documentService.deletePath(deletedPath);
+        },
+      });
+      setDeleteDialog(null);
+      setDeleteError(null);
+      window.requestAnimationFrame(() => treeRef.current?.focus({ preventScroll: true }));
+    } catch (error) {
+      setDeleteError(
+        error instanceof Error ? error.message : 'Не удалось удалить элемент',
+      );
+    } finally {
+      setDeleting(false);
+    }
+  };
+
   const registerRow = useCallback((path: string, element: HTMLDivElement | null) => {
     if (element) rowRefs.current.set(path, element);
     else rowRefs.current.delete(path);
@@ -844,9 +902,37 @@ export function ProjectExplorer() {
       return;
     }
 
+    if (
+      key === 'ContextMenu' ||
+      key === 'Apps' ||
+      event.code === 'ContextMenu' ||
+      (key === 'F10' && event.shiftKey)
+    ) {
+      event.preventDefault();
+      event.stopPropagation();
+      if (event.repeat) return;
+      const target = current ?? navigableRows[0] ?? null;
+      if (!target) return;
+      if (!current) selectTreeEntry(target.entry, target.isGhost, { openFile: false });
+      openContextMenuForEntry(target.entry, target.isGhost);
+      return;
+    }
+
     if (key === 'F2' && !event.ctrlKey && !event.metaKey && !event.altKey) {
       event.preventDefault();
       if (current) openRenameDialog(current.entry, current.isGhost);
+      return;
+    }
+
+    if (
+      key === 'Delete' &&
+      !event.ctrlKey &&
+      !event.metaKey &&
+      !event.altKey
+    ) {
+      event.preventDefault();
+      if (event.repeat || !current) return;
+      openDeleteDialog(current.entry, current.isGhost);
       return;
     }
 
@@ -928,6 +1014,40 @@ export function ProjectExplorer() {
     }
   };
 
+  const openContextMenuAt = (
+    entry: ProjectEntry,
+    isGhost: boolean,
+    clientX: number,
+    clientY: number,
+    viaKeyboard = false,
+  ) => {
+    const menuWidth = 240;
+    const menuHeight = 420;
+    const x = Math.max(8, Math.min(clientX, window.innerWidth - menuWidth - 8));
+    const y = Math.max(8, Math.min(clientY, window.innerHeight - menuHeight - 8));
+    setContextMenu({ x, y, entry, isGhost, viaKeyboard });
+  };
+
+  const openContextMenuForEntry = (entry: ProjectEntry, isGhost: boolean) => {
+    treeRef.current?.focus({ preventScroll: true });
+    selectTreeEntry(entry, isGhost, { openFile: false });
+
+    const rowElement = rowRefs.current.get(entry.path);
+    if (rowElement) {
+      const rect = rowElement.getBoundingClientRect();
+      openContextMenuAt(entry, isGhost, rect.left + 24, rect.bottom + 2, true);
+      return;
+    }
+    const treeRect = treeRef.current?.getBoundingClientRect();
+    openContextMenuAt(
+      entry,
+      isGhost,
+      (treeRect?.left ?? 8) + 16,
+      (treeRect?.top ?? 8) + 32,
+      true,
+    );
+  };
+
   const openContextMenu = (
     event: ReactMouseEvent,
     entry: ProjectEntry,
@@ -937,12 +1057,16 @@ export function ProjectExplorer() {
     event.stopPropagation();
     treeRef.current?.focus({ preventScroll: true });
     selectTreeEntry(entry, isGhost, { openFile: false });
+    openContextMenuAt(entry, isGhost, event.clientX, event.clientY);
+  };
 
-    const menuWidth = 240;
-    const menuHeight = entry.type === 'file' ? 322 : 354;
-    const x = Math.max(8, Math.min(event.clientX, window.innerWidth - menuWidth - 8));
-    const y = Math.max(8, Math.min(event.clientY, window.innerHeight - menuHeight - 8));
-    setContextMenu({ x, y, entry, isGhost });
+  const handleTreeContextMenu = (event: ReactMouseEvent<HTMLDivElement>) => {
+    event.preventDefault();
+    event.stopPropagation();
+    const current = selectedIndex >= 0 ? navigableRows[selectedIndex] : null;
+    const target = current ?? navigableRows[0] ?? null;
+    if (!target) return;
+    openContextMenuForEntry(target.entry, target.isGhost);
   };
 
   const handleSpeedSearchKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
@@ -1140,6 +1264,7 @@ export function ProjectExplorer() {
           aria-label="Файлы проекта"
           tabIndex={0}
           onKeyDown={handleTreeKeyDown}
+          onContextMenu={handleTreeContextMenu}
           onFocus={() => setTreeFocused(true)}
           onBlur={() => setTreeFocused(false)}
           className="min-h-0 flex-1 overflow-auto py-1 outline-none"
@@ -1542,6 +1667,65 @@ export function ProjectExplorer() {
         </div>
       )}
 
+      {deleteDialog && activeProject && (
+        <div
+          className="fixed inset-0 z-[100] flex items-start justify-center bg-black/35 pt-28"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) closeDeleteDialog();
+          }}
+        >
+          <div
+            className="w-[min(460px,92vw)] rounded-xl border border-slate-700 bg-[#2b2d30] p-4 shadow-2xl"
+            onKeyDown={(event) => {
+              if (event.key === 'Escape') {
+                event.preventDefault();
+                event.stopPropagation();
+                closeDeleteDialog();
+              }
+            }}
+          >
+            <div className="mb-1 flex items-center gap-2 text-sm font-medium text-slate-100">
+              <Trash2 size={15} className="text-red-400" />
+              {deleteDialog.entry.type === 'file' ? 'Удалить файл' : 'Удалить папку'}
+            </div>
+            <div className="mb-3 text-[11px] leading-relaxed text-slate-400">
+              Элемент:{' '}
+              <span className="break-all font-mono text-slate-300">
+                {deleteDialog.entry.path}
+              </span>
+              <br />
+              {deleteDialog.entry.type === 'file'
+                ? 'Файл будет удалён с диска без возможности восстановления.'
+                : 'Папка и всё её содержимое будут удалены с диска без возможности восстановления.'}
+            </div>
+            {deleteError && (
+              <div className="mt-2 rounded border border-red-500/30 bg-red-950/30 px-2 py-1.5 text-[11px] text-red-300">
+                {deleteError}
+              </div>
+            )}
+            <div className="mt-4 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                autoFocus
+                disabled={deleting}
+                onClick={closeDeleteDialog}
+                className="rounded-md px-3 py-1.5 text-xs text-slate-400 transition hover:bg-white/5 hover:text-slate-200 disabled:opacity-50"
+              >
+                Отмена
+              </button>
+              <button
+                type="button"
+                disabled={deleting}
+                onClick={() => void submitDelete()}
+                className="rounded-md bg-red-600 px-3 py-1.5 text-xs font-medium text-white transition hover:bg-red-500 disabled:cursor-default disabled:opacity-50"
+              >
+                {deleting ? 'Удаление…' : 'Удалить'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {stageNotice && (
         <div
           className={`fixed bottom-6 left-1/2 z-[130] -translate-x-1/2 rounded-md border px-3 py-1.5 text-xs shadow-2xl ${
@@ -1569,10 +1753,45 @@ export function ProjectExplorer() {
 
       {contextMenu && activeProject && (
         <div
+          ref={contextMenuRef}
+          role="menu"
           className="fixed z-50 w-60 rounded-lg border border-slate-700 bg-[#2b2d30] p-1.5 shadow-2xl"
           style={{ left: contextMenu.x, top: contextMenu.y }}
           onMouseDown={(event) => event.stopPropagation()}
-          onContextMenu={(event) => event.preventDefault()}
+          onContextMenu={(event) => {
+            event.preventDefault();
+            event.stopPropagation();
+          }}
+          onKeyDown={(event) => {
+            if (event.key === 'Escape') {
+              event.preventDefault();
+              event.stopPropagation();
+              setContextMenu(null);
+              treeRef.current?.focus({ preventScroll: true });
+              return;
+            }
+            if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+              event.preventDefault();
+              event.stopPropagation();
+              const items = Array.from(
+                event.currentTarget.querySelectorAll<HTMLButtonElement>(
+                  'button:not(:disabled)',
+                ),
+              );
+              if (items.length === 0) return;
+              const activeIndex = items.indexOf(
+                document.activeElement as HTMLButtonElement,
+              );
+              const delta = event.key === 'ArrowDown' ? 1 : -1;
+              const nextIndex =
+                activeIndex === -1
+                  ? delta > 0
+                    ? 0
+                    : items.length - 1
+                  : (activeIndex + delta + items.length) % items.length;
+              items[nextIndex]?.focus({ preventScroll: true });
+            }
+          }}
         >
           {contextMenu.entry.type === 'file' ? (
             contextMenu.isGhost ? (
@@ -1629,16 +1848,30 @@ export function ProjectExplorer() {
             Новая папка…
           </button>
           {contextMenu.entry.path !== ROOT_PATH && !contextMenu.isGhost && (
-            <button
-              type="button"
-              className={menuItemClass}
-              onClick={() => {
-                openRenameDialog(contextMenu.entry, contextMenu.isGhost);
-              }}
-            >
-              <Pencil size={13} />
-              Переименовать… (F2)
-            </button>
+            <>
+              <button
+                type="button"
+                role="menuitem"
+                className={menuItemClass}
+                onClick={() => {
+                  openRenameDialog(contextMenu.entry, contextMenu.isGhost);
+                }}
+              >
+                <Pencil size={13} />
+                Переименовать… (F2)
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                className={`${menuItemClass} text-red-300 hover:bg-red-500/20 hover:text-red-200`}
+                onClick={() => {
+                  openDeleteDialog(contextMenu.entry, contextMenu.isGhost);
+                }}
+              >
+                <Trash2 size={13} />
+                Удалить (Delete)
+              </button>
+            </>
           )}
 
           <div className="my-1 h-px bg-slate-700/70" />

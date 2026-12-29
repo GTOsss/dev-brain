@@ -51,6 +51,8 @@ const FONT_BOLD = 2;
 const FONT_UNDERLINE = 4;
 const FONT_STRIKETHROUGH = 8;
 const MAX_CACHE_SIZE = 100_000;
+// Monaco определяет StandardTokenType (comment/string/regex) по строке токена.
+const STANDARD_TOKEN_TYPE_RE = /\b(comment|string|regex|regexp)\b/;
 
 export function normalizeThemeColor(raw: string | undefined): string | undefined {
   if (!raw) return undefined;
@@ -197,9 +199,14 @@ export class TextMateThemeMatcher {
       .filter(Boolean)
       .map((scope) => scope.split('.').filter(Boolean));
     const result = this.resolve(scopes);
+    // Синтетический токен стиля не содержит слов comment/string, поэтому Monaco
+    // не распознаёт комментарии и строки. Добавляем суффикс сегментом после точки,
+    // чтобы не сломать сопоставление с правилом synthetic-темы.
+    const standardType = STANDARD_TOKEN_TYPE_RE.exec(scopeStack)?.[1];
+    const token = standardType ? `${result}.${standardType}` : result;
     if (this.cache.size >= MAX_CACHE_SIZE) this.cache.clear();
-    this.cache.set(scopeStack, result);
-    return result;
+    this.cache.set(scopeStack, token);
+    return token;
   }
 
   clearCache() {

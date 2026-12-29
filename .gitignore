@@ -7,4 +7,6 @@ dist/
 .vite/
 coverage/
 data/opencode/
+data/cache/
+data/language-packs/
 /temp

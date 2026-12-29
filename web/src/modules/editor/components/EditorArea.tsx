@@ -65,6 +65,19 @@ interface PendingReveal {
   selectionOrPosition?: any;
 }
 
+const PROSE_LANGUAGE_IDS = new Set(['markdown', 'plaintext']);
+
+function unicodeHighlightOptionsForLanguage(languageId: string | undefined) {
+  const isProse = Boolean(languageId && PROSE_LANGUAGE_IDS.has(languageId));
+  return {
+    ambiguousCharacters: !isProse,
+    invisibleCharacters: true,
+    nonBasicASCII: false,
+    includeComments: false,
+    includeStrings: false,
+  };
+}
+
 function toLspPosition(position: Monaco.Position) {
   return { line: position.lineNumber - 1, character: position.column - 1 };
 }
@@ -386,8 +399,15 @@ export function EditorArea() {
       folding: true,
       showFoldingControls: 'mouseover',
       definitionLinkOpensInPeek: false,
+      unicodeHighlight: unicodeHighlightOptionsForLanguage(undefined),
     });
     editorRef.current = editor;
+
+    const unicodeLanguageDisposable = editor.onDidChangeModelLanguage(() => {
+      editor.updateOptions({
+        unicodeHighlight: unicodeHighlightOptionsForLanguage(editor.getModel()?.getLanguageId()),
+      });
+    });
 
     const cursorDisposable = editor.onDidChangeCursorSelection((event) => {
       const position = event.selection.getPosition();
@@ -729,6 +749,7 @@ export function EditorArea() {
     return () => {
       unsetExplicitSaveHook();
       reloadUnsubscribe();
+      unicodeLanguageDisposable.dispose();
       cursorDisposable.dispose();
       const model = editor.getModel();
       if (model) editorViewStates.set(model.uri.toString(), editor.saveViewState());
@@ -797,7 +818,12 @@ export function EditorArea() {
         if (previous !== null || matchesPending) editor.focus();
       }
     }
-    editor.updateOptions({ readOnly: Boolean(nextMeta?.truncated) });
+    editor.updateOptions({
+      readOnly: Boolean(nextMeta?.truncated),
+      unicodeHighlight: unicodeHighlightOptionsForLanguage(
+        nextModel?.getLanguageId() ?? nextMeta?.languageId,
+      ),
+    });
     if (pendingRevealRef.current && pendingRevealRef.current.uri === nextUri) {
       const pending = pendingRevealRef.current;
       window.requestAnimationFrame(() => {
