@@ -9,7 +9,9 @@
 `.spec/8-ai-сессии/8-2-безопасный-режим.md`; LLM-комментарии к действиям — в
 `.spec/8-ai-сессии/8-3-комментарии-к-действиям.md`; обзорщик спецификации в пустом чате — в
 `.spec/8-ai-сессии/8-4-обзорщик-спецификации.md`; композер, его клавиатура и инлайн-чипы
-`/.spec/...` — в `.spec/8-ai-сессии/8-5-композер-и-чипы-спецификации.md`.
+`/.spec/...` — в `.spec/8-ai-сессии/8-5-композер-и-чипы-спецификации.md`; многозадачность
+через отдельные git-ветки (worktree) — в
+`.spec/8-ai-сессии/8-7-многозадачность-worktree.md`.
 
 Связанные спеки: `.spec/4-рабочая-область/4-рабочая-область.md`,
 `.spec/2-архитектура-и-запуск/2-архитектура-и-запуск.md`.
@@ -22,8 +24,8 @@
 
 - `session:send { sessionId, content }`: сохраняется сообщение пользователя, создаётся запись
   `session_runs` (`id`, `assistantMessageId`, `opencodeSessionId`, `status`), запускается
-  detached-воркер в `project.path` (или в worktree-каталоге сессии, см. «Сессионный
-  git-worktree») с моделью пресета, `safeMode` и `opencodeSessionId`.
+  detached-воркер в `project.path` (или в worktree-каталоге сессии, см. 8-7) с моделью
+  пресета, `safeMode` и `opencodeSessionId`.
 - Если у сессии ещё нет `opencodeSessionId`, в промпт подмешивается контекст последних 10
   сообщений (каждое обрезается до 2000 символов).
 - OpenCode запускается как локальный сервер `opencode serve --hostname 127.0.0.1 --port 0` с
@@ -78,28 +80,10 @@
 
 ### Сессионный git-worktree (отдельная ветка)
 
-- Если первое сообщение сессии ссылается на задачу с флагом `worktree: true` (галочка
-  «Отдельная ветка» в карточке задачи), сервер перед запуском harness создаёт для сессии
-  отдельную git-ветку и worktree от текущей ветки основного проекта (`WorktreesService`):
-  ветка `dev-brain/<taskId|session>-<8 символов sessionId>`, каталог
-  `<DATA_DIR>/worktrees/<projectId>/<sessionId>` (рабочий путь проекта внутри worktree
-  учитывает подпапку, если проект — часть репозитория).
-- Сессия запускает OpenCode в каталоге worktree; все последующие прогоны этой сессии идут
-  там же. Создание и статус ветки хранятся в `sessions.worktree` (jsonb `SessionWorktree`):
-  `branch`, `path`, `baseBranch`, `taskId`, `createdAt`, `mergedAt`. О создании/вмерживании
-  сервер шлёт `session:updated { sessionId, worktree }`.
-- Пока ветка не вмержена, сессия в списке AI-сессий помечается отдельным статусом: фиолетовая
-  точка (`dot kind = worktree`), строка с иконкой ветки, именем ветки и меткой «не вмержена»,
-  секция в preview-тултипе. После вмерживания статус меняется на «вмержена» (без точки).
-- В тулбаре активной AI-сессии при активной ветке показывается кнопка
-  `<branch> · Вмержить` (`POST /sessions/:id/worktree/merge`): незакоммиченные изменения
-  worktree автоматически коммитятся (`Dev Brain: сессия «…»`), ветка мержится в основную
-  (`baseBranch`), затем worktree и ветка удаляются, сессия получает `mergedAt`. При конфликте
-  или ошибке merge откатывается (`merge --abort`), worktree и ветка сохраняются, ошибка
-  показывается в чате; во время активного прогона или при несовпадении текущей ветки
-  основной папки merge отклоняется.
-- При ошибке создания worktree (проект не git-репозиторий, detached HEAD, нет коммитов) прогон
-  не запускается: в чат сохраняется сообщение об ошибке.
+- Если первое сообщение сессии ссылается на задачу с флагом `worktree: true`, harness
+  запускается в отдельной git-ветке/worktree этой сессии (`job.projectPath` = каталог
+  проекта внутри worktree), а в списке сессий показывается статус ветки до её
+  вмерживания. Подробно — `.spec/8-ai-сессии/8-7-многозадачность-worktree.md`.
 
 ### Сохранение, восстановление и надёжность ответа
 
@@ -150,9 +134,6 @@
 | `server/src/opencode/harness-runner.service.ts` | Управление detached-прогонами на диске (`_runs/<sessionId>`), архивирование прогонов в `_history`, `followRun`, control-очередь (`stopRun`) |
 | `server/src/opencode/harness-worker.ts` | Detached-воркер одного прогона: `events.jsonl`, `state.json`, `result.json`, `worker.pid`, опрос `control/*.json` (`stop`, `form-*`, `permission-reply`) |
 | `server/src/opencode/harness-launcher.ts`, `harness-runner.types.ts`, `opencode.module.ts` | Запуск воркера-сироты, типы, модуль |
-| `server/src/worktrees/worktrees.service.ts` | Создание сессионного git-worktree/ветки (`createForSession`) и вмерживание с авто-коммитом и очисткой (`merge`) |
-| `server/src/worktrees/worktree.types.ts` | `SessionWorktree`, `WorktreeCreateInput`, `WorktreeMergeInput`, `WorktreeMergeResult` |
-| `server/src/worktrees/worktrees.module.ts` | Модуль worktree, подключён в `SessionsModule` |
 | `server/src/harness/harness-presets.service.ts` | Модель пресета для запуска прогона (пресеты и `opencode.json` — см. 8-1) |
 | `server/src/entities/session.entity.ts`, `message.entity.ts`, `session-run.entity.ts` | Сущности БД |
 
@@ -188,7 +169,7 @@
 | --- | --- |
 | `GET /sessions/:id/messages` | История сообщений |
 | `POST /sessions/:id/messages/:messageId/actions/:actionId/comment` | Комментарий к действию (см. 8-3) |
-| `POST /sessions/:id/worktree/merge` | Вмержить сессионную ветку worktree в основную (`{ session, merge: { merged, branch, commitHash, committedChanges } }`), пометить `mergedAt` и разослать `session:updated` |
+| `POST /sessions/:id/worktree/merge` | Вмержить сессионную ветку worktree в основную (см. 8-7) |
 
 ### Socket.IO (`auth.token` — JWT; комната `session:<uuid>`)
 
@@ -285,29 +266,10 @@ reasoning → actions → content.
 
 ### Worktree: создание и вмерживание
 
-- `SessionsGateway.onSend` на первом пользовательском сообщении разбирает `origin.tasks`
-  (`/.task-manager/...`), через `TasksService.list` находит задачу с `worktree: true` и
-  вызывает `WorktreesService.createForSession`. Успешный результат пишется в
-  `sessions.worktree` (`SessionsService.setSessionWorktree`), владельцу отправляется
-  `session:updated { sessionId, worktree }`, а `job.projectPath` (и дальше `cwd` OpenCode)
-  получает путь каталога проекта внутри worktree. Если worktree уже активен (нет
-  `mergedAt`), следующие прогоны используют `session.worktree.path`; после `mergedAt` —
-  снова основной `project.path`.
-- `WorktreesService` определяет корень репозитория (`git rev-parse --show-toplevel`),
-  префикс проекта в репозитории (`--show-prefix`), текущую ветку (`symbolic-ref`), создаёт
-  ветку и worktree командой `git worktree add -b <branch> <dir> <baseBranch>`. Каталог
-  worktree лежит в `<DATA_DIR>/worktrees/<projectId>/<sessionId>` (вне проекта).
-- `WorktreesService.merge` проверяет, что основная папка всё ещё на `baseBranch`, при
-  необходимости коммитит незакоммиченные изменения worktree (`git add -A` + `git commit`),
-  проверяет наличие новых коммитов (`git rev-list --count branch ^HEAD`), мержит
-  (`git merge --no-edit <branch>`), при ошибке делает `git merge --abort`. После успеха
-  удаляет worktree (`git worktree remove --force`, fallback — `fs.rm` + `git worktree prune`)
-  и ветку (`git branch -D`). `SessionsService.mergeWorktree` запрещает merge при активном
-  `session_runs` и обновляет `sessions.worktree`: `path=null`, `mergedAt=now`.
-- Клиент: `describeSession` (`sessionPresentation.ts`) отдаёт `worktree`, `worktreeActive`
-  (ветка есть и `mergedAt` пуст) и `worktreeMerged`, добавляет точку `worktree`; ветка и
-  статус показываются в `AiSessionsPanel`/`SessionPreview`; кнопка вмерживания — в
-  `WorkspacePage` (`mergeWorktree` в `store.ts`).
+- Сессионный worktree создаётся в `SessionsGateway.onSend` (первое сообщение со ссылкой
+  на задачу с `worktree: true`) и вмерживается через `POST /sessions/:id/worktree/merge`;
+  детали контрактов, алгоритма и UI — в
+  `.spec/8-ai-сессии/8-7-многозадачность-worktree.md`.
 
 ### Контекстное окно
 
@@ -354,12 +316,8 @@ reasoning → actions → content.
   чистятся (растут по мере работы).
 - Удаление сессии не останавливает detached-воркер и не чистит `_runs/<sessionId>` и архив
   `_history/<sessionId>` (см. 8-1).
-- Один worktree на сессию: ветка создаётся только по первому сообщению, если задача в нём
-  имеет `worktree: true`; после вмерживания новый worktree в той же сессии не создаётся.
-  Удаление сессии не удаляет активный worktree (ветка остаётся в репозитории и в
-  `<DATA_DIR>/worktrees`). Merge не делает push и не разрешает конфликты: при конфликте
-  ветка/worktree остаются, ошибка показывается текстом; авто-коммит включает все изменения
-  worktree, включая неотслеживаемые файлы (по правилам `.gitignore`).
+- Ограничения сессионного worktree (один worktree на сессию, отсутствие push/разрешения
+  конфликтов, неочистка при удалении сессии и т.п.) — в 8-7.
 
 ## Где менять
 
@@ -387,10 +345,4 @@ reasoning → actions → content.
   `buildFormAnswers`/`flushPendingFormAnswer` в `sessions.gateway.ts`.
 - Пресеты/модели: `server/src/harness/harness-presets.service.ts`
   (`<DATA_DIR>/harness-presets.json`), меню пресета в `WorkspacePage.tsx` (подробно — 8-1).
-- Сессионный worktree: `server/src/worktrees/worktrees.service.ts` (создание/merge/очистка),
-  `sessions.gateway.ts` (`onSend`, `findWorktreeTask`, `notifySessionWorktree`),
-  `sessions.service.ts` (`setSessionWorktree`, `mergeWorktree`), endpoint
-  `POST /api/sessions/:id/worktree/merge` в `sessions.controller.ts`; клиент —
-  `sessionPresentation.ts` (`describeSession`), `AiSessionsPanel.tsx`, `SessionPreview.tsx`,
-  `WorkspacePage.tsx` (кнопка вмерживания), `web/src/modules/sessions/store.ts` (`mergeWorktree`,
-  обработка `session:updated.worktree`).
+- Сессионный worktree: см. `.spec/8-ai-сессии/8-7-многозадачность-worktree.md`.
