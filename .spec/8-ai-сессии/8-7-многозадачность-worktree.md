@@ -155,18 +155,30 @@
   4. считает коммиты ветки, не содержащиеся в `baseBranch` (`git rev-list --count
      refs/heads/<branch> ^refs/heads/<baseBranch>`): если 0 — ветка уже вмержена,
      возвращает `alreadyMerged: true` без squash; иначе проверяет, что основная папка на
-     `baseBranch` (иначе просит переключиться) и чиста от незакоммиченных отслеживаемых
-     изменений, затем выполняет `git merge --squash <branch>` и один коммит
-     `git commit -m <commitMessage>` (плоская история: один squash-коммит
-     на сессию, без merge-коммитов). Если после squash нет изменений — `alreadyMerged:
-     true`. При конфликте/ошибке основная папка возвращается к `HEAD` (`reset --hard`,
-     перед squash она была чиста), worktree/ветка сохраняются, возвращается текст ошибки;
-  5. `SessionsService` сохраняет в БД `path: null`, `mergedAt: now`, `missingAt: null`
+     `baseBranch` (иначе просит переключиться);
+  5. если в основной папке есть незакоммиченные изменения (staged, unstaged или
+     неотслеживаемые, кроме ignored), проверяет пересечение их путей с путями, которые
+     меняет ветка (diff от `merge-base` HEAD и ветки). При пересечении возвращает `400`
+     со списком пересекающихся файлов до каких-либо изменений в основной папке; иначе
+     сохраняет правки пользователя `git stash push --include-untracked` (с сохранением
+     индекса). Без правок пользователя stash не создаётся;
+  6. выполняет `git merge --squash <branch>` и один коммит `git commit -m <commitMessage>`
+     (плоская история: один squash-коммит на сессию, без merge-коммитов), после чего
+     возвращает правки пользователя поверх нового HEAD через `git stash pop --index`
+     (staged остаётся staged, unstaged — unstaged, untracked — untracked; в squash-коммит
+     правки пользователя не попадают). Если после squash нет изменений — `alreadyMerged:
+     true`, stash также возвращается. При ошибке/конфликте squash основная папка
+     возвращается к `HEAD` (`reset --hard`), правки пользователя возвращаются из stash,
+     worktree/ветка сохраняются, возвращается текст ошибки. Если `stash pop` всё же
+     конфликтует (неожиданный случай, например ignored-файл), stash сохраняется, возвращается
+     понятная ошибка со ссылкой на stash; если это произошло после успешного squash-коммита,
+     ошибка сообщает, что коммит уже создан, а ветка/worktree сохранены;
+  7. `SessionsService` сохраняет в БД `path: null`, `mergedAt: now`, `missingAt: null`
      (факт мержа фиксируется до разрушительной очистки), рассылает `session:updated`;
-  6. затем best-effort `WorktreesService.cleanup`: удаляет worktree (`git worktree remove
+  8. затем best-effort `WorktreesService.cleanup`: удаляет worktree (`git worktree remove
      --force`, fallback — `fs.rm` + `git worktree prune`) и ветку (`git branch -D`).
      Ошибки очистки не отменяют уже зафиксированный мерж;
-  7. возвращает `{ session, merge: { merged: true, branch, commitHash,
+  9. возвращает `{ session, merge: { merged: true, branch, commitHash,
      committedChanges, alreadyMerged } }`.
 
 ### Штатный мерж для harness-агента (CLI)
@@ -307,7 +319,7 @@ worktree без задачи: `type: chore`, `scope` = slug имени прое�
 | --- | --- |
 | `PATCH /projects/:id/tasks/:taskId` | `{ status?: 'todo' \| 'done', worktree?: boolean, type?: string, scope?: string }` — обновить статус/флаг worktree/`type`/`scope` задачи; возвращает `ProjectTask` |
 | `POST /sessions/:id/worktree` | Ручное включение отдельной ветки: создаёт worktree с `taskId: null` от текущей ветки проекта; возвращает `{ session: Session, worktree: SessionWorktree }`, рассылает `session:updated`. Для уже активного worktree — идемпотентно возвращает текущую сессию; `400` — активный прогон, ветка уже использовалась (`mergedAt`/`missingAt`), проект не Git-репозиторий, detached HEAD, нет коммитов, ошибка git |
-| `POST /sessions/:id/worktree/merge` | Вмержить ветку worktree в основную ветку и удалить worktree/ветку; `{ session: Session, merge: { merged: true, branch, commitHash, committedChanges, alreadyMerged } }`. Для уже вмерженной (`mergedAt` заполнен) — идемпотентный успех с `alreadyMerged: true`. Вмерживание — squash-коммит (плоская история). Ошибки: `400` — нет ветки worktree, активный прогон, не та ветка в основной папке, незакоммиченные изменения в основной папке, конфликт squash, отсутствие Git-репозитория |
+| `POST /sessions/:id/worktree/merge` | Вмержить ветку worktree в основную ветку и удалить worktree/ветку; `{ session: Session, merge: { merged: true, branch, commitHash, committedChanges, alreadyMerged } }`. Для уже вмерженной (`mergedAt` заполнен) — идемпотентный успех с `alreadyMerged: true`. Вмерживание — squash-коммит (плоская история); незакоммиченные правки основной папки сохраняются stash-ем и возвращаются поверх нового коммита. Ошибки: `400` — нет ветки worktree, активный прогон, не та ветка в основной папке, пересечение правок пользователя с изменениями ветки, конфликт squash, не удалось сохранить/вернуть stash, отсутствие Git-репозитория |
 | `POST /worktrees/merge` | `{ sessionId?: string, branch?: string, cwd?: string }` — тот же мерж для CLI harness-агента: сервер находит сессию владельца по id/ветке/вхождению `cwd` в `worktree.path` и возвращает тот же `{ session, merge }`; `400` — сессия не найдена, активный прогон, ошибки git |
 | `GET /sessions?projectId=` | Сессии проекта включают `worktree: SessionWorktree \| null`; перед ответом активные worktree сверяются с git (`reconcileWorktrees`) и по изменённым рассылается `session:updated` |
 
@@ -441,16 +453,28 @@ worktree без задачи: `type: chore`, `scope` = slug имени прое�
   - определяет `baseBranch` (или `HEAD`), проверяет существование её ref; считает
     `git rev-list --count refs/heads/<branch> ^refs/heads/<baseBranch>`: 0 — возвращает
     `alreadyMerged: true` (идемпотентно);
-  - проверяет, что основная папка на `baseBranch` (`symbolic-ref --short HEAD`) и
-    `git status --porcelain --untracked-files=no` пуст (иначе `400` с просьбой
-    закоммитить/убрать изменения);
+  - проверяет, что основная папка на `baseBranch` (`symbolic-ref --short HEAD`);
+  - собирает все изменённые в основной папке пути (корень репозитория, `git status
+    --porcelain=v1 -z --untracked-files=all --no-renames`: staged, unstaged, untracked) и
+    пути изменений ветки (`git diff --name-only -z --no-renames` от `merge-base HEAD
+    <branch>` до `<branch>`); при пересечении путей бросает `400` со списком файлов и не
+    трогает основную папку;
+  - если изменённые пути есть — сохраняет правки `git stash push --include-untracked
+    --message "dev-brain: правки основной папки перед squash-мержем <branch>"` в корне
+    репозитория (индекс сохраняется внутри stash, `refs/stash` запоминается);
   - `git merge --squash <branch>` → если в индексе нет изменений (`git diff --cached
-    --quiet`), возвращает `alreadyMerged: true`; иначе `git commit -m <commitMessage>`
-    (один коммит на сессию); `commitHash` = новый HEAD. Файл `.git/SQUASH_MSG`
-    удаляется (`git rev-parse --git-path SQUASH_MSG`);
-  - при ошибке/конфликте `git reset --hard HEAD` (безопасно: отслеживаемых изменений в
-    основной папке не было), очистка `SQUASH_MSG`, worktree и ветка остаются, ошибка
-    возвращается в UI/CLI.
+    --quiet`), возвращает `alreadyMerged: true` (stash при этом возвращается); иначе
+    `git commit -m <commitMessage>` (один коммит на сессию); `commitHash` = новый HEAD.
+    Файл `.git/SQUASH_MSG` удаляется (`git rev-parse --git-path SQUASH_MSG`);
+  - возвращает stash поверх нового HEAD: `git stash pop --index <stash>` (top-stash
+    сверяется по hash; при успехе stash удаляется, при конфликте остаётся; `400` с текстом
+    ошибки, сообщением о том, что ветка вмержена/коммит создан, и именем stash);
+  - при ошибке/конфликте squash `git reset --hard HEAD` в корне репозитория (правки
+    пользователя в stash, поэтому безопасно), очистка `SQUASH_MSG`, возврат stash через
+    `git stash pop --index`; если вернуть stash не удалось — stash сохраняется, текст
+    ошибки дополняется инструкцией `git stash pop`; worktree и ветка остаются, ошибка
+    возвращается в UI/CLI. Ignored-файлы в stash не попадают и проверкой пересечений не
+    учитываются (конфликт с ними приведёт к откату squash с сохранением правок в stash).
 - `SessionsService.mergeWorktree` проверяет `findActiveRunBySession(sessionId)` — при
   активном прогоне merge запрещён (в т.ч. агент не может вмержить свою же активную
   worktree-сессию). Уже вмерженная сессия (`mergedAt`) возвращает успех с
@@ -506,7 +530,8 @@ worktree без задачи: `type: chore`, `scope` = slug имени прое�
   задачи, для ручного — «Вручную»; подробности в `title`); при активном worktree
   (`!mergedAt && !missingAt`) —
   кнопка «Вмержить (squash)» с `window.confirm` (описывает авто-коммит, объединение в один
-  squash-коммит, удаление worktree/ветки и требование чистой основной папки), disabled при
+  squash-коммит, удаление worktree/ветки, сохранение незакоммиченных правок основной папки
+  и отказ при пересечении с изменениями ветки), disabled при
   `pending` или `mergingWorktree`, показывает `Loader2` при выполнении; при `mergedAt` —
   приглушённый бейдж «вмержена» (title упоминает squash-коммит); при `missingAt` — розовый
   бейдж «ветка потеряна» без кнопки мержа. В `SessionComposer` передаются
@@ -528,10 +553,15 @@ worktree без задачи: `type: chore`, `scope` = slug имени прое�
 - Удаление сессии не останавливает detached-воркер и не удаляет активный worktree/ветку
   (ветка и каталог в `<DATA_DIR>/worktrees` остаются; очистить можно вручную).
 - Merge не делает `push`, не разрешает конфликты и использует только squash-стратегию
-  (rebase/merge-коммиты не поддерживаются): при конфликте выполняется откат
-  `reset --hard HEAD`, ветка и worktree сохраняются; пользователь разрешает конфликт
-  вручную (в worktree) и повторяет squash. Состояние конфликта не хранится в БД —
-  возвращается ошибкой `400`.
+  (rebase/merge-коммиты не поддерживаются): при конфликте squash выполняется откат
+  `reset --hard HEAD` с возвратом правок пользователя из stash, ветка и worktree
+  сохраняются; пользователь разрешает конфликт вручную (в worktree) и повторяет squash.
+  Состояние конфликта не хранится в БД — возвращается ошибкой `400`.
+- Автоматическое разрешение пересечения правок пользователя с изменениями ветки не
+  выполняется: если незакоммиченные (staged/unstaged/untracked) изменения основной папки
+  затрагивают те же пути, что и ветка, мерж отклоняется `400` до каких-либо изменений;
+  пользователь сам коммитит/убирает/переименовывает пересекающиеся правки и повторяет
+  мерж. Ignored-файлы не сохраняются в stash и не участвуют в проверке пересечений.
 - Сверка с git на `GET /sessions` ленивая (при чтении списка), фонового watcher нет.
   Если ветку удалили вручную уже после того, как её коммиты были вмержены, отличить это
   от потери ветки нельзя: запись получает `missingAt` («ветка потеряна»), а не `mergedAt`.
@@ -543,11 +573,13 @@ worktree без задачи: `type: chore`, `scope` = slug имени прое�
 - Авто-коммит включает все изменения worktree, включая неотслеживаемые файлы (по
   правилам `.gitignore` проекта); пустые/неотслеживаемые служебные файлы в worktree не
   исключаются специально.
-- В основной папке в момент squash-мержа не должно быть незакоммиченных отслеживаемых
-  изменений (сервер вернёт ошибку до начала squash); также требуется, чтобы основная
-  папка была на той же ветке `baseBranch`, от которой создавался worktree.
-  Неотслеживаемые файлы основной папки не трогаются, но могут конфликтовать с файлами
-  ветки (git вернёт ошибку, squash откатится).
+- В основной папке в момент squash-мержа допускаются незакоммиченные изменения (staged,
+  unstaged, неотслеживаемые, кроме ignored): сервер сохраняет их в stash, выполняет squash
+  и возвращает поверх нового HEAD без потери раздельного состояния индекса; в squash-коммит
+  они не попадают. Требуется, чтобы основная папка была на той же ветке `baseBranch`, от
+  которой создавался worktree. Если правки пользователя затрагивают те же пути, что и
+  ветка, сервер возвращает `400` до изменений в основной папке; при неожиданном конфликте
+  `stash pop` stash сохраняется, а ошибка содержит инструкцию по ручному возврату.
 - Ручное включение создаёт ветку/каталог сразу и необратимо до squash-мержа: выключить или
   отменить worktree из UI нельзя, удалять/переключать ветки, выбирать базовую ветку или имя
   ветки UI не умеет; Git-панель по-прежнему не управляет ветками (см. 7-1). Включение

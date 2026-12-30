@@ -77,6 +77,31 @@ function normalizePrefix(output: string): string {
   return prefix.endsWith('/') ? prefix : `${prefix}/`;
 }
 
+interface UserStashInfo {
+  ref: string;
+  message: string;
+}
+
+function parseNullSeparated(output: string): string[] {
+  return output.split('\0').filter((entry) => entry.length > 0);
+}
+
+/** Пути из `git status --porcelain=v1 -z --no-renames` (отслеживаемые и неотслеживаемые). */
+function parseStatusPaths(output: string): string[] {
+  const paths: string[] = [];
+  for (const entry of output.split('\0')) {
+    if (entry.length < 4) continue;
+    const filePath = entry.slice(3);
+    if (filePath) paths.push(filePath);
+  }
+  return paths;
+}
+
+function formatPathList(paths: string[], max = 5): string {
+  const shown = paths.slice(0, max).join(', ');
+  return paths.length > max ? `${shown} и ещё ${paths.length - max}` : shown;
+}
+
 /**
  * Создание и вмерживание сессионных git-worktree.
  *
@@ -341,15 +366,101 @@ export class WorktreesService {
     }
   }
 
+  private async resolveRepoRoot(projectPath: string): Promise<string> {
+    try {
+      return (await execGit(['rev-parse', '--show-toplevel'], projectPath)).trim() || projectPath;
+    } catch {
+      return projectPath;
+    }
+  }
+
+  /** Все изменённые в основной папке пути: staged, unstaged и неотслеживаемые (не ignored). */
+  private async listWorkingTreePaths(repoRoot: string): Promise<string[]> {
+    const output = await execGit(
+      ['status', '--porcelain=v1', '-z', '--untracked-files=all', '--no-renames'],
+      repoRoot,
+    );
+    return [...new Set(parseStatusPaths(output))].sort();
+  }
+
+  /** Пути, которые меняет ветка относительно merge-base с текущим HEAD. */
+  private async listBranchChangedPaths(
+    repoRoot: string,
+    branchRef: string,
+  ): Promise<Set<string>> {
+    let base = '';
+    try {
+      base = (await execGit(['merge-base', 'HEAD', branchRef], repoRoot)).trim();
+    } catch {
+      base = '';
+    }
+    const range = base ? [base, branchRef] : ['HEAD', branchRef];
+    try {
+      const output = await execGit(
+        ['diff', '--name-only', '-z', '--no-renames', ...range],
+        repoRoot,
+      );
+      return new Set(parseNullSeparated(output));
+    } catch {
+      return new Set();
+    }
+  }
+
+  private async stashUserChanges(repoRoot: string, branch: string): Promise<UserStashInfo> {
+    const message = `dev-brain: правки основной папки перед squash-мержем ${branch}`;
+    try {
+      await execGit(
+        ['stash', 'push', '--include-untracked', '--message', message],
+        repoRoot,
+        MERGE_TIMEOUT_MS,
+      );
+      const ref = (
+        await execGit(['rev-parse', '--verify', '--quiet', 'refs/stash'], repoRoot)
+      ).trim();
+      if (!ref) throw new Error('stash не создан');
+      return { ref, message };
+    } catch (error) {
+      throw new BadRequestException(
+        `Не удалось сохранить незакоммиченные изменения основной папки: ${describeGitError(error)}`,
+      );
+    }
+  }
+
+  /**
+   * Возвращает правки пользователя поверх текущего HEAD (staged/unstaged/untracked).
+   * При конфликте stash не удаляется и остаётся доступным для ручного разбора.
+   */
+  private async popUserStash(
+    repoRoot: string,
+    stash: UserStashInfo,
+  ): Promise<{ ok: true } | { ok: false; error: string }> {
+    try {
+      const top = (
+        await execGit(['rev-parse', '--verify', '--quiet', 'stash@{0}'], repoRoot).catch(() => '')
+      ).trim();
+      const selector = top === stash.ref ? 'stash@{0}' : stash.ref;
+      await execGit(['stash', 'pop', '--index', selector], repoRoot, MERGE_TIMEOUT_MS);
+      return { ok: true };
+    } catch (error) {
+      return { ok: false, error: describeGitError(error) };
+    }
+  }
+
   /**
    * Коммитит незакоммиченные изменения worktree (если есть) и вливает ветку в
    * основную ветку одним squash-коммитом (плоская история, один коммит на
    * сессию). Сам по себе не удаляет worktree/ветку — очистка вынесена в
    * `cleanup`, чтобы вызывающий сервис успел зафиксировать факт мержа в БД до
    * разрушительных операций. Идемпотентен: если ветка уже содержится в
-   * основной, возвращает `alreadyMerged: true`. При конфликте или ошибке
-   * squash откатывается (основная папка должна быть без незакоммиченных
-   * отслеживаемых изменений), worktree и ветка сохраняются.
+   * основной, возвращает `alreadyMerged: true`.
+   *
+   * Незакоммиченные правки пользователя в основной папке (staged/unstaged/
+   * неотслеживаемые) сохраняются через `git stash push --include-untracked` и
+   * возвращаются поверх нового squash-коммита (`git stash pop --index`). Если
+   * правки пересекаются с путями, которые меняет ветка, мерж отклоняется до
+   * каких-либо изменений в основной папке. При ошибке/конфликте squash
+   * основная папка возвращается к HEAD, правки пользователя возвращаются из
+   * stash, worktree и ветка сохраняются.
    */
   async merge(input: WorktreeMergeInput): Promise<WorktreeMergeResult> {
     const worktree = input.worktree;
@@ -431,15 +542,38 @@ export class WorktreesService {
       }
     }
 
-    const baseStatus = await execGit(
-      ['status', '--porcelain', '--untracked-files=no'],
-      projectPath,
-    );
-    if (baseStatus.trim()) {
+    const repoRoot = await this.resolveRepoRoot(projectPath);
+    let userPaths: string[] = [];
+    try {
+      userPaths = await this.listWorkingTreePaths(repoRoot);
+    } catch (error) {
       throw new BadRequestException(
-        'Перед squash-мержем закоммитьте или уберите незакоммиченные изменения в основной папке',
+        `Не удалось проверить состояние основной папки: ${describeGitError(error)}`,
       );
     }
+
+    let stash: UserStashInfo | null = null;
+    if (userPaths.length > 0) {
+      const branchPaths = await this.listBranchChangedPaths(repoRoot, branchRef);
+      const overlapping = userPaths.filter((filePath) => branchPaths.has(filePath));
+      if (overlapping.length > 0) {
+        throw new BadRequestException(
+          `Не удалось вмержить ветку ${branch}: незакоммиченные изменения в основной папке пересекаются с изменениями ветки (${formatPathList(overlapping)}). Закоммитьте, уберите или переименуйте эти изменения и повторите вмерживание`,
+        );
+      }
+      stash = await this.stashUserChanges(repoRoot, branch);
+    }
+
+    const restoreStashAfterMerge = async (): Promise<void> => {
+      const mergedStash = stash;
+      if (!mergedStash) return;
+      const restored = await this.popUserStash(repoRoot, mergedStash);
+      if (!restored.ok) {
+        throw new BadRequestException(
+          `Ветка ${branch} вмержена${commitHash ? ` (коммит ${commitHash})` : ''}, но не удалось вернуть незакоммиченные изменения основной папки: ${restored.error}. Изменения сохранены в git stash (${mergedStash.message}) — разрешите конфликт и выполните git stash pop`,
+        );
+      }
+    };
 
     try {
       commitHash = await this.revParse('HEAD', projectPath);
@@ -456,20 +590,32 @@ export class WorktreesService {
         .catch(() => true);
       if (!hasStagedChanges) {
         await this.clearSquashMessage(projectPath);
+        await restoreStashAfterMerge();
         return { merged: true, branch, commitHash, committedChanges, alreadyMerged: true };
       }
       await execGit(['commit', '-m', input.commitMessage], projectPath, MERGE_TIMEOUT_MS);
       await this.clearSquashMessage(projectPath);
       commitHash = (await this.revParse('HEAD', projectPath)) ?? commitHash;
     } catch (error) {
-      // Основная папка перед squash была без отслеживаемых изменений, поэтому
-      // безопасно вернуть её к HEAD и убрать следы незавершённого squash.
-      await execGit(['reset', '--hard', 'HEAD'], projectPath).catch(() => undefined);
+      if (error instanceof BadRequestException) throw error;
+      // Правки пользователя (если были) убраны в stash, поэтому безопасно
+      // вернуть основную папку к HEAD и убрать следы незавершённого squash.
+      await execGit(['reset', '--hard', 'HEAD'], repoRoot).catch(() => undefined);
       await this.clearSquashMessage(projectPath);
+      let restoreNote = '';
+      const failedStash = stash;
+      if (failedStash) {
+        const restored = await this.popUserStash(repoRoot, failedStash);
+        restoreNote = restored.ok
+          ? ''
+          : `. Не удалось вернуть незакоммиченные изменения основной папки (${restored.error}); они сохранены в git stash (${failedStash.message}) — выполните git stash pop вручную`;
+      }
       throw new BadRequestException(
-        `Не удалось вмержить ветку ${branch}: ${describeGitError(error)}`,
+        `Не удалось вмержить ветку ${branch}: ${describeGitError(error)}${restoreNote}`,
       );
     }
+
+    await restoreStashAfterMerge();
 
     return { merged: true, branch, commitHash, committedChanges, alreadyMerged: false };
   }
