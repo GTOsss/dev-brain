@@ -81,6 +81,52 @@ Tauri-окно использует встроенный `web/dist` и ходи�
 Браузерный production-режим (NestJS API + раздача WebUI на :5173) остался доступен отдельно:
 `npm run start:web`.
 
+## Runtime-режим (запуск из релиза и обновление версии)
+
+Runtime-режим запускает Dev Brain не из исходников, а из готового релиза в
+`.dev-brain/releases/<id>/` (`manifest.json` со `status: "ready"`, `server/main.js`, `web/`).
+Отдельный процесс-супервизор (`scripts/runtime.mjs`) держит стабильный gateway на
+`WEB_PORT` (5173): раздаёт WebUI активного релиза, проксирует `/api`, `/socket.io`, `/ws` на
+backend (`API_PORT`, 3001) и обслуживает control API `/runtime/*`. Изменения исходников не
+перезапускают backend и не перезагружают UI — версия меняется только по явному apply.
+
+```bash
+npm run db:up          # PostgreSQL в Docker (один раз / при необходимости)
+npm run runtime        # супервизор + gateway :5173 + API :3001 из активного релиза
+# алиас: npm run dev:self
+```
+
+Остановка — `Ctrl+C` в терминале (SIGINT/SIGTERM): супервизор завершает backend-ребёнка и
+убирает маркер `.dev-brain/runtime/enabled`. Если готовых релизов нет, запуск завершится
+ошибкой с подсказкой выполнить `npm run release`.
+
+Состояние и логи:
+
+- `.dev-brain/runtime/active.json` — активный релиз (`releaseId`, `commit`, `updatedAt`);
+- `.dev-brain/runtime/status.json` — копия статуса для внешних наблюдателей (`phase`, `active`,
+  `available`, `error`, `lastApply`, `reloadRequired`);
+- `.dev-brain/runtime/enabled` — маркер включённого runtime (по нему другие процессы, например
+  автосборка после merge, понимают, что runtime-режим активен);
+- `.dev-brain/logs/runtime.log` — старт, выбор релиза, запуск/падение/перезапуск backend,
+  apply/rollback, ошибки.
+
+Control API (только loopback-запросы, без CORS):
+
+- `GET /runtime/status` → `{ runtime: true, phase, active: { id, commit, builtAt, branch },
+  available: [{ id, commit, builtAt, branch }], error, lastApply, reloadRequired, target,
+  updatedAt }`.
+  `phase`: `idle | starting | applying | rolling_back | failed`; `available` — готовые
+  неактивные релизы, новые первыми;
+- `POST /runtime/apply` с телом `{ "releaseId": "<id>" }` → `202 { accepted: true, status }`;
+  повторный вызов во время apply — `202 { accepted: false, inProgress: true, status }` (single
+  flight); несуществующий релиз — `404`, не-ready — `400`, уже активный — `200
+  { accepted: false, alreadyActive: true, status }`. Супервизор останавливает текущий
+  backend, запускает backend нового релиза, ждёт `GET /api/health` (таймаут
+  `RUNTIME_HEALTH_TIMEOUT_MS`, по умолчанию 45000 мс). Успех — обновляет `active.json`,
+  `phase: "idle"`, `reloadRequired: true`, `lastApply.ok: true`. Неудача — убивает кандидата,
+  поднимает предыдущий релиз, пишет `phase: "failed"` и ошибку в `error`/`lastApply`; gateway
+  при этом продолжает работать.
+
 ## Переменные окружения
 
 | Переменная | По умолчанию | Описание |
@@ -89,6 +135,7 @@ Tauri-окно использует встроенный `web/dist` и ходи�
 | `DB_USER` / `DB_PASSWORD` / `DB_NAME` | `dev_brain` | Учётные данные БД |
 | `API_PORT` | `3001` | Порт NestJS |
 | `WEB_PORT` | `5173` | Порт WebUI |
+| `RUNTIME_HEALTH_TIMEOUT_MS` | `45000` | Таймаут health-check `/api/health` при старте/apply runtime |
 | `VITE_API_URL` | `http://127.0.0.1:3001` | Origin API для desktop UI (в web задаёт цель Vite-прокси) |
 | `VITE_SOCKET_URL` | — | Явный origin Socket.IO (переопределяет автоопределение) |
 | `JWT_SECRET` | `change-me-in-production` | Секрет JWT |
@@ -105,6 +152,7 @@ dev-brain/
 ├── docker-compose.yml        # PostgreSQL и Alpine-полигон для разработки
 ├── data/harness-presets.json # Пресеты моделей harness
 ├── scripts/wait-for-api.mjs  # Ожидание готовности API перед стартом WebUI
+├── scripts/runtime.mjs       # Runtime-супервизор: gateway :5173 + backend из релиза + apply/rollback
 ├── server/                   # NestJS API (модульная структура по фичам)
 │   └── src/
 │       ├── auth/             # JWT-авторизация, дефолтный админ

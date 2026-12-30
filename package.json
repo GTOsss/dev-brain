@@ -15,6 +15,8 @@
     "dev:back": "npm run db:up && npm run dev -w server",
     "dev:front:web": "npm run dev:web -w web",
     "dev:front:desk": "npm run dev:desk -w web",
+    "runtime": "node scripts/runtime.mjs",
+    "dev:self": "node scripts/runtime.mjs",
     "build": "npm run build:core && npm run build:back && npm run build:front && npm run build:tauri",
     "build:back": "npm run build -w server",
     "build:front": "npm run build -w web",

@@ -1,0 +1,1092 @@
+import { spawn, spawnSync } from 'node:child_process';
+import {
+  appendFileSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
+import net from 'node:net';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import express from 'express';
+import { createProxyMiddleware } from 'http-proxy-middleware';
+
+/**
+ * Runtime-супервизор Dev Brain.
+ *
+ * Держит стабильный gateway на WEB_PORT (5173): раздаёт WebUI активного релиза
+ * из .dev-brain/releases/<id>/ и проксирует /api, /socket.io, /ws на backend.
+ * Backend — отдельный процесс node <release>/server/main.js; при apply супервизор
+ * перезапускает его с health-check и откатом на предыдущий активный релиз.
+ */
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const devBrainDir = path.join(root, '.dev-brain');
+const releasesDir = path.join(devBrainDir, 'releases');
+const runtimeDir = path.join(devBrainDir, 'runtime');
+const logsDir = path.join(devBrainDir, 'logs');
+const activeFile = path.join(runtimeDir, 'active.json');
+const statusFile = path.join(runtimeDir, 'status.json');
+const enabledFile = path.join(runtimeDir, 'enabled');
+const runtimeLogFile = path.join(logsDir, 'runtime.log');
+
+const PHASE = {
+  idle: 'idle',
+  starting: 'starting',
+  applying: 'applying',
+  rollingBack: 'rolling_back',
+  failed: 'failed',
+};
+
+function ensureDirs() {
+  mkdirSync(runtimeDir, { recursive: true });
+  mkdirSync(logsDir, { recursive: true });
+}
+
+function log(message, level = 'info') {
+  const line = `[${new Date().toISOString()}] [runtime] [${level}] ${message}`;
+  try {
+    ensureDirs();
+    appendFileSync(runtimeLogFile, `${line}\n`, 'utf8');
+  } catch {
+    // лог не должен ронять супервизор
+  }
+  const out = level === 'error' ? console.error : console.log;
+  out(`[runtime] ${message}`);
+}
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function readTextFile(file) {
+  return readFileSync(file, 'utf8').replace(/^\uFEFF/, '');
+}
+
+function readJsonFile(file) {
+  try {
+    if (!existsSync(file)) return null;
+    return JSON.parse(readTextFile(file));
+  } catch {
+    return null;
+  }
+}
+
+function writeJsonAtomic(file, data) {
+  ensureDirs();
+  const payload = `${JSON.stringify(data, null, 2)}\n`;
+  const tmp = `${file}.${process.pid}.tmp`;
+  try {
+    writeFileSync(tmp, payload, 'utf8');
+    try {
+      renameSync(tmp, file);
+    } catch {
+      writeFileSync(file, payload, 'utf8');
+      rmSync(tmp, { force: true });
+    }
+  } catch (error) {
+    log(`Не удалось записать ${path.relative(root, file)}: ${error.message}`, 'error');
+  }
+}
+
+function readEnvFile(file) {
+  const result = {};
+  if (!existsSync(file)) return result;
+  let content = '';
+  try {
+    content = readTextFile(file);
+  } catch {
+    return result;
+  }
+  for (const rawLine of content.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith('#')) continue;
+    const match = line.match(/^(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$/);
+    if (!match) continue;
+    let value = match[2].trim();
+    if (
+      (value.startsWith('"') && value.endsWith('"')) ||
+      (value.startsWith("'") && value.endsWith("'"))
+    ) {
+      value = value.slice(1, -1);
+    }
+    result[match[1]] = value;
+  }
+  return result;
+}
+
+const fileEnv = readEnvFile(path.join(root, '.env'));
+
+function envValue(key, fallback = '') {
+  const fromProcess = process.env[key];
+  if (fromProcess !== undefined && fromProcess !== null && String(fromProcess).trim() !== '') {
+    return String(fromProcess).trim();
+  }
+  const fromFile = fileEnv[key];
+  if (fromFile !== undefined && fromFile !== null && String(fromFile).trim() !== '') {
+    return String(fromFile).trim();
+  }
+  return fallback;
+}
+
+const apiPort = Number(envValue('API_PORT', '3001'));
+const webPort = Number(envValue('WEB_PORT', '5173'));
+const healthTimeoutMs = Number(envValue('RUNTIME_HEALTH_TIMEOUT_MS', '45000'));
+const configuredDataDir = envValue('DATA_DIR', '');
+const dataDir = configuredDataDir
+  ? path.resolve(root, configuredDataDir)
+  : path.join(root, 'data');
+
+if (!Number.isInteger(apiPort) || apiPort <= 0 || apiPort > 65535) {
+  console.error(`[runtime] Некорректный API_PORT: ${apiPort}`);
+  process.exit(1);
+}
+if (!Number.isInteger(webPort) || webPort <= 0 || webPort > 65535) {
+  console.error(`[runtime] Некорректный WEB_PORT: ${webPort}`);
+  process.exit(1);
+}
+
+// ---------------------------------------------------------------------------
+// Релизы
+// ---------------------------------------------------------------------------
+
+function isValidReleaseId(id) {
+  return (
+    typeof id === 'string' &&
+    id.length > 0 &&
+    id !== '.' &&
+    id !== '..' &&
+    !id.includes('/') &&
+    !id.includes('\\')
+  );
+}
+
+function inspectRelease(id) {
+  if (!isValidReleaseId(id)) return null;
+  const dir = path.join(releasesDir, id);
+  if (!existsSync(dir)) return null;
+  try {
+    if (!statSync(dir).isDirectory()) return null;
+  } catch {
+    return null;
+  }
+  const base = { id, dir, ready: false, reason: '', manifest: null, commit: '', branch: '', builtAt: '' };
+  const manifestPath = path.join(dir, 'manifest.json');
+  if (!existsSync(manifestPath)) {
+    return { ...base, reason: 'нет manifest.json' };
+  }
+  let manifest;
+  try {
+    manifest = JSON.parse(readTextFile(manifestPath));
+  } catch (error) {
+    return { ...base, reason: `manifest.json повреждён (${error.message})` };
+  }
+  if (!manifest || typeof manifest !== 'object') {
+    return { ...base, reason: 'manifest.json имеет неверный формат' };
+  }
+  const releaseId = typeof manifest.id === 'string' && manifest.id.trim() ? manifest.id : id;
+  const artifacts = manifest.artifacts && typeof manifest.artifacts === 'object' ? manifest.artifacts : {};
+  const serverRel = typeof artifacts.server === 'string' && artifacts.server ? artifacts.server : 'server';
+  const webRel = typeof artifacts.web === 'string' && artifacts.web ? artifacts.web : 'web';
+  const entry = path.resolve(dir, serverRel, 'main.js');
+  const commit =
+    typeof manifest.commitHash === 'string'
+      ? manifest.commitHash
+      : typeof manifest.commit === 'string'
+        ? manifest.commit
+        : '';
+  const info = {
+    id: releaseId,
+    dir,
+    manifest,
+    commit,
+    branch: typeof manifest.branch === 'string' ? manifest.branch : '',
+    builtAt: typeof manifest.builtAt === 'string' ? manifest.builtAt : '',
+    serverRel,
+    webRel,
+    entry,
+    ready: false,
+    reason: '',
+  };
+  if (manifest.status !== 'ready') {
+    return { ...info, reason: `статус ${JSON.stringify(manifest.status)} вместо "ready"` };
+  }
+  if (!existsSync(entry)) {
+    return { ...info, reason: `нет ${path.posix.join(serverRel, 'main.js')}` };
+  }
+  info.ready = true;
+  return info;
+}
+
+function compareReleasesDesc(a, b) {
+  const ta = Date.parse(a.builtAt || '');
+  const tb = Date.parse(b.builtAt || '');
+  const va = Number.isNaN(ta) ? 0 : ta;
+  const vb = Number.isNaN(tb) ? 0 : tb;
+  if (va !== vb) return vb - va;
+  return String(b.id).localeCompare(String(a.id));
+}
+
+function scanReadyReleases() {
+  if (!existsSync(releasesDir)) return [];
+  let entries = [];
+  try {
+    entries = readdirSync(releasesDir, { withFileTypes: true });
+  } catch {
+    return [];
+  }
+  const ready = [];
+  for (const entry of entries) {
+    if (!entry.isDirectory() || entry.name.startsWith('.')) continue;
+    const info = inspectRelease(entry.name);
+    if (info?.ready) ready.push(info);
+  }
+  ready.sort(compareReleasesDesc);
+  return ready;
+}
+
+function toPublicRelease(info) {
+  return {
+    id: info.id,
+    commit: info.commit,
+    builtAt: info.builtAt,
+    branch: info.branch,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Состояние
+// ---------------------------------------------------------------------------
+
+let activeRelease = null;
+let availableCache = [];
+let phase = PHASE.starting;
+let errorMessage = null;
+let lastApply = null;
+let reloadRequired = false;
+let targetRelease = null;
+let applying = false;
+let shuttingDown = false;
+let gatewayServer = null;
+let scanTimer = null;
+let restartTimer = null;
+let crashBackoffMs = 1000;
+let activeBackend = null;
+const allHandles = new Set();
+
+let backendLock = Promise.resolve();
+function withBackendLock(fn) {
+  const run = backendLock.then(fn, fn);
+  backendLock = run.then(
+    () => undefined,
+    () => undefined,
+  );
+  return run;
+}
+
+function refreshReleases() {
+  const ready = scanReadyReleases();
+  const next = ready
+    .filter((release) => !activeRelease || release.id !== activeRelease.id)
+    .map(toPublicRelease);
+  const prevJson = JSON.stringify(availableCache);
+  const nextJson = JSON.stringify(next);
+  availableCache = next;
+  return prevJson !== nextJson;
+}
+
+function buildStatus() {
+  return {
+    runtime: true,
+    phase,
+    active: activeRelease ? toPublicRelease(activeRelease) : null,
+    available: availableCache,
+    error: errorMessage,
+    lastApply,
+    reloadRequired,
+    target: targetRelease ? toPublicRelease(targetRelease) : null,
+    updatedAt: new Date().toISOString(),
+  };
+}
+
+function persistStatus() {
+  writeJsonAtomic(statusFile, buildStatus());
+}
+
+function persistActive() {
+  if (!activeRelease) return;
+  writeJsonAtomic(activeFile, {
+    releaseId: activeRelease.id,
+    commit: activeRelease.commit,
+    updatedAt: new Date().toISOString(),
+  });
+}
+
+function writeEnabledMarker() {
+  writeJsonAtomic(enabledFile, {
+    enabled: true,
+    pid: process.pid,
+    startedAt: new Date().toISOString(),
+    webPort,
+    apiPort,
+  });
+}
+
+function removeEnabledMarker() {
+  try {
+    rmSync(enabledFile, { force: true });
+  } catch {
+    // ignore
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Backend-процесс
+// ---------------------------------------------------------------------------
+
+function childEnv() {
+  return {
+    ...fileEnv,
+    ...process.env,
+    NODE_ENV: 'production',
+    DEV_BRAIN_STATIC_WEB: '0',
+    API_PORT: String(apiPort),
+    WEB_PORT: String(webPort),
+    DATA_DIR: dataDir,
+    DEV_BRAIN_ROOT: root,
+  };
+}
+
+function spawnBackend(release) {
+  const child = spawn(process.execPath, [release.entry], {
+    cwd: root,
+    env: childEnv(),
+    stdio: ['ignore', 'pipe', 'pipe'],
+    windowsHide: true,
+  });
+  const handle = {
+    child,
+    release,
+    stopping: false,
+    supervised: false,
+    exited: false,
+    exitCode: null,
+    exitSignal: null,
+    tail: [],
+  };
+  allHandles.add(handle);
+
+  const capture = (chunk, stream) => {
+    const text = chunk.toString();
+    for (const rawLine of text.split(/\r?\n/)) {
+      const line = rawLine.trimEnd();
+      if (!line) continue;
+      handle.tail.push(line);
+      if (handle.tail.length > 20) handle.tail.shift();
+      const out = stream === 'stderr' ? console.error : console.log;
+      out(`[backend ${release.id}] ${line}`);
+    }
+  };
+  child.stdout?.on('data', (chunk) => capture(chunk, 'stdout'));
+  child.stderr?.on('data', (chunk) => capture(chunk, 'stderr'));
+
+  child.on('error', (error) => {
+    log(`Не удалось запустить backend ${release.id}: ${error.message}`, 'error');
+    handle.tail.push(`spawn error: ${error.message}`);
+  });
+
+  child.on('exit', (code, signal) => {
+    handle.exited = true;
+    handle.exitCode = code;
+    handle.exitSignal = signal;
+    allHandles.delete(handle);
+    log(
+      `Backend ${release.id} завершился (код ${code ?? '?'}${signal ? `, сигнал ${signal}` : ''})`,
+    );
+    if (
+      !shuttingDown &&
+      !applying &&
+      handle.supervised &&
+      handle === activeBackend &&
+      !handle.stopping
+    ) {
+      handleUnexpectedExit(handle, code, signal);
+    }
+  });
+
+  return handle;
+}
+
+function isHandleAlive(handle) {
+  return Boolean(
+    handle &&
+      !handle.exited &&
+      handle.child.exitCode === null &&
+      handle.child.signalCode === null,
+  );
+}
+
+function killBackendHandle(handle, reason) {
+  if (!handle) return Promise.resolve();
+  handle.stopping = true;
+  if (!isHandleAlive(handle)) return Promise.resolve();
+  log(`Останавливаю backend ${handle.release.id}${reason ? ` (${reason})` : ''}`);
+  return new Promise((resolve) => {
+    let finished = false;
+    const finish = () => {
+      if (finished) return;
+      finished = true;
+      clearTimeout(hardTimer);
+      clearInterval(pollTimer);
+      resolve();
+    };
+    const child = handle.child;
+    child.once('exit', finish);
+    const hardTimer = setTimeout(finish, 6000);
+    const pollTimer = setInterval(() => {
+      if (handle.exited || !isHandleAlive(handle)) finish();
+    }, 50);
+
+    try {
+      if (process.platform === 'win32') {
+        // На Windows child.kill() не завершает дерево процессов — используем taskkill /T /F.
+        spawnSync('taskkill', ['/PID', String(child.pid), '/T', '/F'], {
+          stdio: 'ignore',
+          windowsHide: true,
+        });
+      } else {
+        try {
+          child.kill('SIGTERM');
+        } catch {
+          // ignore
+        }
+        setTimeout(() => {
+          if (isHandleAlive(handle)) {
+            try {
+              child.kill('SIGKILL');
+            } catch {
+              // ignore
+            }
+          }
+        }, 3000).unref?.();
+      }
+    } catch {
+      // ignore
+    }
+  });
+}
+
+function isPortOpen(port) {
+  return new Promise((resolve) => {
+    const socket = net.connect({ host: '127.0.0.1', port });
+    let done = false;
+    const finish = (open) => {
+      if (done) return;
+      done = true;
+      socket.destroy();
+      resolve(open);
+    };
+    socket.setTimeout(400, () => finish(true));
+    socket.once('connect', () => finish(true));
+    socket.once('error', () => finish(false));
+  });
+}
+
+async function waitForPortClosed(port, timeoutMs = 5000) {
+  const startedAt = Date.now();
+  while (Date.now() - startedAt < timeoutMs) {
+    if (!(await isPortOpen(port))) return true;
+    await sleep(150);
+  }
+  return false;
+}
+
+async function waitForHealth(handle, timeoutMs, abortFn = () => shuttingDown) {
+  const startedAt = Date.now();
+  const url = `http://127.0.0.1:${apiPort}/api/health`;
+  while (Date.now() - startedAt < timeoutMs) {
+    if (abortFn()) {
+      return { ok: false, aborted: true, error: 'Запуск backend прерван' };
+    }
+    if (!isHandleAlive(handle)) {
+      const tail = handle.tail.length ? `: ${handle.tail.slice(-5).join(' | ')}` : '';
+      return {
+        ok: false,
+        error: `Backend завершился до готовности (код ${handle.exitCode ?? '?'})${
+          handle.exitSignal ? `, сигнал ${handle.exitSignal}` : ''
+        }${tail}`,
+      };
+    }
+    let timer = null;
+    try {
+      const controller = new AbortController();
+      timer = setTimeout(() => controller.abort(), 2000);
+      const response = await fetch(url, { signal: controller.signal });
+      if (response.ok) return { ok: true };
+    } catch {
+      // backend ещё поднимается
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+    await sleep(300);
+  }
+  return {
+    ok: false,
+    error: `Backend не ответил на ${url} за ${Math.round(timeoutMs / 1000)} с`,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Перезапуск при падении и apply/rollback
+// ---------------------------------------------------------------------------
+
+function handleUnexpectedExit(handle, code, signal) {
+  activeBackend = null;
+  const tail = handle.tail.length ? `: ${handle.tail.slice(-5).join(' | ')}` : '';
+  errorMessage = `Backend ${handle.release.id} аварийно завершился (код ${code ?? '?'}${
+    signal ? `, сигнал ${signal}` : ''
+  })${tail}`;
+  phase = PHASE.failed;
+  persistStatus();
+  log(errorMessage, 'error');
+  scheduleRestart(handle.release);
+}
+
+function scheduleRestart(release) {
+  if (shuttingDown || !release) return;
+  if (restartTimer) return;
+  const delay = crashBackoffMs;
+  crashBackoffMs = Math.min(crashBackoffMs * 2, 30000);
+  log(`Перезапуск backend ${release.id} запланирован через ${delay} мс`);
+  restartTimer = setTimeout(() => {
+    restartTimer = null;
+    void withBackendLock(async () => {
+      if (shuttingDown || applying || activeBackend) return;
+      if (shuttingDown) return;
+      phase = PHASE.starting;
+      persistStatus();
+      log(`Перезапуск backend ${release.id}...`);
+      const handle = spawnBackend(release);
+      const health = await waitForHealth(handle, healthTimeoutMs, () => shuttingDown || applying);
+      if (!health.ok) {
+        await killBackendHandle(handle, 'неудачный перезапуск');
+        await waitForPortClosed(apiPort, 2000);
+        if (shuttingDown || applying || health.aborted) return;
+        errorMessage = `Backend ${release.id} не запустился при перезапуске: ${health.error}`;
+        phase = PHASE.failed;
+        persistStatus();
+        log(errorMessage, 'error');
+        scheduleRestart(release);
+        return;
+      }
+      if (shuttingDown || applying) {
+        await killBackendHandle(handle, 'прервано');
+        return;
+      }
+      handle.supervised = true;
+      activeBackend = handle;
+      crashBackoffMs = 1000;
+      phase = PHASE.idle;
+      errorMessage = null;
+      persistStatus();
+      log(`Backend ${release.id} восстановлен (health OK)`);
+    });
+  }, delay);
+}
+
+async function runApply(release) {
+  const startedAt = new Date().toISOString();
+  const previous = activeRelease;
+  log(`apply: переключение ${previous?.id ?? '—'} -> ${release.id} (commit ${release.commit || '?'})`);
+
+  try {
+    await withBackendLock(async () => {
+      if (shuttingDown) return;
+
+      // Останавливаем текущий backend.
+      const oldHandle = activeBackend;
+      activeBackend = null;
+      if (oldHandle) {
+        await killBackendHandle(oldHandle, 'apply');
+        await waitForPortClosed(apiPort, 5000);
+      }
+      if (shuttingDown) return;
+
+      // Запускаем кандидата.
+      log(`apply: запуск backend ${release.id}`);
+      const candidate = spawnBackend(release);
+      const health = await waitForHealth(candidate, healthTimeoutMs, () => shuttingDown);
+
+      if (shuttingDown) {
+        await killBackendHandle(candidate, 'завершение работы');
+        return;
+      }
+
+      if (health.ok) {
+        candidate.supervised = true;
+        activeBackend = candidate;
+        activeRelease = release;
+        persistActive();
+        refreshReleases();
+        phase = PHASE.idle;
+        errorMessage = null;
+        reloadRequired = true;
+        targetRelease = null;
+        lastApply = {
+          releaseId: release.id,
+          ok: true,
+          rolledBackTo: null,
+          error: null,
+          startedAt,
+          finishedAt: new Date().toISOString(),
+        };
+        persistStatus();
+        log(`apply: релиз ${release.id} применён и активен (health OK)`);
+        return;
+      }
+
+      // Кандидат не прошёл health-check — откат.
+      log(`apply: релиз ${release.id} не прошёл health-check: ${health.error}`, 'error');
+      await killBackendHandle(candidate, 'health-check не пройден');
+      await waitForPortClosed(apiPort, 5000);
+
+      let rollbackOk = false;
+      let rollbackError = '';
+      if (previous) {
+        phase = PHASE.rollingBack;
+        targetRelease = release;
+        persistStatus();
+        log(`apply: откат на предыдущий релиз ${previous.id}`);
+        const rollbackHandle = spawnBackend(previous);
+        const rollbackHealth = await waitForHealth(
+          rollbackHandle,
+          healthTimeoutMs,
+          () => shuttingDown,
+        );
+        if (rollbackHealth.ok && !shuttingDown) {
+          rollbackHandle.supervised = true;
+          activeBackend = rollbackHandle;
+          rollbackOk = true;
+          log(`apply: откат выполнен, активен релиз ${previous.id}`);
+        } else {
+          rollbackError = rollbackHealth.aborted
+            ? 'завершение работы'
+            : rollbackHealth.error;
+          log(`apply: откат на ${previous.id} не удался: ${rollbackError}`, 'error');
+          await killBackendHandle(rollbackHandle, 'откат не удался');
+          await waitForPortClosed(apiPort, 2000);
+        }
+      }
+
+      const details =
+        `Не удалось применить релиз ${release.id}: ${health.error}` +
+        (previous
+          ? rollbackOk
+            ? `; выполнен откат на ${previous.id}`
+            : `; откат на ${previous.id} не удался${rollbackError ? ` (${rollbackError})` : ''}`
+          : '');
+      phase = PHASE.failed;
+      errorMessage = details;
+      reloadRequired = false;
+      targetRelease = null;
+      lastApply = {
+        releaseId: release.id,
+        ok: false,
+        rolledBackTo: rollbackOk && previous ? previous.id : null,
+        error: details,
+        startedAt,
+        finishedAt: new Date().toISOString(),
+      };
+      persistStatus();
+      log(`apply: ${details}`, 'error');
+
+      if (previous && !rollbackOk && !shuttingDown) {
+        scheduleRestart(previous);
+      }
+    });
+  } catch (error) {
+    const details = `Ошибка применения релиза ${release.id}: ${error?.message ?? error}`;
+    phase = PHASE.failed;
+    errorMessage = details;
+    targetRelease = null;
+    lastApply = {
+      releaseId: release.id,
+      ok: false,
+      rolledBackTo: null,
+      error: details,
+      startedAt,
+      finishedAt: new Date().toISOString(),
+    };
+    persistStatus();
+    log(details, 'error');
+  } finally {
+    applying = false;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Gateway и Control API
+// ---------------------------------------------------------------------------
+
+function isLoopbackRequest(req) {
+  const address = req.socket?.remoteAddress || '';
+  return address === '127.0.0.1' || address === '::1' || address === '::ffff:127.0.0.1';
+}
+
+const staticMiddlewareCache = new Map();
+function getStaticMiddleware(release) {
+  const key = `${release.dir}|${release.webRel}`;
+  let middleware = staticMiddlewareCache.get(key);
+  if (!middleware) {
+    const webDir = path.resolve(release.dir, release.webRel);
+    middleware = express.static(webDir, { index: 'index.html' });
+    staticMiddlewareCache.set(key, middleware);
+  }
+  return middleware;
+}
+
+let lastProxyErrorLogAt = 0;
+function handleProxyError(error, _req, res) {
+  const now = Date.now();
+  if (now - lastProxyErrorLogAt > 5000) {
+    lastProxyErrorLogAt = now;
+    log(`gateway: backend недоступен (${error?.code || error?.message || error})`, 'error');
+  }
+  if (!res) return;
+  if (typeof res.writeHead === 'function' && !res.headersSent) {
+    try {
+      res.writeHead(502, { 'Content-Type': 'application/json; charset=utf-8' });
+      res.end(
+        JSON.stringify({
+          statusCode: 502,
+          message: 'Backend временно недоступен (перезапуск или обновление версии)',
+        }),
+      );
+    } catch {
+      // ignore
+    }
+  } else if (typeof res.end === 'function') {
+    try {
+      res.end();
+    } catch {
+      // ignore
+    }
+  }
+}
+
+function createGatewayApp() {
+  const app = express();
+  app.disable('x-powered-by');
+
+  app.use('/runtime', express.json({ limit: '64kb' }));
+
+  app.get('/runtime/status', (req, res) => {
+    if (!isLoopbackRequest(req)) {
+      return res.status(403).json({ error: 'Runtime control API доступен только с loopback' });
+    }
+    const changed = refreshReleases();
+    if (changed) persistStatus();
+    res.json(buildStatus());
+  });
+
+  app.post('/runtime/apply', (req, res) => {
+    if (!isLoopbackRequest(req)) {
+      return res.status(403).json({ error: 'Runtime control API доступен только с loopback' });
+    }
+    if (applying || phase === PHASE.applying || phase === PHASE.rollingBack) {
+      return res.status(202).json({ accepted: false, inProgress: true, status: buildStatus() });
+    }
+    const releaseId = typeof req.body?.releaseId === 'string' ? req.body.releaseId.trim() : '';
+    if (!releaseId) {
+      return res.status(400).json({ error: 'Поле releaseId обязательно' });
+    }
+    const info = inspectRelease(releaseId);
+    if (!info) {
+      return res
+        .status(404)
+        .json({ error: `Релиз "${releaseId}" не найден в .dev-brain/releases/` });
+    }
+    if (info.id !== releaseId) {
+      return res.status(400).json({
+        error: `Идентификатор релиза "${releaseId}" не совпадает с manifest.id "${info.id}"`,
+      });
+    }
+    if (!info.ready) {
+      return res.status(400).json({ error: `Релиз "${releaseId}" не готов: ${info.reason}` });
+    }
+    if (activeRelease && info.id === activeRelease.id) {
+      return res
+        .status(200)
+        .json({ accepted: false, alreadyActive: true, status: buildStatus() });
+    }
+
+    // Single-flight: флаг выставляется синхронно до ответа/планирования работы.
+    applying = true;
+    if (restartTimer) {
+      clearTimeout(restartTimer);
+      restartTimer = null;
+    }
+    phase = PHASE.applying;
+    targetRelease = info;
+    errorMessage = null;
+    reloadRequired = false;
+    persistStatus();
+    log(`apply: получен запрос на релиз ${info.id}, запускаю переключение`);
+    res.status(202).json({ accepted: true, status: buildStatus() });
+    void runApply(info);
+  });
+
+  app.use('/runtime', (_req, res) => {
+    res.status(404).json({ error: 'Неизвестный runtime endpoint' });
+  });
+
+  // Монтируем прокси на корень с pathFilter: при mount на /api Express срезает
+  // префикс из req.url, и backend получает неполный путь.
+  const proxy = createProxyMiddleware({
+    pathFilter: ['/api', '/socket.io', '/ws'],
+    target: `http://127.0.0.1:${apiPort}`,
+    changeOrigin: true,
+    ws: true,
+    on: {
+      error: handleProxyError,
+    },
+  });
+  app.use(proxy);
+
+  // Статика активного релиза + SPA-fallback; активный релиз может смениться без рестарта gateway.
+  app.use((req, res, next) => {
+    const release = activeRelease;
+    if (!release) {
+      return res.status(503).send('Активный релиз недоступен. Выполните: npm run release');
+    }
+    getStaticMiddleware(release)(req, res, (staticError) => {
+      if (staticError) return next(staticError);
+      if (req.method !== 'GET' && req.method !== 'HEAD') return next();
+      const webDir = path.resolve(release.dir, release.webRel);
+      const indexPath = path.join(webDir, 'index.html');
+      if (existsSync(indexPath)) {
+        // root обязателен: путь релиза лежит в .dev-brain (сегмент с точкой),
+        // и sendFile без root считает его dotfile и отвечает 404.
+        return res.sendFile('index.html', { root: webDir });
+      }
+      return res.status(503).send('WebUI не собран в активном релизе');
+    });
+  });
+
+  app.use((_req, res) => {
+    res.status(404).send('Not found');
+  });
+
+  app.use((err, _req, res, _next) => {
+    if (err?.type === 'entity.parse.failed') {
+      return res.status(400).json({ error: 'Некорректный JSON в теле запроса' });
+    }
+    log(`gateway: ошибка обработки запроса: ${err?.message ?? err}`, 'error');
+    if (!res.headersSent) res.status(500).send('Internal error');
+  });
+
+  return app;
+}
+
+function startGateway() {
+  return new Promise((resolve, reject) => {
+    const app = createGatewayApp();
+    const server = app.listen(webPort, () => {
+      log(`Gateway запущен: http://localhost:${webPort}`);
+      resolve(server);
+    });
+    server.on('error', (error) => {
+      reject(error);
+    });
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Жизненный цикл
+// ---------------------------------------------------------------------------
+
+function chooseInitialRelease() {
+  const ready = scanReadyReleases();
+  if (ready.length === 0) {
+    const message =
+      'Нет готовых релизов в .dev-brain/releases/. Соберите релиз командой: npm run release';
+    log(message, 'error');
+    console.error(`[runtime] ${message}`);
+    process.exit(1);
+  }
+  const activeState = readJsonFile(activeFile);
+  let chosen = null;
+  if (activeState?.releaseId) {
+    chosen = ready.find((release) => release.id === activeState.releaseId) ?? null;
+    if (!chosen) {
+      log(
+        `Релиз ${activeState.releaseId} из active.json не найден или не ready — выбираю последний готовый`,
+      );
+    }
+  }
+  if (!chosen) chosen = ready[0];
+  activeRelease = chosen;
+  refreshReleases();
+  persistActive();
+  log(`Активный релиз: ${chosen.id} (commit ${chosen.commit || '?'}, builtAt ${chosen.builtAt || '?'})`);
+}
+
+async function runInitialStart() {
+  let delay = 1000;
+  while (!shuttingDown) {
+    if (applying) {
+      await sleep(200);
+      continue;
+    }
+    if (activeBackend?.supervised) return;
+    const release = activeRelease;
+    phase = PHASE.starting;
+    persistStatus();
+    log(`Запуск backend ${release.id}...`);
+
+    const outcome = await withBackendLock(async () => {
+      if (shuttingDown || applying || activeBackend?.supervised) return 'skip';
+      phase = PHASE.starting;
+      persistStatus();
+      const handle = spawnBackend(release);
+      const health = await waitForHealth(handle, healthTimeoutMs, () => shuttingDown || applying);
+      if (health.ok) {
+        if (shuttingDown || applying) {
+          await killBackendHandle(handle, 'прервано');
+          return 'skip';
+        }
+        handle.supervised = true;
+        activeBackend = handle;
+        crashBackoffMs = 1000;
+        phase = PHASE.idle;
+        errorMessage = null;
+        persistStatus();
+        log(`Backend ${release.id} готов (health OK)`);
+        return 'ok';
+      }
+      await killBackendHandle(handle, 'ошибка старта');
+      await waitForPortClosed(apiPort, 2000);
+      if (health.aborted) return 'aborted';
+      errorMessage = `Не удалось запустить backend ${release.id}: ${health.error}`;
+      phase = PHASE.failed;
+      persistStatus();
+      log(errorMessage, 'error');
+      return 'failed';
+    });
+
+    if (outcome === 'ok' || outcome === 'skip') return;
+    if (outcome === 'aborted') {
+      if (shuttingDown) return;
+      while (applying && !shuttingDown) await sleep(200);
+      if (shuttingDown) return;
+      if (activeBackend) return;
+      // apply мог завершиться откатом/ошибкой — даём шанс планировщику перезапуска
+      if (restartTimer) return;
+    }
+    log(`Повтор запуска backend ${activeRelease.id} через ${delay} мс`);
+    await sleep(delay);
+    delay = Math.min(delay * 2, 30000);
+  }
+}
+
+async function shutdown(signal, code = 0) {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  log(`Получен ${signal}, останавливаю runtime...`);
+  if (restartTimer) {
+    clearTimeout(restartTimer);
+    restartTimer = null;
+  }
+  if (scanTimer) {
+    clearInterval(scanTimer);
+    scanTimer = null;
+  }
+  if (gatewayServer) {
+    await new Promise((resolve) => {
+      try {
+        gatewayServer.close(() => resolve());
+      } catch {
+        resolve();
+      }
+      setTimeout(resolve, 1000).unref?.();
+    });
+  }
+  const handles = [...allHandles];
+  await Promise.all(handles.map((handle) => killBackendHandle(handle, 'shutdown')));
+  if (activeBackend) activeBackend = null;
+  removeEnabledMarker();
+  phase = PHASE.idle;
+  targetRelease = null;
+  persistStatus();
+  log('Runtime остановлен.');
+  process.exit(code);
+}
+
+function killChildrenSyncOnExit() {
+  for (const handle of allHandles) {
+    if (!isHandleAlive(handle)) continue;
+    try {
+      if (process.platform === 'win32') {
+        spawnSync('taskkill', ['/PID', String(handle.child.pid), '/T', '/F'], {
+          stdio: 'ignore',
+          windowsHide: true,
+        });
+      } else {
+        handle.child.kill('SIGKILL');
+      }
+    } catch {
+      // ignore
+    }
+  }
+  removeEnabledMarker();
+}
+
+async function main() {
+  ensureDirs();
+  log(`Старт runtime-супервизора (api :${apiPort}, web :${webPort}, root ${root})`);
+
+  chooseInitialRelease();
+  writeEnabledMarker();
+  phase = PHASE.starting;
+  errorMessage = null;
+  persistStatus();
+
+  try {
+    gatewayServer = await startGateway();
+  } catch (error) {
+    log(`Не удалось запустить gateway на порту ${webPort}: ${error.message}`, 'error');
+    removeEnabledMarker();
+    phase = PHASE.failed;
+    errorMessage = `Gateway не запустился на порту ${webPort}: ${error.message}`;
+    persistStatus();
+    process.exit(1);
+  }
+
+  scanTimer = setInterval(() => {
+    if (shuttingDown) return;
+    if (refreshReleases()) persistStatus();
+  }, 5000);
+
+  process.on('SIGINT', () => void shutdown('SIGINT', 0));
+  process.on('SIGTERM', () => void shutdown('SIGTERM', 0));
+  if (process.platform === 'win32') {
+    process.on('SIGBREAK', () => void shutdown('SIGBREAK', 0));
+  }
+  process.on('exit', killChildrenSyncOnExit);
+  process.on('unhandledRejection', (reason) => {
+    log(`Необработанная ошибка: ${reason?.stack || reason}`, 'error');
+  });
+
+  void runInitialStart();
+}
+
+main().catch((error) => {
+  log(`Критическая ошибка runtime: ${error?.stack || error}`, 'error');
+  removeEnabledMarker();
+  process.exit(1);
+});
