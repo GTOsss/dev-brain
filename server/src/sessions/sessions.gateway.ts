@@ -27,6 +27,7 @@ import type {
   MessageMeta,
   OpencodeAction,
   OpencodeActionComment,
+  OpencodeContextUsage,
   OpencodeEvent,
   OpencodeForm,
   OpencodeFormAnswer,
@@ -54,6 +55,8 @@ interface LiveSessionState {
   forms: OpencodeForm[];
   /** Запросы действий, ожидающие подтверждения пользователя в безопасном режиме. */
   permissions: OpencodePendingPermission[];
+  /** Последний снимок заполненности контекстного окна OpenCode-сессии. */
+  contextUsage: OpencodeContextUsage | null;
   /** Ответ на вопрос, который нужно зафиксировать в истории перед продолжением ответа. */
   pendingFormAnswer: PendingFormAnswer | null;
   /** Последнее сохранённое промежуточное сообщение (на случай пустого продолжения). */
@@ -86,6 +89,7 @@ function createLiveState(): LiveSessionState {
     timeline: [],
     forms: [],
     permissions: [],
+    contextUsage: null,
     pendingFormAnswer: null,
     lastCommittedMessageId: null,
   };
@@ -190,6 +194,8 @@ export class SessionsGateway implements OnGatewayConnection, OnModuleInit {
   private readonly logger = new Logger(SessionsGateway.name);
   private readonly activeSessions = new Set<string>();
   private readonly liveSessions = new Map<string, LiveSessionState>();
+  /** Владелец активной сессии — чтобы адресно рассылать `session:busy` в его комнату. */
+  private readonly sessionOwners = new Map<string, string>();
 
   constructor(
     private readonly jwt: JwtService,
@@ -273,6 +279,36 @@ export class SessionsGateway implements OnGatewayConnection, OnModuleInit {
     }
   }
 
+  private userRoom(userId: string) {
+    return `user:${userId}`;
+  }
+
+  /** Активирует сессию и адресно сообщает владельцу, что она стала занятой. */
+  private markSessionActive(sessionId: string, ownerId: string, live: LiveSessionState) {
+    this.activeSessions.add(sessionId);
+    this.liveSessions.set(sessionId, live);
+    this.bindSessionOwner(sessionId, ownerId);
+  }
+
+  /** Привязывает владельца к активной сессии и шлёт `session:busy`, если статус изменился. */
+  private bindSessionOwner(sessionId: string, ownerId: string) {
+    if (!this.activeSessions.has(sessionId)) return;
+    if (this.sessionOwners.get(sessionId) === ownerId) return;
+    this.sessionOwners.set(sessionId, ownerId);
+    this.server?.to(this.userRoom(ownerId)).emit('session:busy', { sessionId, busy: true });
+  }
+
+  /** Снимает сессию с активных и сообщает владельцу о завершении. */
+  private markSessionIdle(sessionId: string) {
+    const wasActive = this.activeSessions.delete(sessionId);
+    this.liveSessions.delete(sessionId);
+    const ownerId = this.sessionOwners.get(sessionId);
+    this.sessionOwners.delete(sessionId);
+    if (wasActive && ownerId) {
+      this.server?.to(this.userRoom(ownerId)).emit('session:busy', { sessionId, busy: false });
+    }
+  }
+
   @SubscribeMessage('session:join')
   async onJoin(
     @ConnectedSocket() client: AuthenticatedSocket,
@@ -300,6 +336,7 @@ export class SessionsGateway implements OnGatewayConnection, OnModuleInit {
               liveTimeline: live.timeline,
               liveForms: live.forms,
               livePermissions: live.permissions,
+              liveContextUsage: live.contextUsage,
             }
           : {}),
       });
@@ -318,6 +355,26 @@ export class SessionsGateway implements OnGatewayConnection, OnModuleInit {
   ) {
     if (!body?.sessionId) return;
     await client.leave(`session:${body.sessionId}`);
+  }
+
+  /**
+   * Подписка на статусы занятости всех сессий пользователя (для списка чатов).
+   * Клиент получает снимок `sessions:busy`, затем живые `session:busy`.
+   */
+  @SubscribeMessage('sessions:subscribe')
+  async onSessionsSubscribe(@ConnectedSocket() client: AuthenticatedSocket) {
+    const user = client.data.user;
+    if (!user) return;
+    try {
+      await client.join(this.userRoom(user.id));
+      const sessions = await this.sessions.findAll(user.id);
+      const sessionIds = sessions
+        .map((session) => session.id)
+        .filter((id) => this.activeSessions.has(id));
+      client.emit('sessions:busy', { sessionIds });
+    } catch (error) {
+      this.logger.warn(`Не удалось отправить статусы сессий: ${errorMessage(error)}`);
+    }
   }
 
   @SubscribeMessage('session:form-reply')
@@ -436,6 +493,31 @@ export class SessionsGateway implements OnGatewayConnection, OnModuleInit {
     }
   }
 
+  @SubscribeMessage('session:stop')
+  async onStop(
+    @ConnectedSocket() client: AuthenticatedSocket,
+    @MessageBody() body: { sessionId: string },
+  ): Promise<{ ok: boolean; error?: string }> {
+    const user = client.data.user;
+    if (!user || !body?.sessionId) {
+      return { ok: false, error: 'Некорректный запрос' };
+    }
+    try {
+      await this.sessions.findOwned(user.id, body.sessionId);
+    } catch {
+      return { ok: false, error: 'Сессия не найдена или нет доступа' };
+    }
+    if (!this.activeSessions.has(body.sessionId)) {
+      return { ok: false, error: 'В сессии нет активного выполнения' };
+    }
+    try {
+      await this.harnessRuns.stopRun(body.sessionId);
+      return { ok: true };
+    } catch (error) {
+      return { ok: false, error: errorMessage(error) };
+    }
+  }
+
   @SubscribeMessage('session:send')
   async onSend(
     @ConnectedSocket() client: AuthenticatedSocket,
@@ -467,10 +549,9 @@ export class SessionsGateway implements OnGatewayConnection, OnModuleInit {
       return;
     }
 
-    this.activeSessions.add(sessionId);
     const room = `session:${sessionId}`;
     const live = createLiveState();
-    this.liveSessions.set(sessionId, live);
+    this.markSessionActive(sessionId, user.id, live);
 
     const runRef: RunRef = {
       runId: randomUUID(),
@@ -555,8 +636,7 @@ export class SessionsGateway implements OnGatewayConnection, OnModuleInit {
         content: `Не удалось сохранить сообщение: ${errorMessage(error)}`,
       });
     } finally {
-      this.activeSessions.delete(sessionId);
-      this.liveSessions.delete(sessionId);
+      this.markSessionIdle(sessionId);
     }
   }
 
@@ -570,6 +650,7 @@ export class SessionsGateway implements OnGatewayConnection, OnModuleInit {
       try {
         const job = await this.harnessRuns.getJob(sessionId);
         const session = await this.sessions.findById(sessionId);
+        if (session) this.bindSessionOwner(sessionId, session.ownerId);
         const activeRun = await this.sessions.findActiveRunBySession(sessionId).catch(() => null);
         if (!job || !session) {
           if (activeRun) {
@@ -621,8 +702,7 @@ export class SessionsGateway implements OnGatewayConnection, OnModuleInit {
       } catch (error) {
         this.logger.error(`Не удалось восстановить прогон сессии ${sessionId}: ${errorMessage(error)}`);
       } finally {
-        this.activeSessions.delete(sessionId);
-        this.liveSessions.delete(sessionId);
+        this.markSessionIdle(sessionId);
       }
     })();
   }
@@ -665,10 +745,12 @@ export class SessionsGateway implements OnGatewayConnection, OnModuleInit {
 
     // Если наш результат/события потеряны, пробуем восстановить ответ из
     // собственного хранилища OpenCode (как его хранит TUI).
+    const interrupted = result?.interrupted === true;
     let recovered: OpencodeRecoveredAnswer | null = null;
     const needRecovery =
       !result ||
       (!result.error &&
+        !result.interrupted &&
         !result.text.trim() &&
         result.actions.length === 0 &&
         result.timeline.length === 0 &&
@@ -739,7 +821,7 @@ export class SessionsGateway implements OnGatewayConnection, OnModuleInit {
         files.length > 0,
     );
 
-    if (!recovered && !errorText && !hasFinalContent) {
+    if (!recovered && !errorText && !interrupted && !hasFinalContent) {
       errorText = LOST_ANSWER_ERROR;
       lost = true;
       this.emitToRoom(room, 'tool:event', {
@@ -749,6 +831,7 @@ export class SessionsGateway implements OnGatewayConnection, OnModuleInit {
       });
     }
 
+    const contextUsage = result?.contextUsage ?? live.contextUsage ?? null;
     const meta: MessageMeta = {
       ...(recovered
         ? {
@@ -765,17 +848,22 @@ export class SessionsGateway implements OnGatewayConnection, OnModuleInit {
               reasoning: reasoning || null,
               timeline: timeline.length > 0 ? timeline : null,
               files: files.length > 0 ? files : null,
+              ...(contextUsage ? { contextUsage } : {}),
+              ...(interrupted ? { interrupted: true } : {}),
             }
           : {
               reasoning: reasoning || null,
               timeline: timeline.length > 0 ? timeline : null,
+              ...(contextUsage ? { contextUsage } : {}),
             }),
       ...(errorText ? { error: errorText } : {}),
       ...(lost ? { lost: true } : {}),
     };
 
     try {
-      const content = full || (errorText ? '' : hasFinalContent ? '' : 'Пустой ответ');
+      const content =
+        full ||
+        (errorText ? '' : hasFinalContent || interrupted ? '' : 'Пустой ответ');
       // Идемпотентность: если сообщение уже успели записать до падения
       // сервера, обновляем его с полным содержимым (id выделен заранее в job.json).
       let assistantMessage = null as Awaited<
@@ -1285,6 +1373,12 @@ export class SessionsGateway implements OnGatewayConnection, OnModuleInit {
         requestId: event.requestId,
         ...(event.decision ? { decision: event.decision } : {}),
       });
+    } else if (event.type === 'context') {
+      live.contextUsage = event.context;
+      this.emitToRoom(room, 'context:usage', {
+        sessionId,
+        contextUsage: event.context,
+      });
     } else if (event.type === 'error') {
       this.emitToRoom(room, 'tool:event', {
         sessionId,
@@ -1325,6 +1419,7 @@ export class SessionsGateway implements OnGatewayConnection, OnModuleInit {
       const meta: MessageMeta = {
         reasoning: live.reasoning || null,
         timeline: live.timeline.length > 0 ? live.timeline : null,
+        ...(live.contextUsage ? { contextUsage: live.contextUsage } : {}),
       };
       try {
         let message = await this.sessions.findMessageById(id);

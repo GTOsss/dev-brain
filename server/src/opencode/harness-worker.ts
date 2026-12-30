@@ -47,6 +47,8 @@ const controlDir = path.join(runDir, 'control');
 
 let formControls: OpencodeFormControls | null = null;
 let processingControls = false;
+let stopRequested = false;
+let stopDispatched = false;
 const pendingPermissions = new Map<
   string,
   (reply: OpencodePermissionReply) => void
@@ -57,8 +59,22 @@ const waitPermissionReply = (request: OpencodePermissionRequest) =>
     pendingPermissions.set(request.id, resolve);
   });
 
+const dispatchStop = async () => {
+  if (!formControls || stopDispatched) return;
+  stopDispatched = true;
+  try {
+    await formControls.interrupt();
+  } catch (error) {
+    stopDispatched = false;
+    writeEvent({
+      type: 'error',
+      content: `Не удалось остановить harness: ${error instanceof Error ? error.message : String(error)}`,
+    });
+  }
+};
+
 const pollControls = async () => {
-  if (!formControls || processingControls) return;
+  if (processingControls) return;
   let files: string[];
   try {
     files = readdirSync(controlDir)
@@ -85,6 +101,12 @@ const pollControls = async () => {
       }
       if (!request) continue;
       try {
+        if (request.type === 'stop') {
+          stopRequested = true;
+          await dispatchStop();
+          continue;
+        }
+        if (!formControls) continue;
         if (request.type === 'form-reply') {
           await formControls.replyForm(request.formId, request.answer);
         } else if (request.type === 'form-cancel') {
@@ -101,7 +123,7 @@ const pollControls = async () => {
         }
       } catch (error) {
         // Ошибка отправки ответа не должна ронять прогон; форма остаётся в UI.
-        if (request.type !== 'permission-reply') {
+        if (request.type !== 'permission-reply' && request.type !== 'stop') {
           writeEvent({
             type: 'formError',
             content: error instanceof Error ? error.message : String(error),
@@ -157,6 +179,7 @@ const failResult = (message: string): OpencodeResult => ({
   usage: null,
   steps: 0,
   files: [],
+  contextUsage: null,
   error: message,
 });
 
@@ -205,6 +228,7 @@ const main = async () => {
       },
       onReady: (controls) => {
         formControls = controls;
+        if (stopRequested) void dispatchStop();
         void pollControls();
       },
       ...(parsed.safeMode

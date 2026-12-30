@@ -16,9 +16,15 @@ import {
   useEditorStore,
   useLanguageSettingsDialogStore,
 } from '@/modules/editor';
-import { rebuildProject } from '@/modules/editor/commands';
 import {
+  closeActiveEditorTab,
+  rebuildProject,
+  switchEditorTab,
+} from '@/modules/editor/commands';
+import {
+  getEditorTabNavigationShortcut,
   getPanelResizeShortcut,
+  isCloseEditorTabShortcut,
   isCopyRelativePathShortcut,
 } from '@/shared/ui/shortcuts';
 
@@ -249,6 +255,25 @@ export function AppLayout() {
         }
         // Любая другая клавиша отменяет выбор цели и обрабатывается как обычно.
         closeF1Menu();
+      }
+
+      // Ctrl+F4 — закрыть активную вкладку редактора и сфокусировать соседний файл.
+      if (isCloseEditorTabShortcut(event)) {
+        event.preventDefault();
+        event.stopPropagation();
+        if (event.repeat) return;
+        void closeActiveEditorTab();
+        return;
+      }
+
+      // Alt+←/→ — переключение открытых вкладок редактора (навигация по файлам).
+      const tabDirection = getEditorTabNavigationShortcut(event);
+      if (tabDirection) {
+        event.preventDefault();
+        event.stopPropagation();
+        if (event.repeat) return;
+        switchEditorTab(tabDirection);
+        return;
       }
 
       // Ctrl+Shift+Alt+←/→ — изменить ширину левой панели (обзорщик спецификации

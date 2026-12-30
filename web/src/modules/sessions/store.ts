@@ -11,6 +11,7 @@ import type {
   MessageAction,
   MessageActionComment,
   MessageTimelineSegment,
+  OpencodeContextUsage,
   OpencodeForm,
   OpencodeFormAnswer,
   Session,
@@ -151,6 +152,8 @@ const EMPTY_LIVE = {
   forms: [] as OpencodeForm[],
   formError: null as { formId: string | null; message: string } | null,
   permissions: [] as SessionPermission[],
+  liveContextUsage: null as OpencodeContextUsage | null,
+  stopping: false,
 };
 
 function emitWithAck<T>(
@@ -200,11 +203,15 @@ interface SessionsState {
   reasoningStreaming: string;
   liveStatus: string | null;
   pending: boolean;
+  /** Занятость сессий пользователя (все проекты), синхронизируется по сокету. */
+  busySessionIds: Record<string, boolean>;
   liveActions: MessageAction[];
   liveTimeline: MessageTimelineSegment[];
   forms: OpencodeForm[];
   formError: { formId: string | null; message: string } | null;
   permissions: SessionPermission[];
+  liveContextUsage: OpencodeContextUsage | null;
+  stopping: boolean;
   actionCommentStreaming: Record<string, string>;
   connected: boolean;
   connect: (token: string) => void;
@@ -215,6 +222,7 @@ interface SessionsState {
   remove: (id: string) => Promise<void>;
   select: (id: string) => Promise<void>;
   sendMessage: (content: string) => Promise<void>;
+  stopGeneration: () => Promise<void>;
   requestActionComment: (messageId: string, actionId: string) => Promise<MessageActionComment>;
   replyForm: (formId: string, answer: OpencodeFormAnswer) => Promise<void>;
   cancelForm: (formId: string, message?: string) => Promise<void>;
@@ -243,11 +251,14 @@ export const useSessionsStore = create<SessionsState>((set, get) => ({
   reasoningStreaming: '',
   liveStatus: null,
   pending: false,
+  busySessionIds: {},
   liveActions: [],
   liveTimeline: [],
   forms: [],
   formError: null,
   permissions: [],
+  liveContextUsage: null,
+  stopping: false,
   actionCommentStreaming: {},
   connected: false,
 
@@ -271,6 +282,9 @@ export const useSessionsStore = create<SessionsState>((set, get) => ({
       if (error === CONNECTION_LOST_ERROR || error === CONNECTION_FAILED_ERROR) {
         set({ error: null });
       }
+      // Подписываемся на статусы всех сессий пользователя, чтобы список чатов
+      // показывал работающие сессии независимо от выбранного чата.
+      currentSocket.emit('sessions:subscribe');
       const sessionId = get().activeSessionId;
       if (!sessionId) return;
       currentSocket.emit('session:join', { sessionId });
@@ -290,6 +304,7 @@ export const useSessionsStore = create<SessionsState>((set, get) => ({
         connected: false,
         pending: false,
         ...EMPTY_LIVE,
+        busySessionIds: {},
         actionCommentStreaming: {},
         error: CONNECTION_LOST_ERROR,
       });
@@ -297,7 +312,30 @@ export const useSessionsStore = create<SessionsState>((set, get) => ({
 
     currentSocket.on('connect_error', () => {
       if (socket !== currentSocket) return;
-      set({ connected: false, error: CONNECTION_FAILED_ERROR, pending: false });
+      set({
+        connected: false,
+        error: CONNECTION_FAILED_ERROR,
+        pending: false,
+        stopping: false,
+        busySessionIds: {},
+      });
+    });
+
+    currentSocket.on('sessions:busy', (payload: { sessionIds?: string[] }) => {
+      const ids = Array.isArray(payload?.sessionIds) ? payload.sessionIds : [];
+      set({
+        busySessionIds: Object.fromEntries(ids.map((id) => [id, true] as const)),
+      });
+    });
+
+    currentSocket.on('session:busy', (payload: { sessionId: string; busy: boolean }) => {
+      if (!payload?.sessionId) return;
+      set((state) => {
+        const busySessionIds = { ...state.busySessionIds };
+        if (payload.busy) busySessionIds[payload.sessionId] = true;
+        else delete busySessionIds[payload.sessionId];
+        return { busySessionIds };
+      });
     });
 
     currentSocket.on(
@@ -313,6 +351,7 @@ export const useSessionsStore = create<SessionsState>((set, get) => ({
         liveTimeline?: MessageTimelineSegment[];
         liveForms?: OpencodeForm[];
         livePermissions?: SessionPermission[];
+        liveContextUsage?: OpencodeContextUsage | null;
       }) => {
         if (payload.sessionId !== get().activeSessionId) return;
         set((state) => {
@@ -342,8 +381,19 @@ export const useSessionsStore = create<SessionsState>((set, get) => ({
             ...(Array.isArray(payload.livePermissions)
               ? { permissions: payload.livePermissions }
               : {}),
+            ...(payload.liveContextUsage !== undefined
+              ? { liveContextUsage: payload.liveContextUsage }
+              : {}),
           };
         });
+      },
+    );
+
+    currentSocket.on(
+      'context:usage',
+      (payload: { sessionId: string; contextUsage: OpencodeContextUsage }) => {
+        if (payload.sessionId !== get().activeSessionId) return;
+        set({ liveContextUsage: payload.contextUsage });
       },
     );
 
@@ -637,6 +687,7 @@ export const useSessionsStore = create<SessionsState>((set, get) => ({
       connected: false,
       pending: false,
       ...EMPTY_LIVE,
+      busySessionIds: {},
       actionCommentStreaming: {},
     });
   },
@@ -786,6 +837,23 @@ export const useSessionsStore = create<SessionsState>((set, get) => ({
       error: null,
     });
     currentSocket.emit('session:send', { sessionId, content: trimmed });
+  },
+
+  stopGeneration: async () => {
+    const sessionId = get().activeSessionId;
+    const currentSocket = socket;
+    if (!sessionId || !get().pending) return;
+    if (!currentSocket) throw new Error(CONNECTION_LOST_ERROR);
+    set({ stopping: true });
+    try {
+      await emitWithAck(currentSocket, 'session:stop', { sessionId });
+    } catch (error) {
+      set({
+        stopping: false,
+        error: error instanceof Error ? error.message : 'Не удалось остановить генерацию',
+      });
+      throw error;
+    }
   },
 
   requestActionComment: async (messageId, actionId) => {
@@ -954,6 +1022,7 @@ export const useSessionsStore = create<SessionsState>((set, get) => ({
       error: null,
       pending: false,
       ...EMPTY_LIVE,
+      busySessionIds: {},
       actionCommentStreaming: {},
     });
   },

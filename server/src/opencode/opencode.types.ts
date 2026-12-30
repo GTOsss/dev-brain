@@ -75,6 +75,20 @@ export interface OpencodeUsage {
   cacheWrite: number;
 }
 
+/** Снимок заполненности контекстного окна OpenCode-сессии. */
+export interface OpencodeContextUsage {
+  /** Размер контекстного окна модели в токенах (0 — неизвестен). */
+  contextWindow: number;
+  /** Сколько токенов занято в активном контексте. */
+  usedTokens: number;
+  /** Доля использованного контекста, 0..100 (null — окно неизвестно). */
+  percent: number | null;
+  /** Модель, для которой посчитан контекст (`provider/model`). */
+  model?: string | null;
+  /** Время снимка (unix ms). */
+  updatedAt: number;
+}
+
 export interface OpencodeFormOption {
   value: string;
   label: string;
@@ -166,6 +180,10 @@ export interface OpencodeResult {
   steps: number;
   /** Файлы, созданные или изменённые OpenCode в директории проекта. */
   files: string[];
+  /** Снимок заполненности контекстного окна после прогона. */
+  contextUsage?: OpencodeContextUsage | null;
+  /** Прогон прерван пользователем (Stop/interrupt). */
+  interrupted?: boolean;
   error?: string;
 }
 
@@ -173,6 +191,10 @@ export interface MessageMeta {
   sessionId?: string | null;
   usage?: OpencodeUsage | null;
   steps?: number;
+  /** Снимок заполненности контекстного окна OpenCode-сессии. */
+  contextUsage?: OpencodeContextUsage | null;
+  /** Ответ был остановлен пользователем через кнопку Stop. */
+  interrupted?: boolean | null;
   reasoning?: string | null;
   /** Хронологическая последовательность рассуждений, действий и текста ответа. */
   timeline?: OpencodeTimelineSegment[] | null;
@@ -204,6 +226,7 @@ export type OpencodeEvent =
   | { type: 'delta'; content: string }
   | { type: 'reasoning'; content: string }
   | { type: 'status'; content: string }
+  | { type: 'context'; content: string; context: OpencodeContextUsage }
   | { type: 'tool'; content: string; action: OpencodeAction }
   | { type: 'step'; content: string }
   | { type: 'form'; content: string; form: OpencodeForm }
@@ -230,6 +253,8 @@ export type OpencodeEvent =
 export interface OpencodeFormControls {
   replyForm: (formId: string, answer: OpencodeFormAnswer) => Promise<void>;
   cancelForm: (formId: string, message?: string) => Promise<void>;
+  /** Прервать текущий шаг OpenCode (`POST /api/session/:id/interrupt`). */
+  interrupt: () => Promise<void>;
 }
 
 export interface OpencodeRunOptions {

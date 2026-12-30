@@ -50,7 +50,12 @@ import { applyWorkspaceEditClient, executeLspCodeAction, openLspUri, uriToRelati
 import { fireInlayHintsChanged, fireSemanticTokensChanged } from '../lsp/providers';
 import { computeGitChangeBlocks, type GitChangeBlock } from '../git/gitChanges';
 import { buildGitDecorations } from '../git/gitDecorations';
-import { rebuildProject, setExplicitSavePrepareHook } from '../commands';
+import {
+  closeActiveEditorTab,
+  rebuildProject,
+  setExplicitSavePrepareHook,
+  switchEditorTab,
+} from '../commands';
 
 type QuickMode = 'files' | 'symbols' | 'outline' | 'hierarchy';
 
@@ -567,23 +572,12 @@ export function EditorArea() {
       },
       gitNextChange: () => navigateGitChange('next'),
       gitPrevChange: () => navigateGitChange('prev'),
-      closeActive: () => {
-        const uri = useEditorStore.getState().activeUri;
-        if (uri) void documentService.closeTab(uri);
-      },
+      closeActive: () => void closeActiveEditorTab(),
       nextTab: () => {
-        const state = useEditorStore.getState();
-        if (state.tabs.length < 2) return;
-        const index = state.tabs.findIndex((tab) => tab.uri === state.activeUri);
-        const next = state.tabs[(index + 1) % state.tabs.length];
-        state.setActive(next.uri);
+        switchEditorTab('next');
       },
       prevTab: () => {
-        const state = useEditorStore.getState();
-        if (state.tabs.length < 2) return;
-        const index = state.tabs.findIndex((tab) => tab.uri === state.activeUri);
-        const next = state.tabs[(index - 1 + state.tabs.length) % state.tabs.length];
-        state.setActive(next.uri);
+        switchEditorTab('prev');
       },
       quickFiles: () => void openQuickFiles(),
       quickSymbols: () => openQuickSymbols(),
@@ -1546,7 +1540,7 @@ export function EditorArea() {
                 {isDirty && <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-blue-400" title="Не сохранено" />}
                 <button
                   type="button"
-                  title="Закрыть вкладку (Ctrl+W)"
+                  title="Закрыть вкладку (Ctrl+W, Ctrl+F4)"
                   aria-label={`Закрыть ${tab.name}`}
                   onClick={(event) => {
                     event.stopPropagation();

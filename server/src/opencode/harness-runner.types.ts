@@ -50,12 +50,17 @@ export type HarnessControlRequest =
       requestId: string;
       decision: 'once' | 'reject';
       message?: string;
+    }
+  | {
+      id: string;
+      type: 'stop';
     };
 
 export type HarnessControlPayload =
   | Omit<Extract<HarnessControlRequest, { type: 'form-reply' }>, 'id'>
   | Omit<Extract<HarnessControlRequest, { type: 'form-cancel' }>, 'id'>
-  | Omit<Extract<HarnessControlRequest, { type: 'permission-reply' }>, 'id'>;
+  | Omit<Extract<HarnessControlRequest, { type: 'permission-reply' }>, 'id'>
+  | Omit<Extract<HarnessControlRequest, { type: 'stop' }>, 'id'>;
 
 export interface HarnessLogRecord {
   seq: number;

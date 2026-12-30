@@ -34,8 +34,17 @@ function focusSessionContent() {
 
 export function AiSessionsPanel() {
   const activeProjectId = useProjectsStore((s) => s.activeProjectId);
-  const { sessions, activeSessionId, pending, loading, error, create, remove, select } =
-    useSessionsStore();
+  const {
+    sessions,
+    activeSessionId,
+    pending,
+    busySessionIds,
+    loading,
+    error,
+    create,
+    remove,
+    select,
+  } = useSessionsStore();
 
   const [cursorId, setCursorId] = useState<string | null>(activeSessionId);
   const [listFocused, setListFocused] = useState(false);
@@ -291,6 +300,7 @@ export function AiSessionsPanel() {
             {sessions.map((session) => {
               const active = session.id === activeSessionId;
               const isCursor = session.id === cursorId;
+              const busy = busySessionIds[session.id] === true || (active && pending);
               return (
                 <li key={session.id} className="group relative">
                   <div
@@ -312,7 +322,7 @@ export function AiSessionsPanel() {
                           : 'text-slate-300 hover:bg-white/5 hover:text-white'
                     }`}
                   >
-                    {active && pending ? (
+                    {busy ? (
                       <Loader2 size={14} className="shrink-0 animate-spin text-blue-400" />
                     ) : (
                       <MessageSquare

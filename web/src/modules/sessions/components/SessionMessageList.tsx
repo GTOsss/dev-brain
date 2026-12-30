@@ -176,6 +176,7 @@ function MessageBubble({
   const actions = message.actions ?? [];
   const messageError = (message.meta?.error ?? '').trim();
   const recoveredFrom = message.meta?.recoveredFrom ?? null;
+  const interrupted = message.meta?.interrupted === true;
   const answerLost = message.meta?.lost === true;
   const contentMatchesError =
     Boolean(messageError) && message.content.trim() === messageError;
@@ -209,6 +210,11 @@ function MessageBubble({
       {recoveredFrom && (
         <div className="mb-3 rounded-lg border border-amber-500/40 bg-amber-950/30 px-3 py-2 text-xs leading-relaxed text-amber-200">
           Штатное сохранение ответа было потеряно — ответ восстановлен из сессии OpenCode.
+        </div>
+      )}
+      {interrupted && (
+        <div className="mb-3 rounded-lg border border-amber-500/40 bg-amber-950/20 px-3 py-1.5 text-xs text-amber-200">
+          Генерация остановлена пользователем.
         </div>
       )}
       {messageError && (

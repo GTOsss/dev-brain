@@ -32,7 +32,8 @@
   пресета — в меню тулбара AI-сессии.
 - Панель «AI-сессии» (`Alt+2`): список чатов, создание (`+` или `Ctrl+Alt+N`/`Ctrl+N` при
   активной панели `ai`), удаление, выбор, Speed Search по заголовку (набор символов, `↑/↓`,
-  `Enter`, `Esc`), спиннер у активной сессии при `pending`.
+  `Enter`, `Esc`), спиннер у любой сессии, которая сейчас выполняется (синхронизируется в
+  реальном времени независимо от выбранного чата).
 - Новый пустой чат вместо заглушки «Сессия готова» показывает обзорщик спецификации
   (`SpecPicker`) — дерево `.spec/` слева и Markdown-превью выбранного файла справа; подробно
   см. `.spec/8-ai-сессии/8-4-обзорщик-спецификации.md`.
@@ -56,11 +57,24 @@
   (`session.step.*`), retry, ошибки и завершение.
 - Watchdog: idle-таймаут 10 мин (не тикает, пока ожидается форма/разрешение), общий таймаут
   60 мин, до 5 retry (`OPENCODE_*_TIMEOUT_MS`, `OPENCODE_MAX_RETRIES`).
+- Остановка прогона: кнопка `Stop` в тулбаре активной AI-сессии (видна при `pending`) шлёт
+  `session:stop { sessionId }` → gateway пишет control-файл `stop` воркеру → воркер вызывает
+  `POST /api/session/:id/interrupt` у OpenCode; прогон завершается с частичным ответом и
+  `meta.interrupted=true`, плашка «Генерация остановлена пользователем», без ошибки «ответ
+  утерян» и без восстановления. При незапущенном prompt/ожидании формы или разрешения
+  остановка завершает воркер локально.
+- Контекст: после каждого `session.step.ended` и в конце прогона `opencode.service` читает
+  `GET /api/experimental/session/:id/context/usage` (`usedTokens` = `window.measured` или
+  `estimatedTotal`, `contextWindow` = `window.limit`, при 0 — `limit.context` модели из
+  `GET /api/model?types=chat`), шлёт live-событие `context` → gateway `context:usage`, а итог
+  сохраняет в `meta.contextUsage`. В тулбаре показывается бейдж `ContextUsageBadge`:
+  процент, занятые/размер окна токенов, прогресс-бар и подробный tooltip.
 - UI: лента сообщений (история + live), `ReasoningBlock` (раскрываемые рассуждения, запоминает
   раскрытие), `ActionTimeline` (действия harness), Markdown-текст ответа, блок «Созданные и
   изменённые файлы (N)», ошибка, структурированные ответы формы (`meta.formAnswers`). Особые
   метки сообщений: `meta.recoveredFrom='opencode'` — жёлтая плашка «ответ восстановлен из сессии
-  OpenCode»; `meta.lost=true` + `meta.error` — явный блок «Ответ от harness утерян».
+  OpenCode»; `meta.lost=true` + `meta.error` — явный блок «Ответ от harness утерян»;
+  `meta.interrupted=true` — плашка «Генерация остановлена пользователем».
 - `ActionTimeline`: статус-иконка, tool-бейдж, сводка (`shell · команда`), длительность,
   раскрываемый `<details>` с запоминанием состояния (`actionFolding.ts`), режим «Все вызовы
   раскрыты», читаемый вид (поля/команда/результат/ошибка/метаданные плитками) и raw JSON, кнопка
@@ -123,10 +137,10 @@
 | `server/src/sessions/sessions.gateway.ts` | Socket.IO: join/leave/send/form/permission, live-состояние, трансляция событий, фиксация результатов/ошибок, восстановление потерянных прогонов (`recoverOrFailRun`), broadcast комментариев |
 | `server/src/sessions/sessions.module.ts` | Модуль |
 | `server/src/sessions/dto/create-session.dto.ts`, `update-session.dto.ts` | DTO (`title`, `harnessEnabled`, `safeMode`, `harnessPresetId`) |
-| `server/src/opencode/opencode.service.ts` | Запуск OpenCode-сервера в проекте, обработка SSE, сборка результата (text/reasoning/timeline/usage/files), `recoverSessionAnswer` (экспорт сессии OpenCode), `completeText`, `streamText`, окружение (`_data`/`_temp`/`_system`)/авторизация |
-| `server/src/opencode/opencode.types.ts` | Контракт `OpencodeEvent/Action/Form/Permission/Result/ActionComment/Assessment/RecoveredAnswer`, `MessageMeta` (`recoveredFrom`, `lost`, `error`) |
-| `server/src/opencode/harness-runner.service.ts` | Управление detached-прогонами на диске (`_runs/<sessionId>`), архивирование прогонов в `_history`, `followRun`, control-очередь |
-| `server/src/opencode/harness-worker.ts` | Detached-воркер одного прогона: `events.jsonl`, `state.json`, `result.json`, `worker.pid`, опрос `control/*.json` |
+| `server/src/opencode/opencode.service.ts` | Запуск OpenCode-сервера в проекте, обработка SSE, сборка результата (text/reasoning/timeline/usage/files/contextUsage/interrupted), `interrupt` через `/api/session/:id/interrupt`, чтение `/context/usage` и лимита модели, `recoverSessionAnswer` (экспорт сессии OpenCode), `completeText`, `streamText`, окружение (`_data`/`_temp`/`_system`)/авторизация |
+| `server/src/opencode/opencode.types.ts` | Контракт `OpencodeEvent/Action/Form/Permission/Result/ContextUsage/ActionComment/Assessment/RecoveredAnswer`, `MessageMeta` (`contextUsage`, `interrupted`, `recoveredFrom`, `lost`, `error`) |
+| `server/src/opencode/harness-runner.service.ts` | Управление detached-прогонами на диске (`_runs/<sessionId>`), архивирование прогонов в `_history`, `followRun`, control-очередь (`stopRun`) |
+| `server/src/opencode/harness-worker.ts` | Detached-воркер одного прогона: `events.jsonl`, `state.json`, `result.json`, `worker.pid`, опрос `control/*.json` (`stop`, `form-*`, `permission-reply`) |
 | `server/src/opencode/harness-launcher.ts`, `harness-runner.types.ts`, `opencode.module.ts` | Запуск воркера-сироты, типы, модуль |
 | `server/src/harness/harness-presets.service.ts` | Пресеты, модель (автодетект LM Studio), провайдеры для `opencode.json` |
 | `server/src/harness/harness.controller.ts` | `GET /api/harness/presets` |
@@ -148,8 +162,9 @@
 | `web/src/modules/sessions/components/SessionFormPanel.tsx` | Форма вопроса harness + валидация/клавиатура |
 | `web/src/modules/sessions/components/SessionPermissionPanel.tsx` | Карточка подтверждения безопасного режима с подсказкой/оценкой |
 | `web/src/modules/sessions/components/HintMarkdown.tsx` | Компактный Markdown-рендер подсказки |
-| `web/src/modules/workspace/pages/WorkspacePage.tsx` | Панель AI-сессии: тулбар, лента, нижний док, `SESSION_DOCK_HEIGHT`, Alt-хоткеи |
-| `web/src/shared/types.ts` | Типы `Session`, `Message`, `MessageAction`, `OpencodeForm*`, `SessionPermission`, `HarnessPreset` |
+| `web/src/modules/sessions/components/ContextUsageBadge.tsx` | Бейдж контекста: процент, токены/окно, прогресс-бар, tooltip |
+| `web/src/modules/workspace/pages/WorkspacePage.tsx` | Панель AI-сессии: тулбар (бейдж контекста, кнопка Stop), лента, нижний док, `SESSION_DOCK_HEIGHT`, Alt-хоткеи |
+| `web/src/shared/types.ts` | Типы `Session`, `Message`, `MessageAction`, `OpencodeContextUsage`, `OpencodeForm*`, `SessionPermission`, `HarnessPreset` |
 
 ## Контракты
 
@@ -174,7 +189,12 @@
   messages, streaming?, reasoningStreaming?, liveStatus?, liveActions?, liveTimeline?,
   liveForms?, livePermissions? }` или `session:error { sessionId, message }`.
 - `session:leave { sessionId }`.
+- `sessions:subscribe` → сервер добавляет сокет в комнату `user:<ownerId>` и шлёт только
+  отправителю снимок `sessions:busy { sessionIds: string[] }` — все занятые сессии
+  пользователя (пересечение `sessions` владельца с `activeSessions`).
 - `session:send { sessionId, content }` (без ack; ошибки через `session:error`/`tool:event`).
+- `session:stop { sessionId }` → ack `{ ok, error? }`; пишет control `stop` активному воркеру
+  (ошибка, если в сессии нет активного выполнения).
 - `session:form-reply { sessionId, formId, answer }` → ack `{ ok, error? }`.
 - `session:form-cancel { sessionId, formId, message? }` → ack `{ ok, error? }`.
 - `session:permission-reply { sessionId, requestId, decision: 'once' | 'reject', message? }` →
@@ -183,11 +203,18 @@
 
 Сервер → комната:
 
-- `session:state`, `session:updated { sessionId, title }`, `session:error { sessionId?, message }`.
+- `session:state` (в pending включает `liveContextUsage`), `session:updated { sessionId, title }`,
+  `session:error { sessionId?, message }`.
+- `sessions:busy { sessionIds: string[] }` — снимок занятости сессий пользователя (ответ на
+  `sessions:subscribe`).
+- `session:busy { sessionId, busy: boolean }` — в комнату `user:<ownerId>` при старте/возобновлении
+  прогона (`busy: true`) и его завершении/ошибке (`busy: false`).
 - `message:created` (`Message`), `message:delta { sessionId, delta }`, `message:reasoning
   { sessionId, delta }`, `message:status { sessionId, status }`, `message:done` (`Message`),
   `live:reset { sessionId }`.
 - `tool:event { sessionId, type: 'tool' | 'error', content, action? }`.
+- `context:usage { sessionId, contextUsage: { contextWindow, usedTokens, percent, model?,
+  updatedAt } }` — live-обновление заполненности контекста во время прогона.
 - `form:created { sessionId, form }`, `form:settled { sessionId, formId, status: 'answered' |
   'cancelled', answer?, message? }`, `form:error { sessionId, formId, message }`.
 - `permission:request { sessionId, permission }`, `permission:settled { sessionId, requestId,
@@ -200,13 +227,30 @@
 
 ## Как реализовано
 
+### Статусы занятости сессий в списке чатов
+
+- Сервер — источник истины: `activeSessions` в `sessions.gateway.ts`; `sessionOwners`
+  (`sessionId → ownerId`) нужен для адресной рассылки в комнату `user:<ownerId>`.
+- `sessions:subscribe` (клиент шлёт на `connect` и после реконнекта) возвращает снимок
+  `sessions:busy`, а живые изменения приходят событием `session:busy` — без привязки к
+  выбранному чату и его комнате `session:<uuid>`.
+- `markSessionActive` вызывается в `onSend` и `resumeRun` (владелец при возобновлении
+  подтягивается из `sessions.findById`), `markSessionIdle` — в `finally` обоих путей, включая
+  ошибки и рестарт сервера.
+- Клиент хранит `busySessionIds: Record<string, boolean>` (не сбрасывается при переключении
+  чата; очищается при disconnect/connect_error/reset). `AiSessionsPanel` показывает спиннер
+  при `busySessionIds[session.id] || (active && pending)`.
+- `pending` и live-состояние по-прежнему относятся только к активному чату (его комната
+  `session:<uuid>`).
+
 ### Live-состояние и таймлайн
 
 `LiveSessionState` в `sessions.gateway.ts`: `{ text, reasoning, status, actions[], timeline[],
-forms[], permissions[], pendingFormAnswer, lastCommittedMessageId }` — в памяти на время прогона,
-при reconnect отдаётся в `session:state`. Клиентский аналог в сторе: `streaming`,
-`reasoningStreaming`, `liveStatus`, `liveActions`, `liveTimeline`, `forms`, `formError`,
-`permissions`, `pending`, `actionCommentStreaming`.
+forms[], permissions[], contextUsage, pendingFormAnswer, lastCommittedMessageId }` — в памяти на
+время прогона, при reconnect отдаётся в `session:state` (включая `liveContextUsage`). Клиентский
+аналог в сторе: `streaming`, `reasoningStreaming`, `liveStatus`, `liveActions`, `liveTimeline`,
+`forms`, `formError`, `permissions`, `liveContextUsage`, `pending`, `stopping`,
+`actionCommentStreaming`.
 
 Таймлайн строится и в `opencode.service` (сохраняемый результат), и в gateway (live): при первом
 `delta`/`reasoning` добавляется/продолжается сегмент `{ type: 'text' | 'reasoning', content }`,
@@ -222,7 +266,7 @@ reasoning → actions → content.
   `<DATA_DIR>/opencode/_runs/<sessionId>` (`job.json`); спавн
   `node harness-launcher.js harness-worker.js job.json` в detached-режиме. Воркер пишет
   `events.jsonl`, `state.json`, `result.json`, `worker.pid` и слушает control-файлы
-  (`form-reply`, `form-cancel`, `permission-reply`).
+  (`stop`, `form-reply`, `form-cancel`, `permission-reply`).
 - `followRun`: polling `events.jsonl` каждые 120 мс; ждёт `result.json` или смерти pid (20 с
   ожидания); при готовом результате дочитывает и последнюю строку `events.jsonl` без `\n`;
   события `session` (новый `opencodeSessionId`) → `onSessionId`, остальные → `onEvent`.
@@ -241,6 +285,24 @@ reasoning → actions → content.
   `now()` БД), поэтому порядок «префикс → ответ пользователя → продолжение ответа» корректен.
   Каталог прогона архивируется/удаляется только после сохранения результата и фиксации
   `opencodeSessionId`/статуса.
+- Stop/interrupt: `HarnessRunnerService.stopRun` кладёт control `{ type: 'stop' }`;
+  `harness-worker` вызывает `controls.interrupt()` (до готовности контролов запоминает
+  `stopRequested` и вызывает при `onReady`). В `opencode.service.run` `interrupt()` отправляет
+  `POST /api/session/:id/interrupt`; ответ `{ interrupted: true }` ждёт SSE
+  `session.execution.interrupted` (fallback-таймер 4 с), `false`/ошибка завершают прогон
+  локально. Результат получает `interrupted: true`, в gateway не запускается recovery и не
+  ставится `LOST_ANSWER_ERROR`; сообщение сохраняется с `meta.interrupted=true`.
+- Контекст: `readContextUsage()` в `opencode.service.run` ходит в
+  `GET /api/experimental/session/:id/context/usage?topItems=1` с таймаутом 5 с. `usedTokens` —
+  `window.measured` (если > 0) иначе `estimatedTotal`; `contextWindow` — `window.limit`, а при
+  0 — `limit.context` модели из `GET /api/model?types=chat` (сначала точный `providerID/modelID`,
+  затем та же модель по `modelID`; кэш 30 с). `percent` ограничен 100 и округлён до 0.1.
+  `refreshContextUsage(true)` вызывается на `session.step.ended` (событие `context` в
+  `events.jsonl`), дополнительно снимок берётся в `finally` перед остановкой OpenCode-сервера и
+  кладётся в `result.contextUsage`. Gateway транслирует `context:usage`, хранит
+  `live.contextUsage`, пишет его в `meta.contextUsage` итогового/промежуточного сообщения. Клиент
+  в `WorkspacePage` берёт live-снимок при `pending`, иначе последний `meta.contextUsage` из
+  истории, и рендерит `ContextUsageBadge`; при отсутствии данных показывает «Контекст: —».
 
 ### Формы вопросов
 
@@ -267,15 +329,19 @@ reasoning → actions → content.
 
 ## Ограничения и не реализовано
 
-- Нет **stop/abort** активной генерации: ни REST, ни Socket.IO-события, ни control-команды
-  воркеру (воркер понимает только `form-reply`, `form-cancel`, `permission-reply`). Прервать
-  можно только внешним завершением процесса/таймаутом.
+- Stop прерывает прогон: продолжение с очереди/steer после interrupt не поддерживается
+  (`resume=true` не используется); после остановки пользователь отправляет новый запрос вручную.
+- Контекстный API OpenCode помечен экспериментальным; при недоступности endpoint или
+  неизвестном лимите модели `contextWindow=0`, процент не показывается (бейдж показывает только
+  занятые токены). Для старых сообщений без `meta.contextUsage` данные появятся после
+  следующего прогона (исторический контекст задним числом не запрашивается).
+- `meta.usage`/`meta.steps`/стоимость сохраняются, но отдельно в UI не отображаются (контекстный
+  бейдж показывает только токены активного контекста и размер окна).
 - Нет переименования сессии в UI (серверный `PATCH title` есть); `harnessEnabled` в UI не
   переключается и при запуске не проверяется.
-- В списке чатов нет статусов/индикаторов работы других сессий (спиннер только у активной
-  сессии по `pending`), нет закладок/пинов/групп/поиска по сообщениям.
-- `meta.usage`, `meta.steps`, стоимость/токены/контекст сохраняются, но в UI не отображаются;
-  «context usage» не реализован.
+- В списке чатов показывается только бинарный статус «выполняется» (спиннер); различий между
+  генерацией, ожиданием формы и подтверждения нет. Нет закладок/пинов/групп/поиска по
+  сообщениям.
 - Оценка `assessment` комментария показывается только в карточке подтверждения, в
   `ActionTimeline` у сохранённого комментария чипов оценки нет.
 - Ошибка запроса комментария в `ActionTimeline` хранится локально в компоненте и теряется после
@@ -296,11 +362,20 @@ reasoning → actions → content.
 - События/команды Socket.IO, live-состояние, восстановление:
   `server/src/sessions/sessions.gateway.ts` (`LiveSessionState`, `applyLiveEvent`, `consumeRun`,
   `flushPendingFormAnswer`, `addPendingPermission`, `generatePermissionHint`).
+- Статусы занятости в списке чатов: `markSessionActive`/`bindSessionOwner`/`markSessionIdle`,
+  `onSessionsSubscribe` в `sessions.gateway.ts`; `busySessionIds`, обработчики
+  `sessions:busy`/`session:busy` в `web/src/modules/sessions/store.ts`; спиннер в
+  `AiSessionsPanel.tsx`.
 - REST/поля сессии и сущности: `sessions.controller.ts`, `sessions.service.ts`, DTO,
   `entities/session.entity.ts`, `web/src/shared/types.ts`, `web/src/modules/sessions/store.ts`.
-- Stop/abort: control-тип в `harness-runner.types.ts`, обработка в `harness-worker.ts`, метод в
-  `harness-runner.service.ts`, событие/ack в `sessions.gateway.ts`, action в `store.ts` и кнопка
-  в `WorkspacePage.tsx`/`SessionComposer.tsx`.
+- Stop/abort: control-тип `stop` в `harness-runner.types.ts`, обработка в `harness-worker.ts`,
+  `stopRun` в `harness-runner.service.ts`, `interrupt` и SSE-обработка
+  `session.execution.interrupted` в `opencode.service.ts`, событие/ack `session:stop` в
+  `sessions.gateway.ts`, action `stopGeneration` в `store.ts`, кнопка Stop в
+  `WorkspacePage.tsx`.
+- Контекстное окно/токены: `readContextUsage`/`resolveContextWindow` в `opencode.service.ts`,
+  `context`-событие и `meta.contextUsage` в `sessions.gateway.ts`, `liveContextUsage`/событие
+  `context:usage` в `store.ts`, `ContextUsageBadge.tsx` и тулбар `WorkspacePage.tsx`.
 - Логика OpenCode/события/таймауты/файлы: `server/src/opencode/opencode.service.ts`
   (`run`, `handleEvent`, `collectProjectManifest`, `completeText`, `streamText`,
   `recoverSessionAnswer`, `prepareEnvironment`/`migrateLegacyDataDir`).

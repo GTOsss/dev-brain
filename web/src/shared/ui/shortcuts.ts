@@ -78,6 +78,30 @@ export function getSessionToolbarShortcut(event: KeyboardEvent): SessionToolbarS
   }
 }
 
+export type EditorTabDirection = 'prev' | 'next';
+
+/**
+ * Alt+←/→ — навигация по открытым вкладкам редактора (переключение текущего файла).
+ * Учитываем AltGraph, чтобы на некоторых раскладках AltGr+стрелка не переключала вкладки.
+ */
+export function getEditorTabNavigationShortcut(event: KeyboardEvent): EditorTabDirection | null {
+  if (event.getModifierState('AltGraph')) return null;
+  if (!event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return null;
+  if (event.key === 'ArrowLeft' || event.code === 'ArrowLeft') return 'prev';
+  if (event.key === 'ArrowRight' || event.code === 'ArrowRight') return 'next';
+  return null;
+}
+
+/**
+ * Ctrl/Cmd+F4 — закрыть активную вкладку редактора. Глобальный перехват нужен,
+ * чтобы браузер/Tauri не закрыл вкладку/окно вместо вкладки редактора.
+ */
+export function isCloseEditorTabShortcut(event: KeyboardEvent): boolean {
+  if (event.getModifierState('AltGraph')) return false;
+  if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey) return false;
+  return event.code === 'F4' || event.key === 'F4';
+}
+
 export type FoldAllCommand = 'expand-all' | 'collapse-all';
 
 /**

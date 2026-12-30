@@ -4,9 +4,11 @@ import {
   FileCode2,
   FoldVertical,
   FolderOpen,
+  Loader2,
   MessageSquare,
   Settings,
   Sparkles,
+  Square,
   UnfoldVertical,
 } from 'lucide-react';
 import { useAuthStore } from '@/modules/auth';
@@ -18,6 +20,7 @@ import {
 } from '@/modules/projects';
 import { setAllHarnessActionsOpen } from '@/modules/sessions/actionFolding';
 import { useSessionsStore } from '@/modules/sessions';
+import { ContextUsageBadge } from '@/modules/sessions/components/ContextUsageBadge';
 import { SessionComposer, type ComposerInsertRequest } from '@/modules/sessions/components/SessionComposer';
 import { SessionFormPanel } from '@/modules/sessions/components/SessionFormPanel';
 import { SessionMessageList } from '@/modules/sessions/components/SessionMessageList';
@@ -25,6 +28,7 @@ import { SessionPermissionPanel } from '@/modules/sessions/components/SessionPer
 import { SpecPicker } from '@/modules/sessions/components/SpecPicker';
 import { CommitMainView } from '@/modules/git';
 import { useWorkspaceStore } from '@/modules/workspace/store';
+import type { OpencodeContextUsage } from '@/shared/types';
 import {
   getSessionToolbarShortcut,
   SESSION_ALWAYS_OPEN_ACTIONS_SHORTCUT,
@@ -111,9 +115,12 @@ export function WorkspacePage() {
     forms,
     formError,
     permissions,
+    liveContextUsage,
+    stopping,
     connected,
     error: sessionError,
     sendMessage,
+    stopGeneration,
     replyForm,
     cancelForm,
     replyPermission,
@@ -355,6 +362,17 @@ export function WorkspacePage() {
   const activePresetId =
     activeSession.harnessPresetId || defaultPresetId || harnessPresets[0]?.id || null;
   const activePreset = harnessPresets.find((preset) => preset.id === activePresetId) ?? null;
+  let persistedContextUsage: OpencodeContextUsage | null = null;
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    const usage = messages[i].meta?.contextUsage;
+    if (usage) {
+      persistedContextUsage = usage;
+      break;
+    }
+  }
+  const contextUsage = pending
+    ? (liveContextUsage ?? persistedContextUsage)
+    : (persistedContextUsage ?? liveContextUsage);
   const hasChatContent =
     messages.length > 0 ||
     pending ||
@@ -373,6 +391,28 @@ export function WorkspacePage() {
         </div>
 
         <div className="flex shrink-0 flex-wrap items-center justify-end gap-1.5">
+          <ContextUsageBadge usage={contextUsage} />
+
+          {pending && (
+            <button
+              type="button"
+              onClick={() => {
+                void stopGeneration().catch(() => undefined);
+              }}
+              disabled={stopping}
+              title="Остановить harness и прервать текущий шаг"
+              aria-label="Остановить генерацию"
+              className="flex shrink-0 items-center gap-1.5 rounded-md border border-red-500/50 bg-red-950/40 px-2 py-1 text-xs font-medium text-red-200 transition hover:bg-red-900/50 disabled:cursor-default disabled:opacity-60"
+            >
+              {stopping ? (
+                <Loader2 size={13} className="animate-spin" />
+              ) : (
+                <Square size={12} className="fill-current" />
+              )}
+              <span className="whitespace-nowrap">Stop</span>
+            </button>
+          )}
+
           <div className="flex shrink-0 items-center overflow-hidden rounded-md border border-slate-700 bg-[#1e1f22]">
             <button
               type="button"

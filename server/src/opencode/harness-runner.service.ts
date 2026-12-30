@@ -270,6 +270,11 @@ export class HarnessRunnerService {
     });
   }
 
+  /** Просит воркер прервать текущий шаг OpenCode (Stop). */
+  async stopRun(sessionId: string): Promise<void> {
+    await this.writeControl(sessionId, { type: 'stop' });
+  }
+
   /**
    * Читает events.jsonl и ждёт result.json, транслируя события в handlers.
    * Возвращает итог прогона или null, если процесс завершился без результата

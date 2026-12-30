@@ -10,6 +10,7 @@ import { HarnessPresetsService } from '../harness/harness-presets.service';
 import { stripNullChars } from '../common/sanitize';
 import type {
   OpencodeAction,
+  OpencodeContextUsage,
   OpencodeEvent,
   OpencodeForm,
   OpencodeFormAnswer,
@@ -1484,6 +1485,7 @@ export class OpencodeService {
         usage: null,
         steps: 0,
         files: [],
+        contextUsage: null,
         error: message,
       };
     };
@@ -1542,6 +1544,10 @@ export class OpencodeService {
       let errorText: string | undefined;
       let steps = 0;
       let usage: OpencodeUsage | null = null;
+      let contextUsage: OpencodeContextUsage | null = null;
+      let interrupted = false;
+      let userInterruptRequested = false;
+      let contextRefreshPromise: Promise<void> | null = null;
       const actions: OpencodeAction[] = [];
       const actionIndex = new Map<string, number>();
       const timeline: OpencodeTimelineSegment[] = [];
@@ -1666,6 +1672,7 @@ export class OpencodeService {
         endpoint: string,
         method = 'GET',
         body?: unknown,
+        timeoutMs = 30000,
       ): Promise<unknown> => {
         const response = await fetch(`${baseUrl}${endpoint}`, {
           method,
@@ -1675,7 +1682,7 @@ export class OpencodeService {
             ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
           },
           body: body !== undefined ? JSON.stringify(body) : undefined,
-          signal: AbortSignal.timeout(30000),
+          signal: AbortSignal.timeout(timeoutMs),
         });
         const raw = await response.text();
         let parsed: unknown = null;
@@ -1749,6 +1756,184 @@ export class OpencodeService {
           const messageText = error instanceof Error ? error.message : String(error);
           emit({ type: 'formError', content: messageText, formId });
         }
+      };
+
+      const modelLimitCache = new Map<string, { value: number; expiresAt: number }>();
+
+      const resolveContextWindow = async (
+        providerID: string | null,
+        modelID: string | null,
+      ): Promise<number> => {
+        if (!modelID) return 0;
+        const exactKey = `${providerID ?? ''}/${modelID}`;
+        const cached = modelLimitCache.get(exactKey);
+        if (cached && cached.expiresAt > Date.now()) return cached.value;
+        let value = 0;
+        try {
+          const payload = await apiRequest(
+            `/api/model?types=chat&location%5Bdirectory%5D=${encodeURIComponent(cwd)}`,
+            'GET',
+            undefined,
+            5000,
+          );
+          const record = payload as Record<string, unknown> | null;
+          const list = Array.isArray(record?.data)
+            ? (record!.data as Array<Record<string, unknown>>)
+            : Array.isArray(payload)
+              ? (payload as Array<Record<string, unknown>>)
+              : [];
+          let match = providerID
+            ? list.find(
+                (item) =>
+                  item.providerID === providerID &&
+                  (item.modelID === modelID || item.id === modelID),
+              )
+            : undefined;
+          // Провайдер может отличаться (например, алиас opencode-go/opencode) —
+          // ищем ту же модель по modelID среди доступных провайдеров.
+          if (!match) {
+            match = list.find((item) => item.modelID === modelID || item.id === modelID);
+          }
+          const limit =
+            match?.limit && typeof match.limit === 'object'
+              ? Number((match.limit as Record<string, unknown>).context)
+              : 0;
+          if (Number.isFinite(limit) && limit > 0) value = limit;
+        } catch {
+          value = 0;
+        }
+        modelLimitCache.set(exactKey, { value, expiresAt: Date.now() + 30000 });
+        return value;
+      };
+
+      const readContextUsage = async (): Promise<OpencodeContextUsage | null> => {
+        if (!baseUrl || !sessionId) return null;
+        try {
+          const payload = await apiRequest(
+            `/api/experimental/session/${encodeURIComponent(sessionId)}/context/usage?topItems=1`,
+            'GET',
+            undefined,
+            5000,
+          );
+          const record = payload as Record<string, unknown> | null;
+          const raw =
+            record?.data && typeof record.data === 'object'
+              ? (record.data as Record<string, unknown>)
+              : record;
+          if (!raw) return null;
+          const windowInfo =
+            raw.window && typeof raw.window === 'object'
+              ? (raw.window as Record<string, unknown>)
+              : {};
+          const measured = Number(windowInfo.measured);
+          const estimated = Number(raw.estimatedTotal);
+          const usedTokens = Math.max(
+            0,
+            Number.isFinite(measured) && measured > 0
+              ? measured
+              : Number.isFinite(estimated)
+                ? estimated
+                : 0,
+          );
+          const modelInfo =
+            windowInfo.model && typeof windowInfo.model === 'object'
+              ? (windowInfo.model as Record<string, unknown>)
+              : null;
+          const providerID =
+            modelInfo && typeof modelInfo.providerID === 'string'
+              ? modelInfo.providerID
+              : modelRef?.providerID ?? null;
+          const modelID =
+            modelInfo && typeof modelInfo.id === 'string'
+              ? modelInfo.id
+              : modelRef?.id ?? null;
+          let contextWindow = Number(windowInfo.limit);
+          if (!Number.isFinite(contextWindow) || contextWindow < 0) contextWindow = 0;
+          if (contextWindow <= 0 && modelID) {
+            contextWindow = await resolveContextWindow(providerID, modelID);
+          }
+          if (contextWindow <= 0 && usedTokens <= 0) return null;
+          const percent =
+            contextWindow > 0
+              ? Math.min(100, Math.round((usedTokens / contextWindow) * 1000) / 10)
+              : null;
+          const modelLabel =
+            providerID && modelID ? `${providerID}/${modelID}` : modelID ?? model ?? null;
+          return {
+            contextWindow,
+            usedTokens,
+            percent,
+            ...(modelLabel ? { model: modelLabel } : {}),
+            updatedAt: Date.now(),
+          };
+        } catch {
+          return null;
+        }
+      };
+
+      const refreshContextUsage = (notify: boolean) => {
+        if (!baseUrl || !sessionId) return;
+        const task = (async () => {
+          const latest = await readContextUsage();
+          if (!latest) return;
+          contextUsage = latest;
+          if (notify && !completed) {
+            emit({ type: 'context', content: 'Контекст обновлён', context: latest });
+          }
+        })();
+        contextRefreshPromise = task.then(
+          () => undefined,
+          () => undefined,
+        );
+      };
+
+      const interrupt = async (): Promise<void> => {
+        if (completed) return;
+        userInterruptRequested = true;
+        if (!promptStarted || !sessionId || !baseUrl) {
+          interrupted = true;
+          emit({ type: 'status', content: 'Выполнение остановлено пользователем' });
+          complete();
+          return;
+        }
+        let response: unknown = null;
+        try {
+          response = await apiRequest(
+            `/api/session/${encodeURIComponent(sessionId)}/interrupt`,
+            'POST',
+            undefined,
+            10000,
+          );
+        } catch {
+          if (completed) return;
+          // Пользователь нажал Stop — останавливаем прогон локально даже при ошибке API.
+          interrupted = true;
+          emit({ type: 'status', content: 'Выполнение остановлено пользователем' });
+          complete();
+          return;
+        }
+        if (completed) return;
+        const record = response as Record<string, unknown> | null;
+        const data =
+          record?.data && typeof record.data === 'object'
+            ? (record.data as Record<string, unknown>)
+            : record;
+        const didInterrupt = Boolean(data?.interrupted);
+        if (!didInterrupt) {
+          interrupted = true;
+          emit({ type: 'status', content: 'Выполнение остановлено пользователем' });
+          complete();
+          return;
+        }
+        // OpenCode принял interrupt и пришлёт session.execution.interrupted;
+        // на случай, если событие потеряется, завершаем прогон по таймеру.
+        const fallbackTimer = setTimeout(() => {
+          if (completed) return;
+          interrupted = true;
+          emit({ type: 'status', content: 'Выполнение остановлено пользователем' });
+          complete();
+        }, 4000);
+        fallbackTimer.unref?.();
       };
 
       const getPartKey = (data: Record<string, any>) =>
@@ -1880,6 +2065,7 @@ export class OpencodeService {
             usage.reasoning += Number(tokens.reasoning ?? 0) || 0;
             usage.cacheRead += Number(cache.read ?? 0) || 0;
             usage.cacheWrite += Number(cache.write ?? 0) || 0;
+            refreshContextUsage(true);
             break;
           }
           case 'session.text.started': {
@@ -2171,9 +2357,15 @@ export class OpencodeService {
           }
           case 'session.execution.interrupted': {
             if (!promptStarted) break;
-            const message = 'Выполнение OpenCode было прервано';
-            errorText = errorText ?? message;
-            emit({ type: 'error', content: message });
+            interrupted = true;
+            const reason = typeof data.reason === 'string' ? data.reason : '';
+            if (reason && reason !== 'user' && !userInterruptRequested) {
+              const message = 'Выполнение OpenCode было прервано';
+              errorText = errorText ?? message;
+              emit({ type: 'error', content: message });
+            } else {
+              emit({ type: 'status', content: 'Выполнение остановлено пользователем' });
+            }
             complete();
             break;
           }
@@ -2403,16 +2595,28 @@ export class OpencodeService {
             permissions: options.safeMode ? SAFE_MODE_PERMISSIONS : [],
           });
 
-          options.onReady?.({ replyForm, cancelForm });
+          options.onReady?.({ replyForm, cancelForm, interrupt });
+          if (completed || userInterruptRequested) {
+            if (userInterruptRequested) interrupted = true;
+            await donePromise;
+            return;
+          }
           promptStarted = true;
           await apiRequest(`${sessionPath}/prompt`, 'POST', { text: prompt });
           await donePromise;
         } catch (error) {
           const message = error instanceof Error ? error.message : String(error);
           this.resetAuthSyncOnError(error);
-          if (!errorText) errorText = message;
-          emit({ type: 'error', content: message });
+          if (!errorText && !interrupted) errorText = message;
+          if (!interrupted) emit({ type: 'error', content: message });
         } finally {
+          try {
+            if (contextRefreshPromise) await contextRefreshPromise;
+            const latestContext = await readContextUsage();
+            if (latestContext) contextUsage = latestContext;
+          } catch {
+            // снимок контекста не критичен для сохранения ответа
+          }
           cleanup();
           if (beforeManifest) {
             try {
@@ -2437,6 +2641,8 @@ export class OpencodeService {
               usage,
               steps,
               files,
+              contextUsage,
+              interrupted,
               error: errorText,
             });
           }

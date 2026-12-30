@@ -31,6 +31,41 @@ function showStatus(message: string) {
   }, 2500);
 }
 
+function requestEditorFocusIfMounted() {
+  if (typeof document === 'undefined') return;
+  if (!document.querySelector('.monaco-editor')) return;
+  useEditorStore.getState().requestFocus();
+}
+
+/**
+ * Alt+←/→: переключить активную вкладку редактора по кругу и перевести фокус в редактор.
+ */
+export function switchEditorTab(direction: 'prev' | 'next'): boolean {
+  const state = useEditorStore.getState();
+  if (state.tabs.length < 2) return false;
+  const index = state.tabs.findIndex((tab) => tab.uri === state.activeUri);
+  if (index === -1) return false;
+  const step = direction === 'next' ? 1 : -1;
+  const next = state.tabs[(index + step + state.tabs.length) % state.tabs.length];
+  if (!next) return false;
+  state.setActive(next.uri);
+  requestEditorFocusIfMounted();
+  return true;
+}
+
+/**
+ * Ctrl+F4: закрыть активную вкладку и сразу перевести фокус в соседний открытый файл,
+ * чтобы с ним можно было продолжить работу или так же закрыть его.
+ */
+export async function closeActiveEditorTab(): Promise<void> {
+  const uri = useEditorStore.getState().activeUri;
+  if (!uri) return;
+  await documentService.closeTab(uri);
+  if (useEditorStore.getState().activeUri !== uri) {
+    requestEditorFocusIfMounted();
+  }
+}
+
 /**
  * Ctrl+S в стиле WebStorm: явно сохраняет все изменённые буферы и запускает
  * пересборку — переподключение языкового шлюза (документы переоткрываются,

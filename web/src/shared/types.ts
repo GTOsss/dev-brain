@@ -243,6 +243,20 @@ export interface MessageUsage {
   cacheWrite?: number;
 }
 
+/** Снимок заполненности контекстного окна OpenCode-сессии. */
+export interface OpencodeContextUsage {
+  /** Размер контекстного окна модели в токенах (0 — неизвестен). */
+  contextWindow: number;
+  /** Сколько токенов занято в активном контексте. */
+  usedTokens: number;
+  /** Доля использованного контекста, 0..100 (null — окно неизвестно). */
+  percent: number | null;
+  /** Модель, для которой посчитан контекст (`provider/model`). */
+  model?: string | null;
+  /** Время снимка (unix ms). */
+  updatedAt: number;
+}
+
 export type MessageTimelineSegment =
   | { type: 'reasoning'; content: string }
   | { type: 'text'; content: string }
@@ -326,6 +340,10 @@ export interface MessageMeta {
   sessionId?: string | null;
   usage?: MessageUsage | null;
   steps?: number;
+  /** Снимок заполненности контекстного окна OpenCode-сессии. */
+  contextUsage?: OpencodeContextUsage | null;
+  /** Ответ был остановлен пользователем через кнопку Stop. */
+  interrupted?: boolean | null;
   reasoning?: string | null;
   timeline?: MessageTimelineSegment[] | null;
   files?: string[] | null;
