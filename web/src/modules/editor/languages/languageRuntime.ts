@@ -9,7 +9,8 @@ import { documentService } from '../documents/documentService';
 import { useEditorStore, readPersistedEditorState } from '../store';
 import { useProblemsStore, severityToMonaco } from '../problems/store';
 import { useLanguageRegistryStore } from './languageRegistryStore';
-import { registerLanguageFeatures, projectSettingsToLocal } from './languageFeatures';
+import { registerLanguageFeatures } from './languageFeatures';
+import { projectSettingsCoordinator } from '@/modules/settings/projectSettingsCoordinator';
 import { textMateClient } from './textmate';
 import { LspClient, type LspConnectionState } from '../lsp/client';
 import { setActiveLspClient } from '../lsp/context';
@@ -122,7 +123,6 @@ class LanguageRuntimeCoordinator {
       console.warn('[languages] registerLanguageFeatures:', error);
     }
     if (epoch !== this.epoch) return;
-    projectSettingsToLocal(snapshot.settings);
     textMateClient.configure(snapshot);
     for (const language of snapshot.languages) {
       if (!language.enabled) continue;
@@ -278,7 +278,6 @@ class LanguageRuntimeCoordinator {
     } else {
       // Статусная перезагрузка: конфигурации/грамматики не изменились,
       // но матрица возможностей могла расшириться — регистрируем недостающие провайдеры.
-      projectSettingsToLocal(snapshot.settings);
       for (const language of snapshot.languages) {
         if (!language.enabled) continue;
         try {
@@ -333,6 +332,11 @@ class LanguageRuntimeCoordinator {
       case 'dev-brain/fileChanged': {
         const changes = Array.isArray(params?.changes) ? params.changes : [];
         await documentService.handleExternalChanges(changes);
+        return;
+      }
+      case 'dev-brain/settingsChanged': {
+        if (!params?.projectId || !params?.settings) return;
+        projectSettingsCoordinator.applyRemoteSettings(params.projectId, params.settings);
         return;
       }
       case 'window/showDocument': {

@@ -1,6 +1,6 @@
 import { monaco, applyEditorTheme } from '../monaco/setup';
 import type * as Monaco from 'monaco-editor';
-import type { LanguageRegistrySnapshot, ProjectSettings } from '@dev-brain/language-core';
+import type { LanguageRegistrySnapshot } from '@dev-brain/language-core';
 import { getToken } from '@/shared/api/client';
 import { apiUrl } from '@/shared/api/config';
 import { useEditorStore } from '../store';
@@ -351,23 +351,4 @@ export async function registerLanguageFeatures(
       // baseline-возможности включены в capabilities на сервере
     }
   }
-}
-
-export function onLanguageSettingsChanged(settingsUpdate: { semanticHighlighting?: boolean; inlayHints?: boolean }) {
-  const editor = useEditorStore.getState();
-  const patch = {
-    ...(settingsUpdate.semanticHighlighting !== undefined
-      ? { semanticHighlighting: settingsUpdate.semanticHighlighting }
-      : {}),
-    ...(settingsUpdate.inlayHints !== undefined ? { inlayHints: settingsUpdate.inlayHints } : {}),
-  };
-  if (Object.keys(patch).length > 0) editor.updateSettings(patch);
-}
-
-export function projectSettingsToLocal(prefs: ProjectSettings | undefined) {
-  if (!prefs?.languages) return;
-  onLanguageSettingsChanged({
-    semanticHighlighting: prefs.languages.semanticHighlighting,
-    inlayHints: prefs.languages.inlayHints,
-  });
 }

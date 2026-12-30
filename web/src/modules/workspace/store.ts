@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import type { WorkspaceProjectSettings } from '@dev-brain/language-core';
 import {
   cycleSpecViewMode,
   isSpecViewMode,
@@ -220,6 +221,7 @@ interface WorkspaceState {
   alwaysOpenActions: boolean;
   sidebarWidths: Record<WorkspacePanel, number>;
   specPickerWidth: number;
+  applyProjectSettings: (settings: WorkspaceProjectSettings) => void;
   setPanel: (panel: WorkspacePanel) => void;
   togglePanel: (panel: WorkspacePanel) => void;
   openCommitPanel: () => void;
@@ -272,6 +274,65 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     MIN_SPEC_PICKER_WIDTH,
     MAX_SPEC_PICKER_WIDTH,
   ),
+
+  applyProjectSettings: (settings) => {
+    const current = get();
+    const next: Partial<WorkspaceState> = {};
+
+    if (typeof settings.autoScroll === 'boolean') {
+      writeAutoScroll(settings.autoScroll);
+      next.autoScroll = settings.autoScroll;
+    }
+    if (typeof settings.rawTools === 'boolean') {
+      writeRawTools(settings.rawTools);
+      next.rawTools = settings.rawTools;
+    }
+    if (typeof settings.fullWidth === 'boolean') {
+      writeBoolean(FULL_WIDTH_KEY, settings.fullWidth);
+      next.fullWidth = settings.fullWidth;
+    }
+    if (typeof settings.blockHeightUnlimited === 'boolean') {
+      writeBoolean(BLOCK_HEIGHT_UNLIMITED_KEY, settings.blockHeightUnlimited);
+      next.blockHeightUnlimited = settings.blockHeightUnlimited;
+    }
+    if (typeof settings.alwaysOpenActions === 'boolean') {
+      writeBoolean(ALWAYS_OPEN_ACTIONS_KEY, settings.alwaysOpenActions);
+      next.alwaysOpenActions = settings.alwaysOpenActions;
+    }
+    if (settings.sidebarWidths) {
+      const widths = { ...current.sidebarWidths };
+      for (const panel of ['explorer', 'ai', 'commit', 'tasks'] as const) {
+        const value = settings.sidebarWidths[panel];
+        if (typeof value === 'number' && Number.isFinite(value)) {
+          widths[panel] = clampWidth(value, MIN_SIDEBAR_WIDTH, MAX_SIDEBAR_WIDTH);
+        }
+      }
+      writeSidebarWidths(widths);
+      next.sidebarWidths = widths;
+    }
+    if (typeof settings.specPickerWidth === 'number' && Number.isFinite(settings.specPickerWidth)) {
+      const width = clampWidth(
+        settings.specPickerWidth,
+        MIN_SPEC_PICKER_WIDTH,
+        MAX_SPEC_PICKER_WIDTH,
+      );
+      writeNumber(SPEC_PICKER_WIDTH_KEY, width);
+      next.specPickerWidth = width;
+    }
+    if (isSpecViewMode(settings.tasksSidebarView)) {
+      writeString(TASKS_SIDEBAR_VIEW_KEY, settings.tasksSidebarView);
+      next.tasksSidebarView = settings.tasksSidebarView;
+    }
+    if (settings.tasksMainView === 'tasks' || settings.tasksMainView === 'spec') {
+      writeString(TASKS_MAIN_VIEW_KEY, settings.tasksMainView);
+      next.tasksMainView = settings.tasksMainView;
+    }
+    if (isSpecViewMode(settings.specPickerView)) {
+      writeString(SPEC_PICKER_VIEW_KEY, settings.specPickerView);
+      next.specPickerView = settings.specPickerView;
+    }
+    if (Object.keys(next).length > 0) set(next);
+  },
 
   setAutoScroll: (value) => {
     writeAutoScroll(value);

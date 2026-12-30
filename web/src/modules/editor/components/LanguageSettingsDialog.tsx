@@ -131,19 +131,6 @@ export function LanguageSettingsDialog() {
       );
       if (response?.effective) {
         useLanguageRegistryStore.getState().setSettings(response.effective);
-        const lang = response.effective.languages;
-        if (lang) {
-          updateSettings({
-            ...(lang.semanticHighlighting !== undefined
-              ? { semanticHighlighting: lang.semanticHighlighting }
-              : {}),
-            ...(lang.inlayHints !== undefined ? { inlayHints: lang.inlayHints } : {}),
-            ...(lang.formatOnSave !== undefined ? { formatOnSave: lang.formatOnSave } : {}),
-            ...(lang.codeActionsOnSave !== undefined
-              ? { codeActionsOnSave: lang.codeActionsOnSave }
-              : {}),
-          });
-        }
       }
       if (reconnect) {
         await languageRuntime.refreshRegistry(true);
@@ -456,7 +443,6 @@ export function LanguageSettingsDialog() {
                       if (key === 'inlayHints') {
                         void import('../lsp/providers').then((module) => module.fireInlayHintsChanged());
                       }
-                      void saveSettings({ languages: { ...(settings.languages ?? {}), [key]: value } }, false);
                     }}
                   />
                   {label}

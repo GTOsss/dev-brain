@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import type { SpecProjectSettings } from '@dev-brain/language-core';
 import { api } from '@/shared/api/client';
 import type {
   ProjectFileContent,
@@ -58,6 +59,7 @@ interface SpecState {
   setSectionExpanded: (sectionName: string, expanded: boolean) => void;
   expandAll: () => void;
   collapseAll: () => void;
+  applyProjectSettings: (settings: SpecProjectSettings) => void;
   setViewMode: (mode: MarkdownPreviewMode) => void;
   requestEditorFocus: () => void;
   consumeEditorFocusRequest: (id: number) => void;
@@ -269,6 +271,17 @@ export const useSpecStore = create<SpecState>((set, get) => ({
     set((state) => ({
       expanded: Object.fromEntries(state.sections.map((section) => [section.name, false])),
     })),
+
+  applyProjectSettings: (settings) => {
+    if (
+      settings.viewMode === 'editor' ||
+      settings.viewMode === 'split' ||
+      settings.viewMode === 'preview'
+    ) {
+      writeViewMode(settings.viewMode);
+      set({ viewMode: settings.viewMode });
+    }
+  },
 
   setViewMode: (mode) => {
     writeViewMode(mode);

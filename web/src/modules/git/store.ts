@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import type { GitProjectSettings } from '@dev-brain/language-core';
 import { api } from '@/shared/api/client';
 import type {
   GitCommitResult,
@@ -84,6 +85,7 @@ interface GitCommitState {
   toggleChecked: (path: string) => void;
   setCheckedPaths: (paths: string[], checked: boolean) => void;
   setAllChecked: (checked: boolean) => void;
+  applyProjectSettings: (settings: GitProjectSettings) => void;
   setViewMode: (mode: CommitViewMode) => void;
   toggleViewMode: () => void;
   setMessage: (message: string) => void;
@@ -380,6 +382,13 @@ export const useGitCommitStore = create<GitCommitState>((set, get) => ({
       for (const entry of state.status.entries) next[entry.path] = checked;
       return { checked: next, actionError: null };
     });
+  },
+
+  applyProjectSettings: (settings) => {
+    if (settings.commitViewMode === 'tree' || settings.commitViewMode === 'flat') {
+      set({ viewMode: settings.commitViewMode });
+      writeViewMode(settings.commitViewMode);
+    }
   },
 
   setViewMode: (mode) => {

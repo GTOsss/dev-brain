@@ -2,6 +2,7 @@ node_modules/
 dist/
 .env
 .idea/
+.dev-brain/
 *.log
 .DS_Store
 .vite/

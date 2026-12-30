@@ -17,6 +17,7 @@ const CUSTOM_NOTIFICATIONS = Object.freeze({
   languageStatus: 'dev-brain/languageStatus',
   registryChanged: 'dev-brain/registryChanged',
   fileChanged: 'dev-brain/fileChanged',
+  settingsChanged: 'dev-brain/settingsChanged',
   logMessage: 'dev-brain/logMessage',
 });
 
@@ -241,6 +242,146 @@ const packSchema = z.object({
   docs: z.any().optional(),
   themes: z.any().optional(),
 });
+
+const viewModeSchema = z.enum(['all', 'spec', 'tasks']);
+const markdownPreviewModeSchema = z.enum(['editor', 'split', 'preview']);
+
+const editorSettingsSchema = z
+  .object({
+    theme: z.enum(['dev-brain-dark', 'dev-brain-contrast']).optional(),
+    fontSize: z.number().min(8).max(48).optional(),
+    lineHeight: z.number().min(10).max(96).optional(),
+    fontFamily: z.string().optional(),
+    tabSize: z.number().int().min(1).max(16).optional(),
+    insertSpaces: z.boolean().optional(),
+    minimap: z.boolean().optional(),
+    wordWrapByLanguage: z.record(z.boolean()).optional(),
+    bracketPairColorization: z.boolean().optional(),
+    guides: z.boolean().optional(),
+    stickyScroll: z.boolean().optional(),
+    semanticHighlighting: z.boolean().optional(),
+    inlayHints: z.boolean().optional(),
+    formatOnSave: z.boolean().optional(),
+    codeActionsOnSave: z.boolean().optional(),
+    largeFileThreshold: z.number().int().positive().optional(),
+    markdownPreviewMode: markdownPreviewModeSchema.optional(),
+  })
+  .passthrough();
+
+const workspaceSettingsSchema = z
+  .object({
+    autoScroll: z.boolean().optional(),
+    rawTools: z.boolean().optional(),
+    fullWidth: z.boolean().optional(),
+    blockHeightUnlimited: z.boolean().optional(),
+    alwaysOpenActions: z.boolean().optional(),
+    sidebarWidths: z
+      .object({
+        explorer: z.number().optional(),
+        ai: z.number().optional(),
+        commit: z.number().optional(),
+        tasks: z.number().optional(),
+      })
+      .passthrough()
+      .optional(),
+    specPickerWidth: z.number().optional(),
+    tasksSidebarView: viewModeSchema.optional(),
+    tasksMainView: z.enum(['tasks', 'spec']).optional(),
+    specPickerView: viewModeSchema.optional(),
+  })
+  .passthrough();
+
+const tasksSettingsSchema = z
+  .object({
+    sort: z.enum(['created', 'priority']).optional(),
+    statusFilter: z.enum(['all', 'todo', 'done']).optional(),
+  })
+  .passthrough();
+
+const specSettingsSchema = z
+  .object({
+    viewMode: markdownPreviewModeSchema.optional(),
+  })
+  .passthrough();
+
+const gitSettingsSchema = z
+  .object({
+    commitViewMode: z.enum(['tree', 'flat']).optional(),
+  })
+  .passthrough();
+
+const projectSettingsSchema = z
+  .object({
+    files: z
+      .object({
+        associations: z.record(z.string()).optional(),
+        watcherExclude: z.array(z.string()).optional(),
+      })
+      .passthrough()
+      .optional(),
+    languages: z
+      .object({
+        semanticHighlighting: z.boolean().optional(),
+        inlayHints: z.boolean().optional(),
+        formatOnSave: z.boolean().optional(),
+        codeActionsOnSave: z.boolean().optional(),
+        largeFileThreshold: z.number().int().positive().optional(),
+        logLevel: z.enum(['off', 'error', 'info', 'debug', 'trace']).optional(),
+        prewarmTypeScript: z.boolean().optional(),
+        maxConcurrentServers: z.number().int().positive().optional(),
+        disabledPacks: z.array(z.string()).optional(),
+        enabledPacks: z.array(z.string()).optional(),
+        packs: z.record(z.boolean()).optional(),
+        servers: z.record(z.any()).optional(),
+      })
+      .passthrough()
+      .optional(),
+    json: z
+      .object({
+        schemas: z
+          .array(
+            z
+              .object({
+                fileMatch: z.array(z.string()).optional(),
+                url: z.string(),
+                schema: z.any().optional(),
+              })
+              .passthrough(),
+          )
+          .optional(),
+        schemaDownload: z.object({ enable: z.boolean().optional() }).passthrough().optional(),
+        validate: z.boolean().optional(),
+        format: z.boolean().optional(),
+      })
+      .passthrough()
+      .optional(),
+    markdown: z
+      .object({
+        validateLinks: z.boolean().optional(),
+        suggestPaths: z.boolean().optional(),
+      })
+      .passthrough()
+      .optional(),
+    typescript: z.object({}).passthrough().optional(),
+    editor: editorSettingsSchema.optional(),
+    workspace: workspaceSettingsSchema.optional(),
+    tasks: tasksSettingsSchema.optional(),
+    spec: specSettingsSchema.optional(),
+    git: gitSettingsSchema.optional(),
+  })
+  .passthrough();
+
+function validateProjectSettings(raw) {
+  const result = projectSettingsSchema.safeParse(raw ?? {});
+  if (result.success) return { ok: true, value: result.data };
+  return {
+    ok: false,
+    errors: result.error.issues.map((issue) => ({
+      path: issue.path.join('.'),
+      message: issue.message,
+    })),
+  };
+}
 
 const DEFAULT_ENGINE = `>=${CURRENT_ENGINE_VERSION}`;
 
@@ -550,6 +691,13 @@ module.exports = {
   snippetSchema,
   serverSchema,
   packSchema,
+  editorSettingsSchema,
+  workspaceSettingsSchema,
+  tasksSettingsSchema,
+  specSettingsSchema,
+  gitSettingsSchema,
+  projectSettingsSchema,
+  validateProjectSettings,
   validatePackManifest,
   isEngineCompatible,
   detectLanguage,

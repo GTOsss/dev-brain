@@ -57,6 +57,17 @@ const RESOLVE_METHODS = new Set([
   'documentLink/resolve',
 ]);
 
+/** Секции настроек, влияющие на языковых провайдеров и реестр языков. */
+function pickLanguageSettings(settings: ProjectSettings) {
+  return {
+    files: settings.files,
+    languages: settings.languages,
+    json: settings.json,
+    markdown: settings.markdown,
+    typescript: settings.typescript,
+  };
+}
+
 function gatewayCapabilities(): ServerCapabilities {
   return {
     positionEncoding: 'utf-16',
@@ -366,21 +377,26 @@ export class GatewaySession {
 
   private async handleWatchedFiles(events: WatchedFileEvent[]) {
     if (this.disposed || events.length === 0) return;
-    const settingsChanged = events.some(
-      (event) =>
-        event.relativePath === '.dev-brain/settings.json' ||
-        event.relativePath.startsWith('.dev-brain/settings.json'),
-    );
-    if (settingsChanged) {
+    const isSettingsEvent = (event: WatchedFileEvent) =>
+      event.relativePath === '.dev-brain/settings.json' ||
+      event.relativePath === '.ai-ide/settings.json';
+    const settingsEvents = events.filter(isSettingsEvent);
+    const regularEvents = events.filter((event) => !isSettingsEvent(event));
+    if (settingsEvents.length > 0) {
       await this.reloadSettings(false);
+      this.notifyClient(CUSTOM_NOTIFICATIONS.settingsChanged, {
+        projectId: this.deps.project.id,
+        settings: this.currentSettings,
+      });
     }
+    if (regularEvents.length === 0) return;
     this.docsIndex.invalidate();
     this.providerRegistry?.notifyWatchedFiles(
-      events.map((event) => ({ uri: event.uri, type: event.type })),
+      regularEvents.map((event) => ({ uri: event.uri, type: event.type })),
     );
     this.notifyClient(CUSTOM_NOTIFICATIONS.fileChanged, {
       projectId: this.deps.project.id,
-      changes: events.map((event) => ({
+      changes: regularEvents.map((event) => ({
         uri: event.uri,
         relativePath: event.relativePath,
         type: event.type,
@@ -391,9 +407,13 @@ export class GatewaySession {
   private async reloadSettings(notifyRegistry: boolean) {
     const previous = this.currentSettings;
     this.currentSettings = await this.deps.settings.getEffective(this.deps.project.path);
-    this.providerRegistry?.notifyConfigurationChanged(this.currentSettings);
-    const changed = JSON.stringify(previous) !== JSON.stringify(this.currentSettings);
-    if (notifyRegistry || changed) {
+    const languageChanged =
+      JSON.stringify(pickLanguageSettings(previous)) !==
+      JSON.stringify(pickLanguageSettings(this.currentSettings));
+    if (languageChanged) {
+      this.providerRegistry?.notifyConfigurationChanged(this.currentSettings);
+    }
+    if (notifyRegistry || languageChanged) {
       this.snapshot = await this.deps.registry.getSnapshotWithSettings(
         this.currentSettings,
         this.deps.project.id,

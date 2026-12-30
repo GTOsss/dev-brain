@@ -2,7 +2,11 @@ import { IsArray, IsBoolean, IsObject, IsOptional, IsString } from 'class-valida
 import type { ProjectSettings } from '@dev-brain/language-core';
 
 export class ProjectSettingsDto
-  implements Pick<ProjectSettings, 'files' | 'languages' | 'json' | 'markdown' | 'typescript'>
+  implements
+    Pick<
+      ProjectSettings,
+      'files' | 'languages' | 'json' | 'markdown' | 'typescript' | 'editor' | 'workspace' | 'tasks' | 'spec' | 'git'
+    >
 {
   @IsOptional()
   @IsObject()
@@ -23,6 +27,26 @@ export class ProjectSettingsDto
   @IsOptional()
   @IsObject()
   typescript?: ProjectSettings['typescript'];
+
+  @IsOptional()
+  @IsObject()
+  editor?: ProjectSettings['editor'];
+
+  @IsOptional()
+  @IsObject()
+  workspace?: ProjectSettings['workspace'];
+
+  @IsOptional()
+  @IsObject()
+  tasks?: ProjectSettings['tasks'];
+
+  @IsOptional()
+  @IsObject()
+  spec?: ProjectSettings['spec'];
+
+  @IsOptional()
+  @IsObject()
+  git?: ProjectSettings['git'];
 }
 
 export class InstallPackDto {

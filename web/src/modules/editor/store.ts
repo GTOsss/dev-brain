@@ -47,33 +47,38 @@ export const DEFAULT_EDITOR_SETTINGS: EditorSettings = {
   markdownPreviewMode: 'split',
 };
 
+function normalizeSettings(
+  parsed: Partial<EditorSettings> & { wordWrap?: unknown },
+): EditorSettings {
+  // Старое глобальное значение wordWrap больше не используется — перенос строк хранится по языкам.
+  delete parsed.wordWrap;
+  const wordWrapByLanguage: Record<string, boolean> = {};
+  if (parsed.wordWrapByLanguage && typeof parsed.wordWrapByLanguage === 'object') {
+    for (const [languageId, enabled] of Object.entries(parsed.wordWrapByLanguage)) {
+      if (enabled === true) wordWrapByLanguage[languageId] = true;
+    }
+  }
+  const markdownPreviewMode: MarkdownPreviewMode =
+    parsed.markdownPreviewMode === 'editor' ||
+    parsed.markdownPreviewMode === 'split' ||
+    parsed.markdownPreviewMode === 'preview'
+      ? parsed.markdownPreviewMode
+      : DEFAULT_EDITOR_SETTINGS.markdownPreviewMode;
+  // Автосохранение в стиле WebStorm включено всегда; старое значение из localStorage игнорируем.
+  return {
+    ...DEFAULT_EDITOR_SETTINGS,
+    ...parsed,
+    wordWrapByLanguage,
+    autoSave: true,
+    markdownPreviewMode,
+  };
+}
+
 function readSettings(): EditorSettings {
   try {
     const raw = localStorage.getItem(EDITOR_SETTINGS_KEY);
     if (!raw) return { ...DEFAULT_EDITOR_SETTINGS };
-    const parsed = JSON.parse(raw) as Partial<EditorSettings> & { wordWrap?: unknown };
-    // Старое глобальное значение wordWrap больше не используется — перенос строк хранится по языкам.
-    delete parsed.wordWrap;
-    const wordWrapByLanguage: Record<string, boolean> = {};
-    if (parsed.wordWrapByLanguage && typeof parsed.wordWrapByLanguage === 'object') {
-      for (const [languageId, enabled] of Object.entries(parsed.wordWrapByLanguage)) {
-        if (enabled === true) wordWrapByLanguage[languageId] = true;
-      }
-    }
-    const markdownPreviewMode: MarkdownPreviewMode =
-      parsed.markdownPreviewMode === 'editor' ||
-      parsed.markdownPreviewMode === 'split' ||
-      parsed.markdownPreviewMode === 'preview'
-        ? parsed.markdownPreviewMode
-        : 'split';
-    // Автосохранение в стиле WebStorm включено всегда; старое значение из localStorage игнорируем.
-    return {
-      ...DEFAULT_EDITOR_SETTINGS,
-      ...parsed,
-      wordWrapByLanguage,
-      autoSave: true,
-      markdownPreviewMode,
-    };
+    return normalizeSettings(JSON.parse(raw) as Partial<EditorSettings> & { wordWrap?: unknown });
   } catch {
     return { ...DEFAULT_EDITOR_SETTINGS };
   }
@@ -183,6 +188,7 @@ interface EditorState {
   setError: (key: string, error: string | null) => void;
   setLoading: (key: string, loading: boolean) => void;
   updateSettings: (patch: Partial<EditorSettings>) => void;
+  applyProjectSettings: (settings: Partial<EditorSettings>) => void;
   setWordWrapForLanguage: (languageId: string, enabled: boolean) => void;
   resetSettings: () => void;
   setStatusMessage: (message: string | null) => void;
@@ -351,6 +357,15 @@ export const useEditorStore = create<EditorState>((set, get) => ({
 
   updateSettings: (patch) => {
     const settings = { ...get().settings, ...patch };
+    persistSettings(settings);
+    set({ settings });
+  },
+
+  applyProjectSettings: (incoming) => {
+    const settings = normalizeSettings({
+      ...get().settings,
+      ...incoming,
+    });
     persistSettings(settings);
     set({ settings });
   },

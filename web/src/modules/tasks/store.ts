@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import type { TasksProjectSettings } from '@dev-brain/language-core';
 import { api } from '@/shared/api/client';
 import type {
   ProjectTask,
@@ -79,6 +80,7 @@ interface TasksState {
   changeStatus: (taskId: string, status?: TaskStatus) => Promise<void>;
   deleteTask: (taskId: string) => Promise<void>;
   applyLiveTaskContent: (taskId: string, content: string) => void;
+  applyProjectSettings: (settings: TasksProjectSettings) => void;
   setSort: (sort: TaskSort) => void;
   setStatusFilter: (filter: TaskStatusFilter) => void;
   setSpecPathHint: (path: string | null) => void;
@@ -333,6 +335,23 @@ export const useTasksStore = create<TasksState>((set, get) => ({
       };
     });
     syncTaskTabTitles(get().tasks);
+  },
+
+  applyProjectSettings: (settings) => {
+    const next: Partial<TasksState> = {};
+    if (settings.sort === 'created' || settings.sort === 'priority') {
+      persistString(SORT_KEY, settings.sort);
+      next.sort = settings.sort;
+    }
+    if (
+      settings.statusFilter === 'all' ||
+      settings.statusFilter === 'todo' ||
+      settings.statusFilter === 'done'
+    ) {
+      persistString(FILTER_KEY, settings.statusFilter);
+      next.statusFilter = settings.statusFilter;
+    }
+    if (Object.keys(next).length > 0) set(next);
   },
 
   setSort: (sort) => {

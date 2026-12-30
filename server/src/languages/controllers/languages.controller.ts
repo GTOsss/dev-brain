@@ -167,6 +167,41 @@ export class LanguagesController {
     return this.tickets.issue(user, projectId);
   }
 
+  private affectsLanguageSettings(dto: ProjectSettingsDto) {
+    return (
+      dto.files !== undefined ||
+      dto.languages !== undefined ||
+      dto.json !== undefined ||
+      dto.markdown !== undefined ||
+      dto.typescript !== undefined
+    );
+  }
+
+  @Get('projects/:projectId/settings')
+  async getProjectSettings(
+    @CurrentUser() user: JwtUser,
+    @Param('projectId', ParseUUIDPipe) projectId: string,
+  ) {
+    const project = await this.ownedProject(user.id, projectId);
+    const raw = await this.settings.readRaw(project.path);
+    const effective = await this.settings.getEffective(project.path);
+    return { raw, effective };
+  }
+
+  @Put('projects/:projectId/settings')
+  async updateProjectSettings(
+    @CurrentUser() user: JwtUser,
+    @Param('projectId', ParseUUIDPipe) projectId: string,
+    @Body() dto: ProjectSettingsDto,
+  ) {
+    const project = await this.ownedProject(user.id, projectId);
+    const effective = await this.settings.write(project.path, dto as any);
+    if (this.affectsLanguageSettings(dto)) {
+      this.registry.bumpVersion();
+    }
+    return { ok: true, raw: await this.settings.readRaw(project.path), effective };
+  }
+
   @Get('projects/:projectId/language-settings')
   async getLanguageSettings(
     @CurrentUser() user: JwtUser,

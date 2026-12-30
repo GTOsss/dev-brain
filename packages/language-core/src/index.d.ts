@@ -8,6 +8,7 @@ export const CUSTOM_NOTIFICATIONS: {
   readonly languageStatus: 'dev-brain/languageStatus';
   readonly registryChanged: 'dev-brain/registryChanged';
   readonly fileChanged: 'dev-brain/fileChanged';
+  readonly settingsChanged: 'dev-brain/settingsChanged';
   readonly logMessage: 'dev-brain/logMessage';
 };
 export const CUSTOM_REQUESTS: {
@@ -54,6 +55,15 @@ export const grammarSchema: z.ZodTypeAny;
 export const snippetSchema: z.ZodTypeAny;
 export const serverSchema: z.ZodTypeAny;
 export const packSchema: z.ZodTypeAny;
+export const editorSettingsSchema: z.ZodTypeAny;
+export const workspaceSettingsSchema: z.ZodTypeAny;
+export const tasksSettingsSchema: z.ZodTypeAny;
+export const specSettingsSchema: z.ZodTypeAny;
+export const gitSettingsSchema: z.ZodTypeAny;
+export const projectSettingsSchema: z.ZodTypeAny;
+export function validateProjectSettings(
+  raw: unknown,
+): { ok: true; value: ProjectSettings } | { ok: false; errors: Array<{ path: string; message: string }> };
 
 export interface LanguageConfiguration {
   comments?: { lineComment?: string; blockComment?: [string, string] };
@@ -217,12 +227,72 @@ export interface LanguageRegistrySnapshot {
   settings?: ProjectSettings;
 }
 
+export type SpecViewMode = 'all' | 'spec' | 'tasks';
+export type MarkdownPreviewMode = 'editor' | 'split' | 'preview';
+
+export interface EditorProjectSettings {
+  theme?: 'dev-brain-dark' | 'dev-brain-contrast';
+  fontSize?: number;
+  lineHeight?: number;
+  fontFamily?: string;
+  tabSize?: number;
+  insertSpaces?: boolean;
+  minimap?: boolean;
+  wordWrapByLanguage?: Record<string, boolean>;
+  bracketPairColorization?: boolean;
+  guides?: boolean;
+  stickyScroll?: boolean;
+  semanticHighlighting?: boolean;
+  inlayHints?: boolean;
+  formatOnSave?: boolean;
+  codeActionsOnSave?: boolean;
+  largeFileThreshold?: number;
+  markdownPreviewMode?: MarkdownPreviewMode;
+  [key: string]: unknown;
+}
+
+export interface WorkspaceProjectSettings {
+  autoScroll?: boolean;
+  rawTools?: boolean;
+  fullWidth?: boolean;
+  blockHeightUnlimited?: boolean;
+  alwaysOpenActions?: boolean;
+  sidebarWidths?: {
+    explorer?: number;
+    ai?: number;
+    commit?: number;
+    tasks?: number;
+  };
+  specPickerWidth?: number;
+  tasksSidebarView?: SpecViewMode;
+  tasksMainView?: 'tasks' | 'spec';
+  specPickerView?: SpecViewMode;
+  [key: string]: unknown;
+}
+
+export interface TasksProjectSettings {
+  sort?: 'created' | 'priority';
+  statusFilter?: 'all' | 'todo' | 'done';
+  [key: string]: unknown;
+}
+
+export interface SpecProjectSettings {
+  viewMode?: MarkdownPreviewMode;
+  [key: string]: unknown;
+}
+
+export interface GitProjectSettings {
+  commitViewMode?: 'tree' | 'flat';
+  [key: string]: unknown;
+}
+
 export interface ProjectSettings {
   files?: {
     associations?: Record<string, string>;
     watcherExclude?: string[];
   };
   languages?: {
+    /** Устаревшие поля (до появления секции editor); читаются как fallback. */
     semanticHighlighting?: boolean;
     inlayHints?: boolean;
     formatOnSave?: boolean;
@@ -255,6 +325,11 @@ export interface ProjectSettings {
     format?: { enable?: boolean };
     [key: string]: unknown;
   };
+  editor?: EditorProjectSettings;
+  workspace?: WorkspaceProjectSettings;
+  tasks?: TasksProjectSettings;
+  spec?: SpecProjectSettings;
+  git?: GitProjectSettings;
   [key: string]: unknown;
 }
 

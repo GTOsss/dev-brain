@@ -157,16 +157,34 @@ foo/
 
 ## Настройки проекта `.dev-brain/settings.json`
 
+Файл содержит общие настройки Dev Brain для проекта: `editor`, `workspace`, `tasks`,
+`spec`, `git` и языковые секции `files`, `languages`, `json`, `markdown`, `typescript`.
+Для старых проектов без `.dev-brain/settings.json` читается как fallback
+`.ai-ide/settings.json`; запись всегда идёт в `.dev-brain/settings.json`.
+
 ```json
 {
-  "files": {
-    "associations": { "*.myjson": "jsonc" }
-  },
-  "languages": {
+  "editor": {
+    "theme": "dev-brain-dark",
+    "fontSize": 13,
+    "tabSize": 2,
     "semanticHighlighting": true,
     "inlayHints": true,
     "formatOnSave": false,
     "codeActionsOnSave": false,
+    "markdownPreviewMode": "split"
+  },
+  "workspace": {
+    "autoScroll": true,
+    "sidebarWidths": { "explorer": 288, "ai": 288, "commit": 288, "tasks": 288 }
+  },
+  "tasks": { "sort": "created", "statusFilter": "all" },
+  "spec": { "viewMode": "preview" },
+  "git": { "commitViewMode": "tree" },
+  "files": {
+    "associations": { "*.myjson": "jsonc" }
+  },
+  "languages": {
     "packs": { "foo": false },
     "servers": {
       "typescript": { "enabled": true }
@@ -197,7 +215,9 @@ foo/
   LSP-трафика на сервере.
 - `GET /api/languages?projectId=<id>` — текущий реестр с матрицей возможностей и
   статусами провайдеров.
+- `GET /api/projects/<id>/settings` — `{ raw, effective }` из `.dev-brain/settings.json`;
+  `PUT` — сохранить патч настроек. `language-settings` остаётся совместимым алиасом.
 - `GET /api/projects/<id>/language-status` — статусы провайдеров проекта.
 - `GET /api/language-servers` — каталог известных серверов и их наличие.
 - Нотификации шлюза: `dev-brain/languageStatus`, `dev-brain/registryChanged`,
-  `dev-brain/fileChanged`.
+  `dev-brain/fileChanged`, `dev-brain/settingsChanged`.

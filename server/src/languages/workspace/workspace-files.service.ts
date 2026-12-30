@@ -57,6 +57,9 @@ export class WorkspaceFilesService implements OnModuleDestroy {
   private readonly manualIgnore = new Set<string>();
 
   private isIgnored(relativePath: string) {
+    // Единственный файл из системной директории .dev-brain, который нужно наблюдать, —
+    // это настройки проекта: изменения должны доходить до шлюза и открытых клиентов.
+    if (relativePath === '.dev-brain' || relativePath === '.dev-brain/settings.json') return false;
     const parts = relativePath.split('/');
     if (parts.some((part) => DEFAULT_IGNORED_DIRS.includes(part))) return true;
     for (const pattern of this.manualIgnore) {
