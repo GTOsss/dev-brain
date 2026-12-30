@@ -13,7 +13,14 @@ import { createHash, randomUUID } from 'crypto';
 import { Server, Socket } from 'socket.io';
 import { SessionsService } from './sessions.service';
 import { buildSessionOrigin } from './session-origin';
-import { buildFallbackSessionTitle } from './session-title';
+import type { SessionOrigin } from './session-origin';
+import {
+  buildFallbackSessionTitle,
+  cleanSessionTitle,
+  isPlaceholderSessionTitle,
+  MANUAL_WORKTREE_TITLE_FALLBACK,
+  resolveManualWorktreeTaskTitle,
+} from './session-title';
 import type { ProjectTask } from '../tasks/task.types';
 import { HarnessRunnerService } from '../opencode/harness-runner.service';
 import { OpencodeService } from '../opencode/opencode.service';
@@ -259,6 +266,49 @@ export class SessionsGateway implements OnGatewayConnection, OnModuleInit {
       );
     }
     return null;
+  }
+
+  /**
+   * Метаданные ручного worktree: если на момент создания не было осмысленного
+   * заголовка/первого сообщения, дозаполняет снимок, когда они появляются.
+   */
+  private nextManualWorktreeMeta(
+    worktree: SessionWorktree,
+    session: { title: string; origin?: SessionOrigin | null },
+  ): SessionWorktree | null {
+    if (worktree.taskId || worktree.mergedAt || worktree.missingAt) return null;
+    const storedTaskTitle = (worktree.taskTitle ?? '').trim();
+    const storedSessionTitle = cleanSessionTitle(worktree.sessionTitle);
+    const unresolved =
+      !storedTaskTitle ||
+      storedTaskTitle === MANUAL_WORKTREE_TITLE_FALLBACK ||
+      isPlaceholderSessionTitle(storedSessionTitle);
+    if (!unresolved) return null;
+    const taskTitle = resolveManualWorktreeTaskTitle({
+      title: session.title,
+      originText: session.origin?.text ?? '',
+    });
+    const sessionTitle = cleanSessionTitle(session.title) || null;
+    if (
+      (worktree.taskTitle ?? null) === taskTitle &&
+      (worktree.sessionTitle ?? null) === sessionTitle
+    ) {
+      return null;
+    }
+    return { ...worktree, taskTitle, sessionTitle };
+  }
+
+  private async syncManualWorktreeMeta(
+    sessionId: string,
+    ownerId: string,
+    session: { title: string; origin?: SessionOrigin | null; worktree: SessionWorktree | null },
+  ): Promise<void> {
+    if (!session.worktree) return;
+    const next = this.nextManualWorktreeMeta(session.worktree, session);
+    if (!next) return;
+    await this.sessions.setSessionWorktree(sessionId, next);
+    session.worktree = next;
+    this.notifySessionWorktree(ownerId, sessionId, next);
   }
 
   async onModuleInit() {
@@ -645,6 +695,9 @@ export class SessionsGateway implements OnGatewayConnection, OnModuleInit {
             title: savedTitle,
             origin,
           });
+      }
+      if (origin && session.worktree) {
+        await this.syncManualWorktreeMeta(sessionId, user.id, session).catch(() => undefined);
       }
 
       try {
@@ -1079,6 +1132,14 @@ export class SessionsGateway implements OnGatewayConnection, OnModuleInit {
         this.server?.to(this.userRoom(ownerId)).emit('session:updated', payload);
       } else {
         this.emitToRoom(`session:${sessionId}`, 'session:updated', payload);
+      }
+      const session = await this.sessions.findById(sessionId).catch(() => null);
+      if (session?.worktree) {
+        await this.syncManualWorktreeMeta(sessionId, session.ownerId, {
+          title: saved,
+          origin: session.origin,
+          worktree: session.worktree,
+        }).catch(() => undefined);
       }
     } catch (error) {
       this.logger.warn(

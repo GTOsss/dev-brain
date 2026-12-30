@@ -1,5 +1,10 @@
 import type { SessionOrigin } from '../sessions/session-origin';
-import { cleanSessionTitle, resolveManualWorktreeTaskTitle } from '../sessions/session-title';
+import {
+  cleanSessionTitle,
+  isPlaceholderSessionTitle,
+  MANUAL_WORKTREE_TITLE_FALLBACK,
+  resolveManualWorktreeTaskTitle,
+} from '../sessions/session-title';
 import { normalizeTaskScope, normalizeTaskType } from '../tasks/task-frontmatter';
 import type { SessionWorktree } from './worktree.types';
 import { slugifyWorktreePart } from './worktree-names';
@@ -75,18 +80,30 @@ export function buildWorktreeCommitMessageVars(
     : null;
   const scope = storedScope ?? fallbackScope ?? '';
   const taskId = sanitizeInline(worktree.taskId ?? session.id.slice(0, 8));
-  const taskTitle = sanitizeInline(
-    worktree.taskTitle,
-    manual
-      ? resolveManualWorktreeTaskTitle({
-          title: session.title,
-          originText: session.origin?.text ?? '',
-        })
-      : taskId,
+  const storedTaskTitle = sanitizeInline(worktree.taskTitle);
+  const resolvedManualTaskTitle = () =>
+    sanitizeInline(
+      resolveManualWorktreeTaskTitle({
+        title: session.title,
+        originText: session.origin?.text ?? '',
+      }),
+    );
+  const taskTitle =
+    manual && (!storedTaskTitle || storedTaskTitle === MANUAL_WORKTREE_TITLE_FALLBACK)
+      ? sanitizeInline(resolvedManualTaskTitle(), storedTaskTitle || MANUAL_WORKTREE_TITLE_FALLBACK)
+      : sanitizeInline(
+          storedTaskTitle,
+          manual ? resolvedManualTaskTitle() : taskId,
+        );
+  const storedSessionTitle = cleanSessionTitle(
+    worktree.sessionTitle !== undefined && worktree.sessionTitle !== null
+      ? worktree.sessionTitle
+      : '',
   );
   const sessionTitle = sanitizeInline(
-    worktree.sessionTitle !== undefined && worktree.sessionTitle !== null
-      ? cleanSessionTitle(worktree.sessionTitle)
+    storedSessionTitle &&
+      !(manual && isPlaceholderSessionTitle(storedSessionTitle))
+      ? storedSessionTitle
       : cleanSessionTitle(session.title),
   );
   return {

@@ -380,6 +380,9 @@ worktree без задачи: `type: chore`, `scope` = slug имени прое�
   `WorktreesService.createForSession({ sessionId, projectId, projectPath, taskId: null,
   sessionTitle: session.title, originText: session.origin?.text, projectName: project.name })`,
   сохраняет `session.worktree` через `sessions.save` и возвращает `{ session, worktree }`.
+  Если worktree включён до первого сообщения (заголовок ещё «Новая сессия», `origin` пуст),
+  `taskTitle` временно равен «Изменения сессии»; после первого сообщения/заголовка OpenCode
+  снимок обновляется (`syncManualWorktreeMeta`), пока хранит заглушку.
 - `WorktreesService.createForSession` при `taskId: null` подставляет метаданные
   (`taskType: 'chore'`, `taskScope` = `slugifyWorktreePart(projectName)`, `taskTitle` =
   `resolveManualWorktreeTaskTitle` по очищенному `Session.title`/`origin.text`, иначе
@@ -407,7 +410,12 @@ worktree без задачи: `type: chore`, `scope` = slug имени прое�
   тип/scope/title/id берутся из снимка `SessionWorktree`, `sessionTitle` — из снимка или
   очищенного `session.title`, ручной worktree получает `taskId` = `sessionId.slice(0, 8)`,
   `scope` = slug проекта; пустой scope убирает `()`, неизвестные подстановки → пустая строка.
-  Это же сообщение передаётся как `commitMessage` и для авто-коммита, и для squash-коммита.
+  Если ручной worktree был включён до первого сообщения и в снимке остался fallback
+  «Изменения сессии»/заголовок-заглушка, снимок `taskTitle`/`sessionTitle` дозаполняется в
+  `onSend` при первом сообщении и в `applyOpencodeTitle` при появлении заголовка OpenCode
+  (`nextManualWorktreeMeta`/`syncManualWorktreeMeta`), а `buildWorktreeCommitMessageVars`
+  дополнительно подставляет актуальный заголовок/текст как fallback. Это же сообщение
+  передаётся как `commitMessage` и для авто-коммита, и для squash-коммита.
 - `WorktreesService.merge` работает с основной папкой проекта (`projectPath`) и не
   удаляет worktree/ветку:
   - проверяет существование ветки (`rev-parse --verify refs/heads/<branch>`);

@@ -9,6 +9,15 @@ export const SESSION_REF_TOKEN_RE =
 
 const MAX_TITLE_LENGTH = 80;
 
+/** Заглушка для taskTitle ручного worktree, когда осмысленного названия ещё нет. */
+export const MANUAL_WORKTREE_TITLE_FALLBACK = 'Изменения сессии';
+
+/** Является ли заголовок сессии пустым/служебным (не годен как имя задачи/ветки). */
+export function isPlaceholderSessionTitle(title: string | null | undefined): boolean {
+  const value = (title ?? '').trim();
+  return !value || value === 'Новая сессия' || /^задача\s+\S+$/i.test(value);
+}
+
 /** Читаемое имя файла/раздела спецификации из пути `.spec/` для заголовка-заглушки. */
 export function formatSpecTitleName(relativePath: string): string {
   const segments = relativePath.split('/').filter(Boolean);
@@ -71,10 +80,8 @@ export function resolveManualWorktreeTaskTitle(input: {
   originText?: string | null;
 }): string {
   const cleaned = cleanSessionTitle(input.title);
-  const isPlaceholder =
-    !cleaned || cleaned === 'Новая сессия' || /^задача\s+\S+$/i.test(cleaned);
-  if (!isPlaceholder) return truncateTitle(cleaned);
+  if (!isPlaceholderSessionTitle(cleaned)) return truncateTitle(cleaned);
   const fromOrigin = stripSessionRefTokens(input.originText ?? '');
   if (fromOrigin) return truncateTitle(fromOrigin);
-  return 'Изменения сессии';
+  return MANUAL_WORKTREE_TITLE_FALLBACK;
 }
