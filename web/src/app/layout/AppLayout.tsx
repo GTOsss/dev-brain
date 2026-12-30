@@ -9,7 +9,7 @@ import {
 } from '@/modules/projects';
 import { AiSessionsPanel, useSessionsStore } from '@/modules/sessions';
 import { CommitChangesPanel, useGitCommitStore } from '@/modules/git';
-import { useWorkspaceStore } from '@/modules/workspace';
+import { PANEL_WIDTH_STEP, useWorkspaceStore } from '@/modules/workspace';
 import {
   EditorWorkspaceBridge,
   LanguageSettingsDialog,
@@ -17,7 +17,10 @@ import {
   useLanguageSettingsDialogStore,
 } from '@/modules/editor';
 import { rebuildProject } from '@/modules/editor/commands';
-import { isCopyRelativePathShortcut } from '@/shared/ui/shortcuts';
+import {
+  getPanelResizeShortcut,
+  isCopyRelativePathShortcut,
+} from '@/shared/ui/shortcuts';
 
 export function AppLayout() {
   const user = useAuthStore((s) => s.user);
@@ -26,7 +29,7 @@ export function AppLayout() {
 
   const activeProjectId = useProjectsStore((s) => s.activeProjectId);
   const sessionsCount = useSessionsStore((s) => s.sessions.length);
-  const { activePanel, sidebarVisible, togglePanel } = useWorkspaceStore();
+  const { activePanel, sidebarVisible, togglePanel, sidebarWidths } = useWorkspaceStore();
   const toggleLanguageSettings = useLanguageSettingsDialogStore((s) => s.toggle);
   const commitModeOpen = activePanel === 'commit' && sidebarVisible;
   const commitModeChangeCount = useGitCommitStore((s) =>
@@ -248,21 +251,69 @@ export function AppLayout() {
         closeF1Menu();
       }
 
-      // Ctrl+Shift+Alt+стрелки — переход по Git-изменениям внутри активного файла.
+      // Ctrl+Shift+Alt+←/→ — изменить ширину левой панели (обзорщик спецификации
+      // или сайдбар активной панели), как в JetBrains. В фокусе редактора
+      // ←/→ по-прежнему переходят по Git-изменениям.
+      const resizeDirection = getPanelResizeShortcut(event);
+      if (resizeDirection) {
+        event.preventDefault();
+        event.stopPropagation();
+        const activeElement = document.activeElement as HTMLElement | null;
+        const editorFocused = Boolean(activeElement?.closest('.monaco-editor'));
+        if (!editorFocused) {
+          const workspace = useWorkspaceStore.getState();
+          const specRoot = document.querySelector<HTMLElement>(
+            '[data-spec-picker-root="true"]',
+          );
+          const inSpec = Boolean(
+            activeElement?.closest('[data-spec-picker-root="true"]'),
+          );
+          const inSidebarList = Boolean(
+            activeElement?.closest(
+              '[data-session-list="true"], [data-commit-file-list="true"], [role="tree"][aria-label="Файлы проекта"]',
+            ),
+          );
+          const target: 'spec' | 'sidebar' | null = inSpec
+            ? 'spec'
+            : inSidebarList
+              ? workspace.sidebarVisible
+                ? 'sidebar'
+                : null
+              : specRoot && workspace.activePanel === 'ai' && workspace.sidebarVisible
+                ? 'spec'
+                : workspace.sidebarVisible
+                  ? 'sidebar'
+                  : null;
+          if (target) {
+            const delta =
+              resizeDirection === 'grow' ? PANEL_WIDTH_STEP : -PANEL_WIDTH_STEP;
+            if (target === 'spec') {
+              workspace.adjustSpecPickerWidth(delta);
+            } else {
+              workspace.adjustSidebarWidth(workspace.activePanel, delta);
+            }
+            return;
+          }
+        }
+        if (event.repeat) return;
+        const direction = resizeDirection === 'grow' ? 'next' : 'prev';
+        window.dispatchEvent(
+          new CustomEvent('ai-ide:git-change', { detail: { direction } }),
+        );
+        return;
+      }
+
+      // Ctrl+Shift+Alt+↑/↓ — переход по Git-изменениям внутри активного файла.
       if (
         isMod &&
         event.shiftKey &&
         event.altKey &&
-        (event.key === 'ArrowUp' ||
-          event.key === 'ArrowDown' ||
-          event.key === 'ArrowLeft' ||
-          event.key === 'ArrowRight')
+        (event.key === 'ArrowUp' || event.key === 'ArrowDown')
       ) {
         event.preventDefault();
         event.stopPropagation();
         if (event.repeat) return;
-        const direction =
-          event.key === 'ArrowDown' || event.key === 'ArrowRight' ? 'next' : 'prev';
+        const direction = event.key === 'ArrowDown' ? 'next' : 'prev';
         window.dispatchEvent(
           new CustomEvent('ai-ide:git-change', { detail: { direction } }),
         );
@@ -501,7 +552,10 @@ export function AppLayout() {
       </nav>
 
       {sidebarVisible && (
-        <aside className="flex w-72 shrink-0 flex-col border-r border-black/40 bg-[#2b2d30]">
+        <aside
+          style={{ width: sidebarWidths[activePanel] }}
+          className="flex shrink-0 flex-col border-r border-black/40 bg-[#2b2d30]"
+        >
           {activePanel === 'explorer' ? (
             <ProjectExplorer />
           ) : activePanel === 'ai' ? (

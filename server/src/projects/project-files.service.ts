@@ -31,9 +31,9 @@ export interface ProjectFileContent {
 
 export interface ProjectSpecFile {
   name: string;
-  /** Путь относительно корня проекта: `spec/<раздел>/<файл>.md`. */
+  /** Путь относительно корня проекта: `.spec/<раздел>/<файл>.md`. */
   path: string;
-  /** Путь относительно каталога `spec/`: `<раздел>/<файл>.md`. */
+  /** Путь относительно каталога `.spec/`: `<раздел>/<файл>.md`. */
   relativePath: string;
   title: string;
   description: string;
@@ -92,6 +92,19 @@ function parseSpecMarkdownSummary(content: string): { title: string; description
 
 function compareNaturalNames(a: string, b: string): number {
   return a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' });
+}
+
+/**
+ * Чистое отображаемое имя раздела/файла спецификации:
+ * без расширения `.md`, ведущей нумерации и дефисов/подчёркиваний.
+ */
+function formatSpecDisplayName(rawName: string): string {
+  return rawName
+    .replace(/\.md$/i, '')
+    .replace(/^\s*\d+(?:[._-]\d+)*[._\s-]+/, '')
+    .replace(/[-_]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
 }
 
 const MAX_FILE_SIZE = 2 * 1024 * 1024;
@@ -345,6 +358,7 @@ export class ProjectFilesService {
       '.turbo',
       '.ai-ide',
       '.idea',
+      '.spec',
       '.cache',
     ]);
     const files: Array<{ path: string; name: string }> = [];
@@ -373,14 +387,14 @@ export class ProjectFilesService {
   }
 
   /**
-   * Дерево живой спецификации проекта: разделы — каталоги в `spec/`,
+   * Дерево живой спецификации проекта: разделы — каталоги в `.spec/`,
    * подразделы — `.md`-файлы внутри них (заголовок H1 и первый абзац).
    */
   async listSpecTree(ownerId: string, projectId: string): Promise<ProjectSpecTree> {
     const project = await this.projects.findOne(ownerId, projectId);
     let specTarget: { absolute: string; relative: string };
     try {
-      specTarget = await this.resolveTarget(project.path, 'spec');
+      specTarget = await this.resolveTarget(project.path, '.spec');
     } catch (error) {
       if (error instanceof NotFoundException) return { sections: [] };
       throw error;
@@ -432,7 +446,10 @@ export class ProjectFilesService {
           name: fileEntry.name,
           path: `${specTarget.relative}/${relativePath}`,
           relativePath,
-          title: summary.title || fileEntry.name.replace(/\.md$/i, ''),
+          title:
+            summary.title ||
+            formatSpecDisplayName(fileEntry.name) ||
+            fileEntry.name.replace(/\.md$/i, ''),
           description: summary.description,
         });
       }

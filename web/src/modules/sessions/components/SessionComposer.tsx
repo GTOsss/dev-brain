@@ -57,7 +57,7 @@ export function SessionComposer({
     const previous = inputValueRef.current;
     const prefix = insertRequest.text;
     let next: string;
-    const specToken = /^\s*\/spec\/\S*/;
+    const specToken = /^\s*\/\.spec\/\S*/;
     if (specToken.test(previous)) {
       const rest = previous.replace(specToken, '');
       next = rest.trim()
@@ -132,6 +132,17 @@ export function SessionComposer({
             placeholder="Сообщение для AI-сессии…"
             rows={2}
             onKeyDown={(e) => {
+              if (e.key === 'Tab' && e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) {
+                const specPicker = document.querySelector<HTMLElement>(
+                  '[data-spec-picker="true"]',
+                );
+                if (specPicker) {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  specPicker.focus({ preventScroll: true });
+                }
+                return;
+              }
               if (e.key === 'Escape') {
                 e.preventDefault();
                 e.stopPropagation();

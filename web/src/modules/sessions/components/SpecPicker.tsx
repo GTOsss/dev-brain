@@ -26,12 +26,13 @@ import type {
 } from '@/shared/types';
 import { getListPageStep, getPageTargetIndex } from '@/shared/ui/listKeyboard';
 import { MarkdownPreview } from '@/modules/editor/components/MarkdownPreview';
+import { useWorkspaceStore } from '@/modules/workspace/store';
 
 interface SpecPickerProps {
   projectId: string;
   projectPath: string;
   fullWidth?: boolean;
-  /** relativePath файла внутри spec/: `<раздел>/<файл>.md`. */
+  /** relativePath файла внутри .spec/: `<раздел>/<файл>.md`. */
   onSelect: (relativePath: string) => void;
 }
 
@@ -61,6 +62,26 @@ function sectionKey(sectionName: string): string {
 
 function fileKey(filePath: string): string {
   return `file:${filePath}`;
+}
+
+/**
+ * Чистое отображаемое имя раздела/файла спецификации:
+ * без `.md`, ведущей нумерации (`8-`, `8-4-`) и дефисов/подчёркиваний.
+ */
+function formatSpecDisplayName(rawName: string): string {
+  return rawName
+    .replace(/\.md$/i, '')
+    .replace(/^\s*\d+(?:[._-]\d+)*[._\s-]+/, '')
+    .replace(/[-_]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function formatSpecPath(relativePath: string): string {
+  return relativePath
+    .split('/')
+    .map((part) => formatSpecDisplayName(part) || part)
+    .join(' / ');
 }
 
 function focusComposerAtEnd() {
@@ -115,7 +136,9 @@ export function SpecPicker({
   const listRef = useRef<HTMLDivElement | null>(null);
   const rowRefs = useRef(new Map<string, HTMLDivElement>());
   const speedSearchInputRef = useRef<HTMLInputElement | null>(null);
+  const previewScrollRef = useRef<HTMLDivElement | null>(null);
   const speedSearchOpen = speedSearch !== null;
+  const specPickerWidth = useWorkspaceStore((state) => state.specPickerWidth);
 
   useEffect(() => {
     let cancelled = false;
@@ -225,7 +248,7 @@ export function SpecPicker({
   }, [projectId, activeFile]);
 
   const fileHaystack = (section: ProjectSpecSection, file: ProjectSpecFile) =>
-    `${section.name} ${file.name} ${file.path} ${file.relativePath} ${file.title} ${file.description}`.toLowerCase();
+    `${section.name} ${formatSpecDisplayName(section.name)} ${file.name} ${formatSpecDisplayName(file.name)} ${file.path} ${file.relativePath} ${file.title} ${file.description}`.toLowerCase();
 
   const findSpeedSearchMatches = (query: string): FileRow[] => {
     const needle = query.trim().toLowerCase();
@@ -348,7 +371,7 @@ export function SpecPicker({
     );
   };
 
-  /** Подставляет путь `/spec/...` в композер (превью при этом остаётся открытым). */
+  /** Подставляет путь `/.spec/...` в композер (превью при этом остаётся открытым). */
   const chooseFile = (file: ProjectSpecFile) => {
     setSpeedSearch(null);
     setCursor(fileKey(file.path));
@@ -361,8 +384,57 @@ export function SpecPicker({
     setCursor(target.key);
   };
 
+  /**
+   * Shift+стрелки / Shift+PageUp/PageDown в обзорщике прокручивают Markdown-превью
+   * («саму спеку»), а не перемещают курсор по дереву.
+   */
+  const scrollPreviewWithShiftKey = (event: ReactKeyboardEvent<HTMLElement>): boolean => {
+    if (!event.shiftKey || event.ctrlKey || event.metaKey || event.altKey) return false;
+    const key = event.key;
+    if (
+      key !== 'ArrowUp' &&
+      key !== 'ArrowDown' &&
+      key !== 'ArrowLeft' &&
+      key !== 'ArrowRight' &&
+      key !== 'PageUp' &&
+      key !== 'PageDown'
+    ) {
+      return false;
+    }
+    const target = event.target as HTMLElement | null;
+    if (target?.closest('input, textarea')) return false;
+    const scroller = previewScrollRef.current;
+    if (!scroller) return false;
+    event.preventDefault();
+    event.stopPropagation();
+    const lineStep = 48;
+    const pageStep = Math.max(120, Math.round(scroller.clientHeight * 0.85));
+    switch (key) {
+      case 'ArrowUp':
+        scroller.scrollTop -= lineStep;
+        break;
+      case 'ArrowDown':
+        scroller.scrollTop += lineStep;
+        break;
+      case 'ArrowLeft':
+        scroller.scrollLeft -= lineStep;
+        break;
+      case 'ArrowRight':
+        scroller.scrollLeft += lineStep;
+        break;
+      case 'PageUp':
+        scroller.scrollTop -= pageStep;
+        break;
+      case 'PageDown':
+        scroller.scrollTop += pageStep;
+        break;
+    }
+    return true;
+  };
+
   const handleListKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     if (event.target !== event.currentTarget) return;
+    if (scrollPreviewWithShiftKey(event)) return;
     const key = event.key;
     const currentIndex = cursor
       ? visibleRows.findIndex((row) => row.key === cursor)
@@ -440,10 +512,14 @@ export function SpecPicker({
     if (key === ' ' || key === 'Enter') {
       if (!currentRow) return;
       event.preventDefault();
+      event.stopPropagation();
       if (currentRow.kind === 'file') {
         chooseFile(currentRow.file);
       } else {
-        toggleSection(currentRow.section);
+        // Enter/Space на разделе только раскрывает/сворачивает его и никогда
+        // не подставляет путь каталога в чат.
+        setCursor(currentRow.key);
+        if (!searchActive) toggleSection(currentRow.section);
       }
       return;
     }
@@ -485,6 +561,7 @@ export function SpecPicker({
   };
 
   const handleRootKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (scrollPreviewWithShiftKey(event)) return;
     const isMod = event.ctrlKey || event.metaKey;
 
     // Ctrl+Numpad+ / Ctrl+Numpad− — раскрыть/свернуть все разделы дерева.
@@ -503,15 +580,14 @@ export function SpecPicker({
       }
     }
 
-    if (
-      event.key === 'Tab' &&
-      !event.shiftKey &&
-      !isMod &&
-      !event.altKey
-    ) {
+    if (event.key === 'Tab' && !isMod && !event.altKey) {
       event.preventDefault();
       event.stopPropagation();
-      focusComposerAtEnd();
+      if (event.shiftKey) {
+        listRef.current?.focus({ preventScroll: true });
+      } else {
+        focusComposerAtEnd();
+      }
     }
   };
 
@@ -520,6 +596,7 @@ export function SpecPicker({
 
   return (
     <div
+      data-spec-picker-root="true"
       className="flex min-h-0 flex-1 flex-col overflow-hidden p-2"
       onKeyDown={handleRootKeyDown}
     >
@@ -528,14 +605,17 @@ export function SpecPicker({
           fullWidth ? 'max-w-none' : 'max-w-6xl'
         }`}
       >
-        <div className="flex w-56 shrink-0 flex-col border-r border-black/30 bg-[#2b2d30] sm:w-64">
+        <div
+          style={{ width: specPickerWidth }}
+          className="flex min-h-0 shrink-0 flex-col border-r border-black/30 bg-[#2b2d30]"
+        >
           <div className="flex shrink-0 items-center gap-1.5 border-b border-black/30 px-2 py-1.5">
             <Sparkles size={12} className="shrink-0 text-blue-400" />
             <span className="min-w-0 flex-1 truncate text-[11px] font-semibold uppercase tracking-wide text-slate-200">
               Спецификация проекта
             </span>
             <span
-              title="Ctrl+Numpad+ — раскрыть все разделы, Ctrl+Numpad− — свернуть все разделы"
+              title="Ctrl+Numpad+ — раскрыть все разделы, Ctrl+Numpad− — свернуть; Ctrl+Shift+Alt+←/→ — ширина оглавления"
               className="shrink-0 rounded bg-white/5 px-1 font-mono text-[9px] leading-4 text-slate-500"
             >
               Ctrl+Num±
@@ -584,6 +664,8 @@ export function SpecPicker({
                     const isExpanded =
                       searchActive || expanded[row.section.name] !== false;
                     const isCursor = row.key === cursor;
+                    const sectionLabel =
+                      formatSpecDisplayName(row.section.name) || row.section.name;
                     return (
                       <div
                         key={row.key}
@@ -594,6 +676,7 @@ export function SpecPicker({
                         role="treeitem"
                         aria-expanded={isExpanded}
                         aria-selected={isCursor}
+                        title={sectionLabel}
                         onMouseDown={(event) => event.preventDefault()}
                         onClick={() => {
                           listRef.current?.focus({ preventScroll: true });
@@ -617,7 +700,7 @@ export function SpecPicker({
                           <Folder size={12} className="shrink-0 text-blue-400" />
                         )}
                         <span className="min-w-0 flex-1 truncate font-semibold">
-                          {row.section.name}
+                          {sectionLabel}
                         </span>
                         <span className="shrink-0 rounded bg-white/5 px-1 text-[9px] tabular-nums text-slate-400">
                           {row.section.files.length}
@@ -636,18 +719,26 @@ export function SpecPicker({
                       }}
                       role="treeitem"
                       aria-selected={isCursor}
-                      title={row.file.name}
+                      title={formatSpecPath(row.file.relativePath)}
                       onMouseDown={(event) => event.preventDefault()}
                       onClick={() => {
                         listRef.current?.focus({ preventScroll: true });
                         setCursor(row.key);
                       }}
-                      className={`ml-2 flex cursor-pointer select-none items-center gap-1.5 rounded px-1.5 py-0.5 text-left transition ${
+                      className={`relative ml-3 flex cursor-pointer select-none items-center gap-1.5 rounded py-0.5 pl-4 pr-1.5 text-left transition ${
                         isCursor && (listFocused || speedSearchOpen)
                           ? 'bg-[#2e436e] text-white'
                           : 'text-slate-300 hover:bg-white/5 hover:text-white'
                       }`}
                     >
+                      <span
+                        aria-hidden="true"
+                        className="pointer-events-none absolute left-0 top-0 h-full w-px bg-slate-700/70"
+                      />
+                      <span
+                        aria-hidden="true"
+                        className="pointer-events-none absolute left-0 top-1/2 h-px w-3 bg-slate-700/70"
+                      />
                       <FileText
                         size={12}
                         className={`shrink-0 ${
@@ -714,8 +805,11 @@ export function SpecPicker({
             </div>
           )}
 
-          <div className="shrink-0 truncate border-t border-black/20 px-2 py-0.5 text-[9px] text-slate-500">
-            ↑↓ выбор · Enter — вставить · Tab — в чат
+          <div
+            title="↑↓ — выбор, Enter — открыть раздел / вставить файл, Tab — в чат, Shift+Tab — назад, Shift+стрелки — прокрутка превью, Ctrl+Shift+Alt+←/→ — ширина"
+            className="shrink-0 truncate border-t border-black/20 px-2 py-0.5 text-[9px] text-slate-500"
+          >
+            ↑↓ · Enter — открыть/вставить · Shift+стрелки — скролл
           </div>
         </div>
 
@@ -730,8 +824,11 @@ export function SpecPicker({
                 <span className="min-w-0 truncate text-[11px] font-medium text-slate-200">
                   {activeFile.title}
                 </span>
-                <span className="min-w-0 flex-1 truncate font-mono text-[9px] text-slate-500">
-                  {activeFile.relativePath}
+                <span
+                  title={activeFile.relativePath}
+                  className="min-w-0 flex-1 truncate font-mono text-[9px] text-slate-500"
+                >
+                  {formatSpecPath(activeFile.relativePath)}
                 </span>
                 <button
                   type="button"
@@ -752,7 +849,11 @@ export function SpecPicker({
                 ) : previewError ? (
                   <div className="px-4 py-4 text-[11px] text-red-300">{previewError}</div>
                 ) : (
-                  <MarkdownPreview key={activeFile.path} content={previewContent} />
+                  <MarkdownPreview
+                    key={activeFile.path}
+                    content={previewContent}
+                    scrollContainerRef={previewScrollRef}
+                  />
                 )}
               </div>
             </>

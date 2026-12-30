@@ -10,6 +10,71 @@ const RAW_TOOLS_KEY = 'ai-ide:raw-tools';
 const FULL_WIDTH_KEY = 'ai-ide:chat-full-width';
 const BLOCK_HEIGHT_UNLIMITED_KEY = 'ai-ide:block-height-unlimited';
 const ALWAYS_OPEN_ACTIONS_KEY = 'ai-ide:always-open-actions';
+const SIDEBAR_WIDTHS_KEY = 'ai-ide:sidebar-widths';
+const SPEC_PICKER_WIDTH_KEY = 'ai-ide:spec-picker-width';
+
+/** Шаг изменения ширины панели хоткеем Ctrl+Shift+Alt+←/→. */
+export const PANEL_WIDTH_STEP = 24;
+export const DEFAULT_SIDEBAR_WIDTH = 288;
+export const MIN_SIDEBAR_WIDTH = 200;
+export const MAX_SIDEBAR_WIDTH = 560;
+export const DEFAULT_SPEC_PICKER_WIDTH = 288;
+export const MIN_SPEC_PICKER_WIDTH = 200;
+export const MAX_SPEC_PICKER_WIDTH = 520;
+
+function clampWidth(value: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, Math.round(value)));
+}
+
+function readNumber(key: string, fallback: number, min: number, max: number): number {
+  try {
+    const raw = localStorage.getItem(key);
+    if (raw === null) return fallback;
+    const parsed = Number(raw);
+    if (!Number.isFinite(parsed)) return fallback;
+    return clampWidth(parsed, min, max);
+  } catch {
+    return fallback;
+  }
+}
+
+function writeNumber(key: string, value: number) {
+  try {
+    localStorage.setItem(key, String(value));
+  } catch {
+    // localStorage может быть недоступен
+  }
+}
+
+function readSidebarWidths(): Record<WorkspacePanel, number> {
+  const defaults: Record<WorkspacePanel, number> = {
+    explorer: DEFAULT_SIDEBAR_WIDTH,
+    ai: DEFAULT_SIDEBAR_WIDTH,
+    commit: DEFAULT_SIDEBAR_WIDTH,
+  };
+  try {
+    const raw = localStorage.getItem(SIDEBAR_WIDTHS_KEY);
+    if (!raw) return defaults;
+    const parsed = JSON.parse(raw) as Partial<Record<WorkspacePanel, unknown>>;
+    for (const panel of ['explorer', 'ai', 'commit'] as const) {
+      const value = parsed[panel];
+      if (typeof value === 'number' && Number.isFinite(value)) {
+        defaults[panel] = clampWidth(value, MIN_SIDEBAR_WIDTH, MAX_SIDEBAR_WIDTH);
+      }
+    }
+  } catch {
+    // некорректный JSON или localStorage недоступен
+  }
+  return defaults;
+}
+
+function writeSidebarWidths(widths: Record<WorkspacePanel, number>) {
+  try {
+    localStorage.setItem(SIDEBAR_WIDTHS_KEY, JSON.stringify(widths));
+  } catch {
+    // localStorage может быть недоступен
+  }
+}
 
 function readAutoScroll(): boolean {
   try {
@@ -106,6 +171,8 @@ interface WorkspaceState {
   fullWidth: boolean;
   blockHeightUnlimited: boolean;
   alwaysOpenActions: boolean;
+  sidebarWidths: Record<WorkspacePanel, number>;
+  specPickerWidth: number;
   setPanel: (panel: WorkspacePanel) => void;
   togglePanel: (panel: WorkspacePanel) => void;
   openCommitPanel: () => void;
@@ -120,6 +187,8 @@ interface WorkspaceState {
   toggleBlockHeightUnlimited: () => void;
   setAlwaysOpenActions: (value: boolean) => void;
   toggleAlwaysOpenActions: () => void;
+  adjustSidebarWidth: (panel: WorkspacePanel, delta: number) => void;
+  adjustSpecPickerWidth: (delta: number) => void;
 }
 
 export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
@@ -131,6 +200,13 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
   fullWidth: readFullWidth(),
   blockHeightUnlimited: readBlockHeightUnlimited(),
   alwaysOpenActions: readAlwaysOpenActions(),
+  sidebarWidths: readSidebarWidths(),
+  specPickerWidth: readNumber(
+    SPEC_PICKER_WIDTH_KEY,
+    DEFAULT_SPEC_PICKER_WIDTH,
+    MIN_SPEC_PICKER_WIDTH,
+    MAX_SPEC_PICKER_WIDTH,
+  ),
 
   setAutoScroll: (value) => {
     writeAutoScroll(value);
@@ -175,6 +251,32 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
 
   toggleAlwaysOpenActions: () => {
     get().setAlwaysOpenActions(!get().alwaysOpenActions);
+  },
+
+  adjustSidebarWidth: (panel, delta) => {
+    const widths = get().sidebarWidths;
+    const current = widths[panel];
+    const next = clampWidth(
+      current + delta,
+      MIN_SIDEBAR_WIDTH,
+      MAX_SIDEBAR_WIDTH,
+    );
+    if (next === current) return;
+    const updated = { ...widths, [panel]: next };
+    writeSidebarWidths(updated);
+    set({ sidebarWidths: updated });
+  },
+
+  adjustSpecPickerWidth: (delta) => {
+    const current = get().specPickerWidth;
+    const next = clampWidth(
+      current + delta,
+      MIN_SPEC_PICKER_WIDTH,
+      MAX_SPEC_PICKER_WIDTH,
+    );
+    if (next === current) return;
+    writeNumber(SPEC_PICKER_WIDTH_KEY, next);
+    set({ specPickerWidth: next });
   },
 
   setPanel: (panel) => {

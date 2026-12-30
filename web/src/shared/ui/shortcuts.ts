@@ -30,6 +30,22 @@ export function isCopyRelativePathShortcut(event: KeyboardEvent): boolean {
   return key === 'c' || key === 'с';
 }
 
+export type PanelResizeDirection = 'shrink' | 'grow';
+
+/**
+ * Ctrl/Cmd+Shift+Alt+←/→ — сузить/расширить левую панель
+ * (обзорщик спецификации или сайдбар активной панели).
+ */
+export function getPanelResizeShortcut(event: KeyboardEvent): PanelResizeDirection | null {
+  if (event.getModifierState('AltGraph')) return null;
+  if (!(event.ctrlKey || event.metaKey) || !event.shiftKey || !event.altKey) {
+    return null;
+  }
+  if (event.key === 'ArrowLeft') return 'shrink';
+  if (event.key === 'ArrowRight') return 'grow';
+  return null;
+}
+
 export type SessionToolbarShortcut =
   | 'safe-mode'
   | 'auto-scroll'

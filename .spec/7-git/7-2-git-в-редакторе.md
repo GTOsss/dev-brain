@@ -2,7 +2,7 @@
 
 Подсветка отличий текущего буфера от `HEAD` прямо в редакторе: gutter-маркеры, overview ruler,
 hover-превью и навигация по изменениям. Сам режим коммита, staging и diff-вьюер описаны в
-`spec/7-git/7-1-режим-коммита.md`; редактор — в `spec/5-редактор/5-1-редактор-кода.md`.
+`.spec/7-git/7-1-режим-коммита.md`; редактор — в `.spec/5-редактор/5-1-редактор-кода.md`.
 
 ## Функционал
 
@@ -15,7 +15,9 @@ hover-превью и навигация по изменениям. Сам ре�
 - Hover над изменением показывает превью исходных (HEAD) и текущих строк: до 20 строк, строки
   обрезаются до 160 символов, удалённые строки показываются маркером `~~~`.
 - Переход по изменениям: `Ctrl+Shift+Alt+стрелки` — `Down`/`Right` к следующему,
-  `Up`/`Left` к предыдущему (событие `ai-ide:git-change` из `AppLayout`).
+  `Up`/`Left` к предыдущему (событие `ai-ide:git-change` из `AppLayout`). Вне фокуса
+  Monaco-редактора `Ctrl+Shift+Alt+←/→` отданы изменению ширины панелей (см.
+  `.spec/4-рабочая-область/4-рабочая-область.md`); `↑/↓` работают всегда.
 - В статус-баре — строка «Git: N изм.» или «нет изменений».
 - Если файл не в Git-репозитории/нет в `HEAD` — изменений нет (новый файл показывается как
   полностью добавленный, если сервер вернул пустой `HEAD`).
@@ -31,7 +33,7 @@ hover-превью и навигация по изменениям. Сам ре�
 | `web/src/modules/editor/components/EditorArea.tsx` | Запрос `git-head-content`, пересчёт блоков, декорации, навигация, статус-бар «Git: N изм.» |
 | `web/src/modules/editor/components/MonacoDiffViewer.tsx` | Read-only Monaco diff для `CommitDiffViewer` |
 | `web/src/styles.css` | CSS-стили gutter-маркеров (`git-diff-added/modified/deleted-gutter`) |
-| `web/src/app/layout/AppLayout.tsx` | Глобальный хоткей `Ctrl+Shift+Alt+стрелки` → событие `ai-ide:git-change` |
+| `web/src/app/layout/AppLayout.tsx` | Глобальный хоткей `Ctrl+Shift+Alt+стрелки`: `↑/↓` и `←/→` в редакторе → событие `ai-ide:git-change`, `←/→` вне редактора → ширина панелей |
 | `server/src/projects/project-git.service.ts` | `getHeadFileContent`: `git show HEAD:<path>`, бинарность/отсутствие в HEAD |
 | `server/src/projects/projects.controller.ts` | `GET /projects/:id/git-head-content?path=` |
 
@@ -52,9 +54,10 @@ hover-превью и навигация по изменениям. Сам ре�
    без virtual-space diff).
 4. Пересчёт запускается по `onDidChangeModelContent` с дебаунсом 180 мс; при возврате фокуса окна
    HEAD-контент запрашивается заново.
-5. `AppLayout` слушает `Ctrl+Shift+Alt+Arrow*` и отправляет `CustomEvent('ai-ide:git-change',
-   { detail: { direction: 'next' | 'prev' } })`; `EditorArea` переходит к следующему/предыдущему
-   блоку и раскрывает позицию в редакторе.
+5. `AppLayout` слушает `Ctrl+Shift+Alt+Arrow*`: `↑/↓` и `←/→` при фокусе в Monaco отправляют
+   `CustomEvent('ai-ide:git-change', { detail: { direction: 'next' | 'prev' } })`; `EditorArea`
+   переходит к следующему/предыдущему блоку и раскрывает позицию в редакторе. `←/→` вне
+   редактора меняют ширину оглавления спецификации или сайдбара активной панели.
 6. Статус-бар получает число блоков и показывает «Git: N изм.» / «нет изменений».
 
 ## Ограничения и не реализовано

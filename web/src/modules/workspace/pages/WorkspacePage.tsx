@@ -572,7 +572,7 @@ export function WorkspacePage() {
             setSpecInsertRequest({
               id: specInsertCounterRef.current,
               sessionId: activeSession.id,
-              text: `/spec/${relativePath}`,
+              text: `/.spec/${relativePath}`,
             });
           }}
         />
