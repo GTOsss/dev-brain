@@ -16,5 +16,4 @@ export {
   formatTaskDate,
   type TaskSort,
   type TaskStatusFilter,
-  type TaskViewMode,
 } from './taskView';

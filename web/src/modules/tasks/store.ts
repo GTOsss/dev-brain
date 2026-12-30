@@ -10,6 +10,7 @@ import { editorModelService } from '@/modules/editor/monaco/modelService';
 import { useEditorStore } from '@/modules/editor/store';
 import { useProjectsStore } from '@/modules/projects/store';
 import { useFileTreeStore } from '@/modules/projects/fileTreeStore';
+import { useWorkspaceStore } from '@/modules/workspace/store';
 import {
   applyTaskContentToMeta,
   findTitleLineColumn,
@@ -19,20 +20,10 @@ import {
   sortTasks,
   type TaskSort,
   type TaskStatusFilter,
-  type TaskViewMode,
 } from './taskView';
 
-const VIEW_MODE_KEY = 'ai-ide:tasks-view-mode';
 const SORT_KEY = 'ai-ide:tasks-sort';
 const FILTER_KEY = 'ai-ide:tasks-status-filter';
-
-function readViewMode(): TaskViewMode {
-  try {
-    return localStorage.getItem(VIEW_MODE_KEY) === 'spec' ? 'spec' : 'list';
-  } catch {
-    return 'list';
-  }
-}
 
 function readSort(): TaskSort {
   try {
@@ -74,11 +65,10 @@ interface TasksState {
   tasks: ProjectTask[];
   loading: boolean;
   error: string | null;
-  viewMode: TaskViewMode;
   sort: TaskSort;
   statusFilter: TaskStatusFilter;
   selectedTaskId: string | null;
-  /** Путь узла `.spec/` под курсором в дереве «По спеке» для создания задачи с привязкой. */
+  /** Путь узла `.spec/` под курсором в дереве режима «Всё» для создания задачи с привязкой. */
   specPathHint: string | null;
 
   load: (projectId: string | null) => Promise<void>;
@@ -88,10 +78,19 @@ interface TasksState {
   changeStatus: (taskId: string, status?: TaskStatus) => Promise<void>;
   deleteTask: (taskId: string) => Promise<void>;
   applyLiveTaskContent: (taskId: string, content: string) => void;
-  setViewMode: (mode: TaskViewMode) => void;
   setSort: (sort: TaskSort) => void;
   setStatusFilter: (filter: TaskStatusFilter) => void;
   setSpecPathHint: (path: string | null) => void;
+}
+
+function syncTaskTabTitles(tasks: ProjectTask[]) {
+  const editor = useEditorStore.getState();
+  for (const task of tasks) {
+    const tab = editor.tabs.find((item) => item.relativePath === task.path);
+    if (!tab) continue;
+    const name = task.title || task.id;
+    if (tab.name !== name) editor.setTabName(tab.uri, name);
+  }
 }
 
 async function openTaskFile(task: ProjectTask, focusAtTitle = false) {
@@ -102,6 +101,7 @@ async function openTaskFile(task: ProjectTask, focusAtTitle = false) {
   useFileTreeStore.getState().openFile(task.path);
   const uri = await documentService.openFile(targetProjectId, project.path, task.path, {
     activate: true,
+    displayName: task.title || task.id,
   });
   if (!uri) return false;
   if (focusAtTitle) {
@@ -117,7 +117,6 @@ export const useTasksStore = create<TasksState>((set, get) => ({
   tasks: [],
   loading: false,
   error: null,
-  viewMode: readViewMode(),
   sort: readSort(),
   statusFilter: readStatusFilter(),
   selectedTaskId: null,
@@ -155,6 +154,7 @@ export const useTasksStore = create<TasksState>((set, get) => ({
             ? state.selectedTaskId
             : null,
       }));
+      syncTaskTabTitles(data.tasks);
     } catch (error) {
       if (get().projectId !== projectId) return;
       set({
@@ -180,6 +180,7 @@ export const useTasksStore = create<TasksState>((set, get) => ({
             ? state.selectedTaskId
             : null,
       }));
+      syncTaskTabTitles(data.tasks);
     } catch (error) {
       if (get().projectId !== projectId) return;
       set({
@@ -209,7 +210,9 @@ export const useTasksStore = create<TasksState>((set, get) => ({
         selectedTaskId: created.id,
         specPathHint: null,
       }));
+      useWorkspaceStore.getState().setTasksMainView('tasks');
       await openTaskFile(created, true);
+      syncTaskTabTitles(get().tasks);
     } catch (error) {
       set({
         error: error instanceof Error ? error.message : 'Не удалось создать задачу',
@@ -228,6 +231,7 @@ export const useTasksStore = create<TasksState>((set, get) => ({
       return;
     }
     set({ selectedTaskId: task.id });
+    useWorkspaceStore.getState().setTasksMainView('tasks');
     if (options.openFile !== false) {
       await openTaskFile(task);
     }
@@ -262,6 +266,7 @@ export const useTasksStore = create<TasksState>((set, get) => ({
           state.selectedTaskId === updated.id ? updated.id : state.selectedTaskId,
         error: null,
       }));
+      syncTaskTabTitles(get().tasks);
     } catch (error) {
       set({
         error: error instanceof Error ? error.message : 'Не удалось сменить статус задачи',
@@ -292,7 +297,9 @@ export const useTasksStore = create<TasksState>((set, get) => ({
         selectedTaskId: next?.id ?? null,
         error: null,
       });
+      syncTaskTabTitles(remaining);
       if (next) {
+        useWorkspaceStore.getState().setTasksMainView('tasks');
         await openTaskFile(next);
       }
     } catch (error) {
@@ -321,11 +328,7 @@ export const useTasksStore = create<TasksState>((set, get) => ({
         tasks: state.tasks.map((item) => (item.id === task.id ? next : item)),
       };
     });
-  },
-
-  setViewMode: (mode) => {
-    persistString(VIEW_MODE_KEY, mode);
-    set({ viewMode: mode });
+    syncTaskTabTitles(get().tasks);
   },
 
   setSort: (sort) => {

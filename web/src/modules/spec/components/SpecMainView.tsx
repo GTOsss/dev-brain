@@ -1,5 +1,11 @@
-import { useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import {
+  useEffect,
+  useRef,
+  useState,
+  type PointerEvent as ReactPointerEvent,
+} from 'react';
+import {
+  AlertTriangle,
   Code2,
   Columns2,
   ExternalLink,
@@ -9,13 +15,16 @@ import {
   RefreshCw,
 } from 'lucide-react';
 import type { MarkdownPreviewMode } from '@/modules/editor/store';
+import { useEditorStore } from '@/modules/editor/store';
 import { MarkdownPreview } from '@/modules/editor/components/MarkdownPreview';
 import { documentService } from '@/modules/editor/documents/documentService';
+import { editorModelService } from '@/modules/editor/monaco/modelService';
 import { useProjectsStore } from '@/modules/projects/store';
 import { useFileTreeStore } from '@/modules/projects/fileTreeStore';
 import { useWorkspaceStore } from '@/modules/workspace/store';
 import { formatSpecPath } from '@/shared/specPaths';
 import { useSpecStore } from '../store';
+import { SpecSourceEditor } from './SpecSourceEditor';
 
 const VIEW_MODES: Array<{ mode: MarkdownPreviewMode; label: string; icon: typeof Code2 }> = [
   { mode: 'editor', label: 'Исходник', icon: Code2 },
@@ -37,11 +46,76 @@ export function SpecMainView() {
   const setViewMode = useSpecStore((state) => state.setViewMode);
   const selectFile = useSpecStore((state) => state.selectFile);
   const [splitPercent, setSplitPercent] = useState(50);
+  const [modelUri, setModelUri] = useState<string | null>(null);
+  const [modelError, setModelError] = useState<string | null>(null);
+  const [liveContent, setLiveContent] = useState(content);
   const splitRowRef = useRef<HTMLDivElement | null>(null);
 
   const activeFile =
     sections.flatMap((section) => section.files).find((file) => file.relativePath === selectedPath) ??
     null;
+
+  const editorError = useEditorStore((state) =>
+    modelUri ? (state.errors[modelUri] ?? null) : null,
+  );
+  const editorConflict = useEditorStore((state) =>
+    modelUri ? (state.conflicts[modelUri] ?? null) : null,
+  );
+
+  // Открываем модель редактора для выбранного файла спецификации: правка исходника
+  // идёт через общий documentService (автосохранение, черновики, конфликты), но без
+  // добавления вкладки в общую область редактора.
+  useEffect(() => {
+    setModelUri(null);
+    setModelError(null);
+    setLiveContent('');
+    if (!activeProject || !activeFile) {
+      return;
+    }
+    let cancelled = false;
+    const relativePath = `.spec/${activeFile.relativePath}`;
+    void documentService
+      .openFile(activeProject.id, activeProject.path, relativePath, {
+        activate: false,
+        quiet: true,
+        addTab: false,
+      })
+      .then((uri) => {
+        if (cancelled) return;
+        if (!uri) {
+          setModelError('Не удалось открыть файл спецификации для редактирования');
+          return;
+        }
+        const model = editorModelService.getModel(uri);
+        setModelUri(uri);
+        setLiveContent(model ? model.getValue() : '');
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeProject?.id, activeProject?.path, activeFile?.relativePath]);
+
+  useEffect(() => {
+    if (!modelUri) return;
+    const model = editorModelService.getModel(modelUri);
+    if (model) setLiveContent(model.getValue());
+    const off = editorModelService.onDidChangeContent((event) => {
+      if (event.uri === modelUri) setLiveContent(event.model.getValue());
+    });
+    return off;
+  }, [modelUri]);
+
+  // F5/повторное чтение из стора обновляют и модель, если в ней нет несохранённых правок.
+  useEffect(() => {
+    if (!modelUri || contentLoading || contentError) return;
+    const model = editorModelService.getModel(modelUri);
+    if (!model) return;
+    if (editorModelService.isDirty(modelUri)) return;
+    if (model.getValue() !== content) {
+      editorModelService.replaceContentPreservingUndo(modelUri, content, true);
+      setLiveContent(content);
+    }
+  }, [content, contentLoading, contentError, modelUri]);
 
   const startSplitDrag = (event: ReactPointerEvent<HTMLDivElement>) => {
     event.preventDefault();
@@ -108,23 +182,41 @@ export function SpecMainView() {
     );
   }
 
+  const displayContent = modelUri ? liveContent : content;
+
   const previewNode = (
     <MarkdownPreview
       key={`${activeFile.relativePath}:${viewMode === 'split' ? 'split' : 'single'}`}
-      content={content}
+      content={displayContent}
       variant="large"
     />
   );
 
-  const sourceNode = (
+  const sourceNode = modelUri ? (
     <div
       key={`source:${activeFile.relativePath}`}
-      data-spec-preview-scroll={viewMode === 'editor' ? 'true' : undefined}
-      className="h-full overflow-auto bg-[#1d1d26] px-8 py-6 font-mono text-xs leading-6 text-slate-200"
+      data-spec-source-pane="true"
+      className="h-full min-h-0 overflow-hidden bg-[#1d1d26]"
     >
-      <pre className="whitespace-pre-wrap break-words">{content}</pre>
+      <SpecSourceEditor uri={modelUri} />
+    </div>
+  ) : (
+    <div
+      key={`source-loading:${activeFile.relativePath}`}
+      data-spec-preview-scroll={viewMode === 'editor' ? 'true' : undefined}
+      className="flex h-full items-center justify-center gap-2 bg-[#1d1d26] px-6 text-xs text-slate-500"
+    >
+      {modelError ? (
+        modelError
+      ) : (
+        <>
+          <Loader2 size={14} className="animate-spin" /> Загрузка исходника…
+        </>
+      )}
     </div>
   );
+
+  const conflictMessage = editorConflict?.message ?? editorError;
 
   return (
     <div data-spec-viewer="true" className="flex h-full min-h-0 min-w-0 flex-col bg-[#1e1f22]">
@@ -176,6 +268,35 @@ export function SpecMainView() {
           Открыть в редакторе
         </button>
       </div>
+
+      {conflictMessage && (
+        <div className="flex shrink-0 items-center gap-2 border-b border-amber-500/30 bg-amber-950/25 px-4 py-1.5 text-xs text-amber-200">
+          <AlertTriangle size={13} className="shrink-0" />
+          <span className="min-w-0 flex-1 truncate">{conflictMessage}</span>
+          {editorConflict && modelUri && activeProject && (
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  void documentService.resolveConflictReload(activeProject.id, modelUri);
+                }}
+                className="shrink-0 rounded border border-amber-400/30 px-1.5 py-0.5 text-[10px] hover:bg-amber-500/10"
+              >
+                Перечитать
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  void documentService.overwriteConflict(activeProject.id, modelUri);
+                }}
+                className="shrink-0 rounded border border-amber-400/30 px-1.5 py-0.5 text-[10px] hover:bg-amber-500/10"
+              >
+                Перезаписать
+              </button>
+            </>
+          )}
+        </div>
+      )}
 
       <div className="min-h-0 flex-1 overflow-hidden">
         {contentLoading ? (

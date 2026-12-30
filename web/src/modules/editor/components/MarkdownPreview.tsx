@@ -6,7 +6,7 @@ interface MarkdownPreviewProps {
   content: string;
   /** Прокручиваемый контейнер превью (для программной прокрутки, напр. Shift+стрелки в SpecPicker). */
   scrollContainerRef?: RefObject<HTMLDivElement>;
-  /** Крупный вариант для отдельного раздела спецификации (Alt+4); дефолт не меняет редактор. */
+  /** Крупный вариант для спецификации в объединённом разделе `Alt+3`; дефолт не меняет редактор. */
   variant?: 'default' | 'large';
 }
 

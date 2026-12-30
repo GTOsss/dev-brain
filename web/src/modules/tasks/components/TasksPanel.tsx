@@ -15,7 +15,6 @@ import {
   FolderOpen,
   Inbox,
   ListTodo,
-  ListTree,
   Loader2,
   Plus,
   RefreshCw,
@@ -37,6 +36,7 @@ import {
   resolveSpecLink,
   useSpecStore,
 } from '@/modules/spec';
+import { useWorkspaceStore } from '@/modules/workspace/store';
 import { useTasksStore } from '../store';
 import {
   compareTasksByPriority,
@@ -45,7 +45,6 @@ import {
   sortTasks,
   type TaskSort,
   type TaskStatusFilter,
-  type TaskViewMode,
 } from '../taskView';
 
 interface SpeedSearchState {
@@ -164,7 +163,6 @@ export function TasksPanel() {
   const tasks = useTasksStore((state) => state.tasks);
   const loading = useTasksStore((state) => state.loading);
   const error = useTasksStore((state) => state.error);
-  const viewMode = useTasksStore((state) => state.viewMode);
   const sort = useTasksStore((state) => state.sort);
   const statusFilter = useTasksStore((state) => state.statusFilter);
   const selectedTaskId = useTasksStore((state) => state.selectedTaskId);
@@ -175,14 +173,19 @@ export function TasksPanel() {
   const selectTask = useTasksStore((state) => state.selectTask);
   const changeStatus = useTasksStore((state) => state.changeStatus);
   const deleteTask = useTasksStore((state) => state.deleteTask);
-  const setViewMode = useTasksStore((state) => state.setViewMode);
   const setSort = useTasksStore((state) => state.setSort);
   const setStatusFilter = useTasksStore((state) => state.setStatusFilter);
   const setSpecPathHint = useTasksStore((state) => state.setSpecPathHint);
 
   const specSections = useSpecStore((state) => state.sections);
+  const selectedSpecPath = useSpecStore((state) => state.selectedPath);
   const loadSpec = useSpecStore((state) => state.load);
   const refreshSpec = useSpecStore((state) => state.refresh);
+  const selectSpecFile = useSpecStore((state) => state.selectFile);
+  const sidebarView = useWorkspaceStore((state) => state.tasksSidebarView);
+  const setTasksMainView = useWorkspaceStore((state) => state.setTasksMainView);
+  // Режим «Всё» — единое дерево `.spec/` с задачами; «Задачи» — плоский список.
+  const treeMode = sidebarView === 'all';
 
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const [cursorKey, setCursorKey] = useState<string | null>(null);
@@ -207,7 +210,7 @@ export function TasksPanel() {
 
   useEffect(() => {
     setSpeedSearch(null);
-  }, [viewMode]);
+  }, [treeMode]);
 
   useEffect(() => {
     const timer = window.setInterval(() => {
@@ -289,7 +292,7 @@ export function TasksPanel() {
   }, [specSections]);
 
   const rows = useMemo<SidebarRow[]>(() => {
-    if (viewMode === 'list') {
+    if (!treeMode) {
       const sorted = sortTasks(matchedTasks, sort);
       return sorted.map((task) => ({
         kind: 'task' as const,
@@ -379,7 +382,7 @@ export function TasksPanel() {
       }
     }
     return result;
-  }, [viewMode, matchedTasks, sort, specSections, treeData, collapsed, searchActive]);
+  }, [treeMode, matchedTasks, sort, specSections, treeData, collapsed, searchActive]);
 
   useEffect(() => {
     setCursorKey((previous) => {
@@ -399,7 +402,7 @@ export function TasksPanel() {
   }, [selectedTaskId]);
 
   useEffect(() => {
-    if (viewMode !== 'spec') {
+    if (!treeMode) {
       setSpecPathHint(null);
       return;
     }
@@ -407,7 +410,7 @@ export function TasksPanel() {
     if (row?.kind === 'section') setSpecPathHint(row.section.name);
     else if (row?.kind === 'file') setSpecPathHint(row.file.relativePath);
     else setSpecPathHint(null);
-  }, [viewMode, cursorKey, rows, setSpecPathHint]);
+  }, [treeMode, cursorKey, rows, setSpecPathHint]);
 
   const currentRow = cursorKey ? rows.find((row) => row.key === cursorKey) ?? null : null;
 
@@ -428,6 +431,11 @@ export function TasksPanel() {
     setCollapsed((previous) => ({ ...previous, [nodeKey]: !previous[nodeKey] }));
   };
 
+  const openSpecFile = (relativePath: string) => {
+    setTasksMainView('spec');
+    void selectSpecFile(relativePath);
+  };
+
   const activateRow = (row: SidebarRow | null) => {
     if (!row) return;
     if (row.kind === 'task') {
@@ -436,6 +444,7 @@ export function TasksPanel() {
     }
     if (row.kind === 'section') toggleNode(row.key);
     else if (row.kind === 'file') {
+      openSpecFile(row.file.relativePath);
       if (row.hasChildren) toggleNode(row.key);
     } else toggleNode(row.key);
   };
@@ -477,8 +486,53 @@ export function TasksPanel() {
     }
   };
 
+  const scrollPreviewWithShiftKey = (event: ReactKeyboardEvent<HTMLElement>): boolean => {
+    if (!event.shiftKey || event.ctrlKey || event.metaKey || event.altKey) return false;
+    const key = event.key;
+    if (
+      key !== 'ArrowUp' &&
+      key !== 'ArrowDown' &&
+      key !== 'ArrowLeft' &&
+      key !== 'ArrowRight' &&
+      key !== 'PageUp' &&
+      key !== 'PageDown'
+    ) {
+      return false;
+    }
+    const target = event.target as HTMLElement | null;
+    if (target?.closest('input, textarea')) return false;
+    const scroller = document.querySelector<HTMLElement>('[data-spec-preview-scroll="true"]');
+    if (!scroller) return false;
+    event.preventDefault();
+    event.stopPropagation();
+    const lineStep = 48;
+    const pageStep = Math.max(120, Math.round(scroller.clientHeight * 0.85));
+    switch (key) {
+      case 'ArrowUp':
+        scroller.scrollTop -= lineStep;
+        break;
+      case 'ArrowDown':
+        scroller.scrollTop += lineStep;
+        break;
+      case 'ArrowLeft':
+        scroller.scrollLeft -= lineStep;
+        break;
+      case 'ArrowRight':
+        scroller.scrollLeft += lineStep;
+        break;
+      case 'PageUp':
+        scroller.scrollTop -= pageStep;
+        break;
+      case 'PageDown':
+        scroller.scrollTop += pageStep;
+        break;
+    }
+    return true;
+  };
+
   const handleListKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     if (event.target !== event.currentTarget) return;
+    if (scrollPreviewWithShiftKey(event)) return;
     const key = event.key;
     const currentIndex = cursorKey ? rows.findIndex((row) => row.key === cursorKey) : -1;
 
@@ -486,7 +540,7 @@ export function TasksPanel() {
       event.preventDefault();
       event.stopPropagation();
       void refreshTasks();
-      if (viewMode === 'spec') void refreshSpec();
+      if (treeMode) void refreshSpec();
       return;
     }
 
@@ -494,7 +548,7 @@ export function TasksPanel() {
     if (treeFold) {
       event.preventDefault();
       event.stopPropagation();
-      if (viewMode === 'spec') {
+      if (treeMode) {
         if (treeFold === 'expand-all') expandAllTree();
         else collapseAllTree();
       }
@@ -519,7 +573,7 @@ export function TasksPanel() {
       return;
     }
 
-    if (key === 'ArrowRight' && viewMode === 'spec') {
+    if (key === 'ArrowRight' && treeMode) {
       if (!currentRow) return;
       event.preventDefault();
       if (currentRow.kind === 'section' || currentRow.kind === 'file' || currentRow.kind === 'unbound') {
@@ -533,7 +587,7 @@ export function TasksPanel() {
       return;
     }
 
-    if (key === 'ArrowLeft' && viewMode === 'spec') {
+    if (key === 'ArrowLeft' && treeMode) {
       if (!currentRow) return;
       event.preventDefault();
       if (currentRow.kind === 'section' || currentRow.kind === 'file' || currentRow.kind === 'unbound') {
@@ -621,8 +675,9 @@ export function TasksPanel() {
   };
 
   const handleRootKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (scrollPreviewWithShiftKey(event)) return;
     const treeFold = getTreeFoldAllShortcut(event.nativeEvent);
-    if (treeFold && viewMode === 'spec') {
+    if (treeFold && treeMode) {
       event.preventDefault();
       event.stopPropagation();
       if (treeFold === 'expand-all') expandAllTree();
@@ -633,12 +688,12 @@ export function TasksPanel() {
       event.preventDefault();
       event.stopPropagation();
       void refreshTasks();
-      if (viewMode === 'spec') void refreshSpec();
+      if (treeMode) void refreshSpec();
     }
   };
 
   const handleCreate = () => {
-    const spec = viewMode === 'spec' && specPathHint ? [specPathHint] : undefined;
+    const spec = treeMode && specPathHint ? [specPathHint] : undefined;
     void createTask(spec ? { spec } : undefined).catch(() => undefined);
   };
 
@@ -674,7 +729,7 @@ export function TasksPanel() {
           aria-label="Обновить задачи"
           onClick={() => {
             void refreshTasks();
-            if (viewMode === 'spec') void refreshSpec();
+            if (treeMode) void refreshSpec();
           }}
           className="rounded p-1 text-slate-400 transition hover:bg-white/10 hover:text-white"
         >
@@ -683,32 +738,6 @@ export function TasksPanel() {
       </div>
 
       <div className="flex shrink-0 flex-wrap items-center gap-1 border-b border-black/20 px-2 py-1.5">
-        <div className="flex items-center overflow-hidden rounded border border-slate-700 bg-[#1e1f22]">
-          {([
-            { mode: 'list' as TaskViewMode, label: 'Список', icon: ListTodo },
-            { mode: 'spec' as TaskViewMode, label: 'По спеке', icon: ListTree },
-          ]).map((item) => {
-            const Icon = item.icon;
-            const active = viewMode === item.mode;
-            return (
-              <button
-                key={item.mode}
-                type="button"
-                title={item.label}
-                aria-pressed={active}
-                onClick={() => setViewMode(item.mode)}
-                className={`flex items-center gap-1 px-1.5 py-1 text-[11px] transition ${
-                  active
-                    ? 'bg-blue-600/25 text-blue-200'
-                    : 'text-slate-400 hover:bg-white/5 hover:text-slate-200'
-                }`}
-              >
-                <Icon size={12} />
-                {item.label}
-              </button>
-            );
-          })}
-        </div>
         <div className="flex items-center overflow-hidden rounded border border-slate-700 bg-[#1e1f22]">
           {([
             { value: 'all' as TaskStatusFilter, label: 'Все' },
@@ -733,7 +762,7 @@ export function TasksPanel() {
             );
           })}
         </div>
-        {viewMode === 'list' && (
+        {!treeMode && (
           <select
             title="Сортировка задач"
             aria-label="Сортировка задач"
@@ -833,6 +862,7 @@ export function TasksPanel() {
               }
 
               if (row.kind === 'file') {
+                const isSelectedSpec = row.file.relativePath === selectedSpecPath;
                 return (
                   <div
                     key={row.key}
@@ -842,20 +872,32 @@ export function TasksPanel() {
                     }}
                     role="treeitem"
                     aria-expanded={row.hasChildren ? row.expanded : undefined}
+                    aria-selected={isSelectedSpec}
                     title={formatSpecPath(row.file.relativePath)}
                     data-tasks-cursor={isCursor ? 'true' : undefined}
                     onMouseDown={(event) => event.preventDefault()}
                     onClick={() => {
                       listRef.current?.focus({ preventScroll: true });
                       setCursorKey(row.key);
+                      openSpecFile(row.file.relativePath);
                       if (row.hasChildren) toggleNode(row.key);
                     }}
-                    className={`ml-3 flex cursor-pointer select-none items-center gap-1.5 rounded py-1 pl-3 pr-2 text-[12px] transition ${
-                      showCursor
-                        ? 'bg-[#2e436e] text-white ring-1 ring-inset ring-blue-400/70'
-                        : 'text-slate-300 hover:bg-white/5 hover:text-white'
+                    className={`relative flex cursor-pointer select-none items-center gap-1.5 rounded py-1 pl-8 pr-2 text-[12px] transition ${
+                      isSelectedSpec
+                        ? 'bg-[#314d82] text-white'
+                        : showCursor
+                          ? 'bg-[#2e436e] text-white ring-1 ring-inset ring-blue-400/70'
+                          : 'text-slate-300 hover:bg-white/5 hover:text-white'
                     }`}
                   >
+                    <span
+                      aria-hidden="true"
+                      className="pointer-events-none absolute left-3 top-0 h-full w-px bg-slate-700/70"
+                    />
+                    <span
+                      aria-hidden="true"
+                      className="pointer-events-none absolute left-3 top-1/2 h-px w-3 bg-slate-700/70"
+                    />
                     <span className="flex h-3 w-3 shrink-0 items-center justify-center">
                       {row.hasChildren &&
                         (row.expanded ? (
@@ -916,7 +958,7 @@ export function TasksPanel() {
 
               const done = row.task.status === 'done';
               const isSelectedTask = selectedTaskId === row.task.id;
-              const indent = row.depth === 0 ? 4 : row.depth === 1 ? 18 : 32;
+              const indent = row.depth === 0 ? 4 : row.depth === 1 ? 32 : 56;
               return (
                 <div
                   key={row.key}
@@ -946,7 +988,7 @@ export function TasksPanel() {
                     });
                   }}
                   style={{ paddingLeft: indent }}
-                  className={`flex cursor-pointer select-none items-center gap-1.5 rounded py-1 pr-2 text-[12px] transition ${
+                  className={`relative flex cursor-pointer select-none items-center gap-1.5 rounded py-1 pr-2 text-[12px] transition ${
                     isSelectedTask
                       ? 'bg-[#314d82] text-white'
                       : showCursor
@@ -954,6 +996,22 @@ export function TasksPanel() {
                         : 'text-slate-300 hover:bg-white/5 hover:text-white'
                   } ${showCursor ? 'ring-1 ring-inset ring-blue-400/70' : ''}`}
                 >
+                  {row.depth > 0 && (
+                    <>
+                      <span
+                        aria-hidden="true"
+                        className={`pointer-events-none absolute top-0 h-full w-px bg-slate-700/70 ${
+                          row.depth === 1 ? 'left-3' : 'left-[38px]'
+                        }`}
+                      />
+                      <span
+                        aria-hidden="true"
+                        className={`pointer-events-none absolute top-1/2 h-px bg-slate-700/70 ${
+                          row.depth === 1 ? 'left-3 w-3' : 'left-[38px] w-3'
+                        }`}
+                      />
+                    </>
+                  )}
                   <TaskCheckbox
                     status={row.task.status}
                     onToggle={() => {

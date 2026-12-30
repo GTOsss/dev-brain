@@ -13,6 +13,43 @@ import { useProblemsStore } from '../problems/store';
 import { useLanguageRegistryStore } from '../languages/languageRegistryStore';
 import { removeFileDraft, readFileDraft, writeFileDraft } from './draftStore';
 
+interface OpenFileOptions {
+  activate?: boolean;
+  quiet?: boolean;
+  /** Не создавать вкладку редактора (например, редактирование исходника в разделе спецификации). */
+  addTab?: boolean;
+  /** Заголовок вкладки, отличный от имени файла (например, title задачи из frontmatter). */
+  displayName?: string;
+}
+
+/** Заголовок задачи из YAML frontmatter (`title: ...`) для имени вкладки. */
+function extractFrontmatterTitle(content: string): string | null {
+  const normalized = content.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
+  const lines = normalized.split('\n');
+  if (lines[0]?.trim() !== '---') return null;
+  for (let index = 1; index < Math.min(lines.length, 40); index += 1) {
+    const line = lines[index];
+    if (line.trim() === '---') break;
+    const match = /^title:\s*(.*)$/.exec(line);
+    if (!match) continue;
+    let value = match[1].trim();
+    if (
+      value.length >= 2 &&
+      ((value.startsWith('"') && value.endsWith('"')) ||
+        (value.startsWith("'") && value.endsWith("'")))
+    ) {
+      const quote = value[0];
+      value = value.slice(1, -1).replace(quote === "'" ? /''/g : /\\"/g, quote);
+    }
+    return value.trim() || null;
+  }
+  return null;
+}
+
+function isTaskFilePath(relativePath: string): boolean {
+  return /^\.task-manager\/(todo|done)\/[^/]+\.md$/i.test(relativePath);
+}
+
 interface ReloadEvent {
   phase: 'before' | 'after';
   uri: string;
@@ -299,7 +336,7 @@ class DocumentService {
     projectId: string,
     projectPath: string,
     relativePath: string,
-    options: { activate?: boolean; quiet?: boolean } = {},
+    options: OpenFileOptions = {},
   ): Promise<string | null> {
     const { full, uri } = uriFor(projectPath, relativePath);
     if (editorModelService.has(uri)) {
@@ -309,8 +346,26 @@ class DocumentService {
         const languageId = meta.binary ? 'plaintext' : detectLanguageIdForFile(snapshot, full);
         if (languageId !== meta.languageId) editorModelService.setLanguage(uri, languageId);
       }
-      if (options.activate !== false) {
-        useEditorStore.getState().setActive(uri);
+      if (options.addTab !== false) {
+        const state = useEditorStore.getState();
+        const existingTab = state.tabs.find((tab) => tab.uri === uri);
+        const model = editorModelService.getModel(uri);
+        const fallbackName =
+          meta?.name ??
+          (relativePath.split('/').pop() || relativePath);
+        const tabName =
+          options.displayName ??
+          (isTaskFilePath(relativePath) && model
+            ? extractFrontmatterTitle(model.getValue()) ?? fallbackName
+            : fallbackName);
+        if (!existingTab) {
+          state.addTab({ uri, relativePath, name: tabName }, options.activate !== false);
+        } else {
+          if (tabName !== existingTab.name) {
+            state.setTabName(uri, tabName);
+          }
+          if (options.activate !== false) state.setActive(uri);
+        }
       }
       return uri;
     }
@@ -358,8 +413,19 @@ class DocumentService {
           }
         }
         useEditorStore.getState().setError(uri, null);
-        const tab: EditorTab = { uri, relativePath, name: data.name };
-        useEditorStore.getState().addTab(tab, options.activate !== false);
+        if (options.addTab !== false) {
+          const tabName =
+            options.displayName ??
+            (isTaskFilePath(relativePath)
+              ? extractFrontmatterTitle(content) ?? data.name
+              : data.name);
+          const tab: EditorTab = {
+            uri,
+            relativePath,
+            name: tabName,
+          };
+          useEditorStore.getState().addTab(tab, options.activate !== false);
+        }
         if (restoredDraft) {
           useEditorStore
             .getState()
@@ -650,11 +716,15 @@ class DocumentService {
     const { tabs, currentProjectId, conflicts } = useEditorStore.getState();
     if (!currentProjectId) return 0;
     let saved = 0;
-    for (const tab of tabs) {
-      if (!editorModelService.isDirty(tab.uri)) continue;
-      if (conflicts[tab.uri] && !force) continue;
-      this.clearAutoSaveTimers(tab.uri);
-      const result = await this.saveUri(currentProjectId, tab.uri, { force });
+    const uris = new Set<string>(tabs.map((tab) => tab.uri));
+    for (const meta of editorModelService.listMetas()) {
+      if (meta.projectId === currentProjectId) uris.add(meta.uri);
+    }
+    for (const uri of uris) {
+      if (!editorModelService.isDirty(uri)) continue;
+      if (conflicts[uri] && !force) continue;
+      this.clearAutoSaveTimers(uri);
+      const result = await this.saveUri(currentProjectId, uri, { force });
       if (result.ok) saved += 1;
     }
     void useFileTreeStore.getState().refreshGitStatus();

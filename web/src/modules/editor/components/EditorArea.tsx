@@ -141,7 +141,7 @@ function flattenOutlineItems(symbols: OutlineSymbol[], depth = 0): Array<{ symbo
   return result;
 }
 
-export function EditorArea() {
+export function EditorArea({ hideTabs = false }: { hideTabs?: boolean } = {}) {
   const projectId = useProjectsStore((state) => state.activeProjectId);
   const projectPath = useProjectsStore(
     (state) => state.projects.find((project) => project.id === state.activeProjectId)?.path ?? null,
@@ -360,12 +360,28 @@ export function EditorArea() {
       if (state.activeUri !== uri) state.setActive(uri);
       return;
     }
-    void documentService.openFile(projectId, projectPath, openedFilePath, { activate: true });
+    const requestedPath = openedFilePath;
+    void documentService
+      .openFile(projectId, projectPath, requestedPath, { activate: true })
+      .then((openedUri) => {
+        if (openedUri) return;
+        // Файл не открылся (например, его переместили/удалили) — не оставляем
+        // в дереве «висячий» путь, возвращаем выбор к активной вкладке.
+        if (useFileTreeStore.getState().openedFilePath !== requestedPath) return;
+        const editorState = useEditorStore.getState();
+        const activeTab = editorState.tabs.find((tab) => tab.uri === editorState.activeUri);
+        if (activeTab) useFileTreeStore.getState().openFile(activeTab.relativePath);
+      });
   }, [projectId, projectPath, openedFilePath, snapshot]);
 
+  // Переключение активной вкладки отражаем в дереве. Читаем актуальное состояние
+  // стора, а не значения из замыкания: эффект синхронизации из дерева (выше) мог
+  // уже переключить вкладку в этом же коммите. Иначе два эффекта перезаписывают
+  // друг друга (openFile ↔ setActive) и уходят в бесконечный цикл обновлений.
   useEffect(() => {
-    if (!activeUri) return;
-    const tab = tabs.find((item) => item.uri === activeUri);
+    const state = useEditorStore.getState();
+    if (!state.activeUri) return;
+    const tab = state.tabs.find((item) => item.uri === state.activeUri);
     if (!tab) return;
     if (useFileTreeStore.getState().openedFilePath !== tab.relativePath) {
       useFileTreeStore.getState().openFile(tab.relativePath);
@@ -1536,7 +1552,11 @@ export function EditorArea() {
   return (
     <div className="flex h-full min-w-0 flex-col bg-[#1d1d26]">
       {/* Вкладки */}
-      <div className="flex h-9 shrink-0 items-stretch border-b border-black/40 bg-[#2c2c3b]">
+      {!hideTabs && (
+      <div
+        data-editor-tabs="true"
+        className="flex h-9 shrink-0 items-stretch border-b border-black/40 bg-[#2c2c3b]"
+      >
         <div className="flex min-w-0 flex-1 items-stretch overflow-x-auto">
           {tabs.map((tab) => {
             const active = tab.uri === activeUri;
@@ -1639,6 +1659,7 @@ export function EditorArea() {
           </button>
         </div>
       </div>
+      )}
 
       {/* Хлебные крошки */}
       <div className="flex h-7 shrink-0 items-center gap-1 overflow-hidden border-b border-black/30 bg-[#1d1d26] px-3 text-[11px] text-slate-500">

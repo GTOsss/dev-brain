@@ -83,32 +83,21 @@ export function TasksMainView() {
     );
   }
 
-  if (!activeTask) {
-    return (
-      <div
-        data-tasks-view="true"
-        className="flex h-full min-h-0 min-w-0 flex-col bg-[#1e1f22]"
-      >
-        {activeTab ? (
-          <ProjectFileViewer />
-        ) : (
-          <div className="flex flex-1 items-center justify-center p-6 text-sm text-slate-500">
-            Выберите задачу слева, чтобы открыть её карточку.
-          </div>
-        )}
-      </div>
-    );
-  }
-
   return (
     <div
       data-tasks-view="true"
       className="flex h-full min-h-0 min-w-0 flex-col bg-[#1e1f22]"
     >
-      <TaskCardHeader task={activeTask} />
-      <div className="min-h-0 flex-1 overflow-hidden">
-        <ProjectFileViewer />
-      </div>
+      {activeTask ? <TaskCardHeader task={activeTask} /> : null}
+      {activeTab ? (
+        <div className="min-h-0 flex-1 overflow-hidden">
+          <ProjectFileViewer hideTabs />
+        </div>
+      ) : (
+        <div className="flex flex-1 items-center justify-center p-6 text-sm text-slate-500">
+          Выберите задачу слева, чтобы открыть её карточку.
+        </div>
+      )}
     </div>
   );
 }

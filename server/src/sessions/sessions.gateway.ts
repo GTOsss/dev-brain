@@ -159,9 +159,10 @@ function buildFormAnswers(form: OpencodeForm, answer: OpencodeFormAnswer): Messa
   };
 }
 
-const SPEC_TOKEN_RE = /\/\.spec\/(?:[^\s]*?\.md|[^\s]+)/g;
+const SPEC_TOKEN_RE =
+  /\/\.spec\/(?:[^\s]*?\.md|[^\s]+)|\/\.task-manager\/[^\s]+?\.md/g;
 
-/** Читаемое имя файла/раздела из пути `.spec/` для заголовка-заглушки. */
+/** Читаемое имя файла/раздела спецификации из пути `.spec/` для заголовка-заглушки. */
 function formatSpecTitleName(relativePath: string): string {
   const segments = relativePath.split('/').filter(Boolean);
   const last = segments[segments.length - 1] ?? relativePath;
@@ -175,12 +176,19 @@ function formatSpecTitleName(relativePath: string): string {
   );
 }
 
-/** Заголовок-заглушка из первого сообщения: без сырых токенов `/.spec/...`. */
+/** Заголовок-заглушка из первого сообщения: без сырых токенов `/.spec/...` и `/.task-manager/...`. */
 function buildFallbackSessionTitle(content: string): string {
   const readable = content
-    .replace(SPEC_TOKEN_RE, (token) =>
-      formatSpecTitleName(token.replace(/^\/\.spec\//, '')),
-    )
+    .replace(SPEC_TOKEN_RE, (token) => {
+      if (token.startsWith('/.task-manager/')) {
+        const relativePath = token.replace(/^\/+/, '');
+        const segments = relativePath.split('/').filter(Boolean);
+        const fileName = segments[segments.length - 1] ?? relativePath;
+        const id = fileName.replace(/\.md$/i, '');
+        return `задача ${id}`;
+      }
+      return formatSpecTitleName(token.replace(/^\/\.spec\//, ''));
+    })
     .replace(/\s+/g, ' ')
     .trim();
   if (!readable) return '';

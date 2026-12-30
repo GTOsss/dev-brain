@@ -231,7 +231,7 @@ const remarkPlugins = [remarkGfm, remarkBreaks];
 interface MarkdownContentProps {
   content: string;
   className?: string;
-  /** Крупная типографика для обзорщика спецификации (Alt+4); дефолт не меняется. */
+  /** Крупная типографика для обзорщика спецификации (объединённый раздел `Alt+3`); дефолт не меняется. */
   size?: 'default' | 'large';
 }
 

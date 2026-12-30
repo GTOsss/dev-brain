@@ -1,13 +1,19 @@
 import { create } from 'zustand';
 
-export type WorkspacePanel = 'explorer' | 'ai' | 'commit' | 'tasks' | 'spec';
+export type WorkspacePanel = 'explorer' | 'ai' | 'commit' | 'tasks';
+export type TasksSidebarView = 'all' | 'tasks';
+export type SpecPickerView = 'all' | 'spec' | 'tasks';
+export type TasksMainView = 'tasks' | 'spec';
 
-type RegularWorkspacePanel = 'explorer' | 'ai' | 'tasks' | 'spec';
+type RegularWorkspacePanel = 'explorer' | 'ai' | 'tasks';
 
-const REGULAR_PANELS: readonly RegularWorkspacePanel[] = ['explorer', 'ai', 'tasks', 'spec'];
+const REGULAR_PANELS: readonly RegularWorkspacePanel[] = ['explorer', 'ai', 'tasks'];
 
 const AUTO_SCROLL_KEY = 'ai-ide:auto-scroll';
 const ACTIVE_PANEL_KEY = 'ai-ide:active-panel';
+const TASKS_SIDEBAR_VIEW_KEY = 'ai-ide:tasks-sidebar-view';
+const TASKS_MAIN_VIEW_KEY = 'ai-ide:tasks-main-view';
+const SPEC_PICKER_VIEW_KEY = 'ai-ide:spec-picker-view';
 const RAW_TOOLS_KEY = 'ai-ide:raw-tools';
 const FULL_WIDTH_KEY = 'ai-ide:chat-full-width';
 const BLOCK_HEIGHT_UNLIMITED_KEY = 'ai-ide:block-height-unlimited';
@@ -54,13 +60,12 @@ function readSidebarWidths(): Record<WorkspacePanel, number> {
     ai: DEFAULT_SIDEBAR_WIDTH,
     commit: DEFAULT_SIDEBAR_WIDTH,
     tasks: DEFAULT_SIDEBAR_WIDTH,
-    spec: DEFAULT_SIDEBAR_WIDTH,
   };
   try {
     const raw = localStorage.getItem(SIDEBAR_WIDTHS_KEY);
     if (!raw) return defaults;
     const parsed = JSON.parse(raw) as Partial<Record<WorkspacePanel, unknown>>;
-    for (const panel of ['explorer', 'ai', 'commit', 'tasks', 'spec'] as const) {
+    for (const panel of ['explorer', 'ai', 'commit', 'tasks'] as const) {
       const value = parsed[panel];
       if (typeof value === 'number' && Number.isFinite(value)) {
         defaults[panel] = clampWidth(value, MIN_SIDEBAR_WIDTH, MAX_SIDEBAR_WIDTH);
@@ -142,6 +147,43 @@ function readAlwaysOpenActions(): boolean {
   return readBoolean(ALWAYS_OPEN_ACTIONS_KEY, false);
 }
 
+function readTasksSidebarView(key: string): TasksSidebarView {
+  try {
+    const raw = localStorage.getItem(key);
+    // Старый режим «Спека» объединён с деревом «Всё».
+    if (raw === 'tasks') return 'tasks';
+  } catch {
+    // localStorage может быть недоступен
+  }
+  return 'all';
+}
+
+function readSpecPickerView(key: string): SpecPickerView {
+  try {
+    const raw = localStorage.getItem(key);
+    if (raw === 'all' || raw === 'spec' || raw === 'tasks') return raw;
+  } catch {
+    // localStorage может быть недоступен
+  }
+  return 'all';
+}
+
+function readTasksMainView(): TasksMainView {
+  try {
+    return localStorage.getItem(TASKS_MAIN_VIEW_KEY) === 'spec' ? 'spec' : 'tasks';
+  } catch {
+    return 'tasks';
+  }
+}
+
+function writeString(key: string, value: string) {
+  try {
+    localStorage.setItem(key, value);
+  } catch {
+    // localStorage может быть недоступен
+  }
+}
+
 function isRegularPanel(panel: unknown): panel is RegularWorkspacePanel {
   return typeof panel === 'string' && (REGULAR_PANELS as readonly string[]).includes(panel);
 }
@@ -149,6 +191,8 @@ function isRegularPanel(panel: unknown): panel is RegularWorkspacePanel {
 function readActivePanel(): WorkspacePanel {
   try {
     const raw = localStorage.getItem(ACTIVE_PANEL_KEY);
+    // Старая отдельная панель «Спецификация» теперь часть объединённой панели «Задачи и спецификация».
+    if (raw === 'spec') return 'tasks';
     return isRegularPanel(raw) ? raw : 'explorer';
   } catch {
     return 'explorer';
@@ -174,6 +218,9 @@ interface WorkspaceState {
   activePanel: WorkspacePanel;
   sidebarVisible: boolean;
   commitReturn: CommitReturnState | null;
+  tasksSidebarView: TasksSidebarView;
+  tasksMainView: TasksMainView;
+  specPickerView: SpecPickerView;
   autoScroll: boolean;
   rawTools: boolean;
   fullWidth: boolean;
@@ -185,6 +232,11 @@ interface WorkspaceState {
   togglePanel: (panel: WorkspacePanel) => void;
   openCommitPanel: () => void;
   closeCommitPanel: () => void;
+  setTasksSidebarView: (view: TasksSidebarView) => void;
+  cycleTasksSidebarView: (direction: 'prev' | 'next') => void;
+  setTasksMainView: (view: TasksMainView) => void;
+  setSpecPickerView: (view: SpecPickerView) => void;
+  cycleSpecPickerView: (direction: 'prev' | 'next') => void;
   setAutoScroll: (value: boolean) => void;
   toggleAutoScroll: () => void;
   setRawTools: (value: boolean) => void;
@@ -203,6 +255,15 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
   activePanel: readActivePanel(),
   sidebarVisible: true,
   commitReturn: null,
+  ...(() => {
+    const sidebarView = readTasksSidebarView(TASKS_SIDEBAR_VIEW_KEY);
+    return {
+      tasksSidebarView: sidebarView,
+      tasksMainView:
+        sidebarView === 'tasks' ? ('tasks' as TasksMainView) : readTasksMainView(),
+      specPickerView: readSpecPickerView(SPEC_PICKER_VIEW_KEY),
+    };
+  })(),
   autoScroll: readAutoScroll(),
   rawTools: readRawTools(),
   fullWidth: readFullWidth(),
@@ -273,6 +334,43 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     const updated = { ...widths, [panel]: next };
     writeSidebarWidths(updated);
     set({ sidebarWidths: updated });
+  },
+
+  setTasksSidebarView: (view) => {
+    writeString(TASKS_SIDEBAR_VIEW_KEY, view);
+    if (view === 'tasks') {
+      writeString(TASKS_MAIN_VIEW_KEY, 'tasks');
+      set({ tasksSidebarView: view, tasksMainView: 'tasks' });
+      return;
+    }
+    set({ tasksSidebarView: view });
+  },
+
+  cycleTasksSidebarView: (direction) => {
+    const order: TasksSidebarView[] = ['all', 'tasks'];
+    const current = order.indexOf(get().tasksSidebarView);
+    const step = direction === 'next' ? 1 : -1;
+    const next = order[(current + step + order.length) % order.length];
+    get().setTasksSidebarView(next);
+  },
+
+  setTasksMainView: (view) => {
+    if (get().tasksMainView === view) return;
+    writeString(TASKS_MAIN_VIEW_KEY, view);
+    set({ tasksMainView: view });
+  },
+
+  setSpecPickerView: (view) => {
+    writeString(SPEC_PICKER_VIEW_KEY, view);
+    set({ specPickerView: view });
+  },
+
+  cycleSpecPickerView: (direction) => {
+    const order: SpecPickerView[] = ['all', 'spec', 'tasks'];
+    const current = order.indexOf(get().specPickerView);
+    const step = direction === 'next' ? 1 : -1;
+    const next = order[(current + step + order.length) % order.length];
+    get().setSpecPickerView(next);
   },
 
   adjustSpecPickerWidth: (delta) => {

@@ -18,11 +18,15 @@ export function formatSpecPath(relativePath: string): string {
     .join(' / ');
 }
 
-/** Чип вставленного в чат пути спецификации (файл или каталог). */
+export type RefTokenKind = 'spec' | 'task';
+
+/** Чип вставленного в чат пути спецификации или файла задачи. */
 export interface SpecPathChip {
-  /** Исходный токен `/.spec/...` без пробелов. */
+  /** Тип чипа: спецификация (`.spec/...`) или задача (`.task-manager/...`). */
+  kind: RefTokenKind;
+  /** Исходный токен `/.spec/...` / `/.task-manager/...` без пробелов. */
   token: string;
-  /** Путь внутри `.spec/` (`<раздел>/<файл>.md` или `<раздел>`). */
+  /** Для `.spec/` — путь внутри `.spec/`; для задачи — путь `.task-manager/<status>/<id>.md`. */
   relativePath: string;
   /** Чистое имя файла или каталога для показа на чипе. */
   label: string;
@@ -42,12 +46,35 @@ export type SpecSegment =
     };
 
 /**
- * Токен `/.spec/...` в любом месте строки. Для файлов останавливаемся на `.md`,
- * чтобы текст, набранный сразу после чипа без пробела, не «приклеивался» к пути.
+ * Токен `/.spec/...` или `/.task-manager/...` в любом месте строки. Для файлов
+ * спецификации останавливаемся на `.md`, чтобы текст, набранный сразу после чипа
+ * без пробела, не «приклеивался» к пути.
  */
-const SPEC_TOKEN_RE_SOURCE = String.raw`\/\.spec\/(?:[^\s]*?\.md|[^\s]+)`;
+const SPEC_TOKEN_PART = String.raw`\/\.spec\/(?:[^\s]*?\.md|[^\s]+)`;
+const TASK_TOKEN_PART = String.raw`\/\.task-manager\/[^\s]+?\.md`;
+const SPEC_TOKEN_RE_SOURCE = `(?:${SPEC_TOKEN_PART})|(?:${TASK_TOKEN_PART})`;
+
+/** Преобразует ссылку из `insertRequest` в полный токен композера. */
+export function normalizeRefToken(ref: string): string {
+  return ref.startsWith('/.') ? ref : `/.spec/${ref}`;
+}
 
 export function toSpecPathChip(token: string): SpecPathChip {
+  if (token.startsWith('/.task-manager/')) {
+    const relativePath = token.replace(/^\/+/, '');
+    const segments = relativePath.split('/').filter(Boolean);
+    const fileName = segments[segments.length - 1] ?? relativePath;
+    const id = fileName.replace(/\.md$/i, '');
+    const status = segments.length >= 3 ? segments[1] : '';
+    return {
+      kind: 'task',
+      token,
+      relativePath,
+      label: id || fileName,
+      directoryLabel: status || null,
+      isDirectory: false,
+    };
+  }
   const relativePath = token.replace(/^\/\.spec\//, '');
   const segments = relativePath.split('/').filter(Boolean);
   const last = segments[segments.length - 1] ?? relativePath;
@@ -59,6 +86,7 @@ export function toSpecPathChip(token: string): SpecPathChip {
         .join(' / ')
     : null;
   return {
+    kind: 'spec',
     token,
     relativePath,
     label: formatSpecDisplayName(last) || last,
@@ -108,10 +136,23 @@ export function splitSpecSegments(value: string): SpecSegment[] {
   return segments;
 }
 
-/** Пути внутри `.spec/` для всех чипов в тексте в порядке следования. */
+/** Пути внутри `.spec/` для всех чипов спецификации в тексте в порядке следования. */
 export function extractSpecRelativePaths(value: string): string[] {
   return splitSpecSegments(value)
-    .filter((segment): segment is Extract<SpecSegment, { type: 'chip' }> => segment.type === 'chip')
+    .filter(
+      (segment): segment is Extract<SpecSegment, { type: 'chip' }> =>
+        segment.type === 'chip' && segment.chip.kind === 'spec',
+    )
+    .map((segment) => segment.chip.relativePath);
+}
+
+/** Пути `.task-manager/...` для всех чипов задач в тексте в порядке следования. */
+export function extractTaskRelativePaths(value: string): string[] {
+  return splitSpecSegments(value)
+    .filter(
+      (segment): segment is Extract<SpecSegment, { type: 'chip' }> =>
+        segment.type === 'chip' && segment.chip.kind === 'task',
+    )
     .map((segment) => segment.chip.relativePath);
 }
 

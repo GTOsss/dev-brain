@@ -1,5 +1,6 @@
-import { FileText, Folder, X } from 'lucide-react';
+import { FileText, Folder, ListTodo, X } from 'lucide-react';
 import { splitSpecSegments, type SpecPathChip } from '@/shared/specPaths';
+import { useTasksStore } from '@/modules/tasks/store';
 
 interface SpecChipProps {
   chip: SpecPathChip;
@@ -7,17 +8,31 @@ interface SpecChipProps {
 }
 
 /**
- * Чип пути `.spec/`: для файла показывает раздел (директорию), в котором он
- * лежит (`раздел / файл`), для каталога — только его имя.
+ * Чип `.spec/` или файла задачи: для файла спецификации показывает раздел
+ * (`раздел / файл`), для каталога — только его имя, для задачи — её заголовок.
  */
 export function SpecChip({ chip, onRemove }: SpecChipProps) {
+  const taskTitle = useTasksStore((state) =>
+    chip.kind === 'task'
+      ? (() => {
+          const match = state.tasks.find(
+            (task) => `/${task.path}` === chip.token || task.path === chip.relativePath,
+          );
+          return match ? match.title || match.id : undefined;
+        })()
+      : undefined,
+  );
+  const label = chip.kind === 'task' ? taskTitle || chip.label : chip.label;
   return (
     <span
-      className="spec-chip"
+      className={`spec-chip${chip.kind === 'task' ? ' spec-chip-task' : ''}`}
       title={chip.relativePath}
       data-spec-token={chip.token}
+      data-spec-token-kind={chip.kind}
     >
-      {chip.directoryLabel ? (
+      {chip.kind === 'task' ? (
+        <ListTodo size={12} aria-hidden="true" />
+      ) : chip.directoryLabel ? (
         <>
           <span
             className="spec-chip-dir"
@@ -34,12 +49,12 @@ export function SpecChip({ chip, onRemove }: SpecChipProps) {
       ) : (
         <FileText size={12} aria-hidden="true" />
       )}
-      <span className="spec-chip-text">{chip.label}</span>
+      <span className="spec-chip-text">{label}</span>
       {onRemove && (
         <button
           type="button"
-          aria-label={`Убрать ${chip.label}`}
-          title={`Убрать ${chip.label}`}
+          aria-label={`Убрать ${label}`}
+          title={`Убрать ${label}`}
           onClick={onRemove}
           className="spec-chip-remove"
         >
@@ -55,7 +70,7 @@ interface SpecTokenTextProps {
   className?: string;
 }
 
-/** Текст с инлайн-чипами `/.spec/...` в любом месте (сообщения пользователя). */
+/** Текст с инлайн-чипами `/.spec/...` и `/.task-manager/...` в любом месте. */
 export function SpecTokenText({ value, className }: SpecTokenTextProps) {
   const segments = splitSpecSegments(value);
   return (

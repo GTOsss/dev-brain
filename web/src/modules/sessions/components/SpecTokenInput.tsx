@@ -14,6 +14,7 @@ import {
   splitSpecSegments,
   type SpecPathChip,
 } from '@/shared/specPaths';
+import { useTasksStore } from '@/modules/tasks/store';
 
 const MAX_INPUT_HEIGHT = 200;
 const GHOST_CARET_ATTR = 'data-spec-ghost-caret';
@@ -22,6 +23,8 @@ const FOLDER_ICON_PATHS =
   '<path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/>';
 const FILE_ICON_PATHS =
   '<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M10 9H8"/><path d="M16 13H8"/><path d="M16 17H8"/>';
+const TASK_ICON_PATHS =
+  '<rect width="8" height="4" x="8" y="2" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><path d="M12 11h4"/><path d="M12 16h4"/><path d="M8 11h.01"/><path d="M8 16h.01"/>';
 
 export interface SpecTokenInputHandle {
   /** Текущая (или последняя сохранённая) позиция курсора в тексте черновика. */
@@ -55,25 +58,40 @@ function isChipElement(node: Node): node is HTMLElement {
   );
 }
 
-function createSpecIcon(kind: 'folder' | 'file'): Element {
+function createSpecIcon(kind: 'folder' | 'file' | 'task'): Element {
   const wrapper = document.createElement('span');
-  wrapper.innerHTML =
+  const paths =
     kind === 'folder'
-      ? `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${FOLDER_ICON_PATHS}</svg>`
-      : `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${FILE_ICON_PATHS}</svg>`;
+      ? FOLDER_ICON_PATHS
+      : kind === 'task'
+        ? TASK_ICON_PATHS
+        : FILE_ICON_PATHS;
+  wrapper.innerHTML = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths}</svg>`;
   const svg = wrapper.firstElementChild;
   if (!svg) return document.createElement('span');
   return svg;
 }
 
+function resolveTaskChipTitle(chip: SpecPathChip): string | undefined {
+  const tasks = useTasksStore.getState().tasks;
+  const match = tasks.find(
+    (task) => `/${task.path}` === chip.token || task.path === chip.relativePath,
+  );
+  return match ? match.title || match.id : undefined;
+}
+
 function buildChipElement(chip: SpecPathChip): HTMLSpanElement {
   const el = document.createElement('span');
-  el.className = 'spec-chip';
+  el.className = chip.kind === 'task' ? 'spec-chip spec-chip-task' : 'spec-chip';
   el.contentEditable = 'false';
   el.dataset.specToken = chip.token;
-  el.title = chip.relativePath;
+  el.dataset.specTokenKind = chip.kind;
+  const labelText = chip.kind === 'task' ? resolveTaskChipTitle(chip) || chip.label : chip.label;
+  el.title = chip.kind === 'task' ? labelText : chip.relativePath;
 
-  if (chip.directoryLabel) {
+  if (chip.kind === 'task') {
+    el.appendChild(createSpecIcon('task'));
+  } else if (chip.directoryLabel) {
     const dir = document.createElement('span');
     dir.className = 'spec-chip-dir';
     dir.title = `Раздел: ${chip.directoryLabel}`;
@@ -96,15 +114,15 @@ function buildChipElement(chip: SpecPathChip): HTMLSpanElement {
 
   const label = document.createElement('span');
   label.className = 'spec-chip-text';
-  label.textContent = chip.label;
+  label.textContent = labelText;
   el.appendChild(label);
 
   const remove = document.createElement('span');
   remove.className = 'spec-chip-remove';
   remove.dataset.specChipRemove = 'true';
   remove.setAttribute('role', 'button');
-  remove.setAttribute('aria-label', `Убрать ${chip.label}`);
-  remove.title = `Убрать ${chip.label}`;
+  remove.setAttribute('aria-label', `Убрать ${labelText}`);
+  remove.title = `Убрать ${labelText}`;
   remove.textContent = '×';
   el.appendChild(remove);
 

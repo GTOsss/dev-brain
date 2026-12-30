@@ -171,6 +171,7 @@ interface EditorState {
     newRelativePath: string,
     newName: string,
   ) => void;
+  setTabName: (uri: string, name: string) => void;
   setActive: (uri: string | null) => void;
   requestFocus: (
     relativePath?: string | null,
@@ -275,6 +276,17 @@ export const useEditorStore = create<EditorState>((set, get) => ({
 
     set({ tabs, activeUri, dirty, errors, conflicts });
     persistEditorState(state.currentProjectId, tabs, activeUri);
+  },
+
+  setTabName: (uri, name) => {
+    const state = get();
+    const tab = state.tabs.find((item) => item.uri === uri);
+    if (!tab || tab.name === name) return;
+    const tabs = state.tabs.map((item) =>
+      item.uri === uri ? { ...item, name } : item,
+    );
+    set({ tabs });
+    persistEditorState(state.currentProjectId, tabs, state.activeUri);
   },
 
   setActive: (uri) => {

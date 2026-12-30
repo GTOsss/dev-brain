@@ -224,6 +224,27 @@
   color: #fff;
 }
 
+/* Чип задачи в контексте чата: визуально отличается от чипа спецификации */
+
+.spec-chip-task {
+  border-color: rgba(245, 158, 11, 0.45);
+  background: rgba(245, 158, 11, 0.14);
+  color: #fde68a;
+}
+
+.spec-chip-task svg {
+  color: #fcd34d;
+}
+
+.spec-chip-task .spec-chip-remove {
+  color: rgba(252, 211, 77, 0.85);
+}
+
+.spec-chip-task .spec-chip-remove:hover {
+  background: rgba(245, 158, 11, 0.35);
+  color: #fff;
+}
+
 /* Редактор композера с инлайн-чипами */
 
 .composer-editor {

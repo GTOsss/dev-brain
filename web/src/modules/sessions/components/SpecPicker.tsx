@@ -13,6 +13,8 @@ import {
   FileText,
   Folder,
   FolderOpen,
+  Layers,
+  ListTodo,
   Loader2,
   Search,
   Sparkles,
@@ -23,13 +25,17 @@ import type {
   ProjectFileContent,
   ProjectSpecFile,
   ProjectSpecSection,
+  ProjectTask,
 } from '@/shared/types';
 import { useSpecStore } from '@/modules/spec/store';
 import { formatSpecDisplayName, formatSpecPath } from '@/shared/specPaths';
 import { getListPageStep, getPageTargetIndex } from '@/shared/ui/listKeyboard';
 import { getTreeFoldAllShortcut } from '@/shared/ui/shortcuts';
 import { MarkdownPreview } from '@/modules/editor/components/MarkdownPreview';
-import { useWorkspaceStore } from '@/modules/workspace/store';
+import { useWorkspaceStore, type SpecPickerView } from '@/modules/workspace/store';
+import { useTasksStore } from '@/modules/tasks/store';
+import { parseTaskFrontmatter } from '@/modules/tasks/taskMeta';
+import { sortTasks } from '@/modules/tasks/taskView';
 
 interface SpecPickerProps {
   projectId: string;
@@ -40,11 +46,16 @@ interface SpecPickerProps {
    * каталога), чипы которых сейчас есть в черновике композера.
    */
   selectedPaths: string[];
-  /** Вставить пути `.spec/` в позицию последнего курсора композера. */
+  /** Пути `.task-manager/...` задач, чипы которых сейчас есть в черновике композера. */
+  selectedTaskPaths?: string[];
+  /** Вставить пути `.spec/` (или полные токены задач `/.task-manager/...`) в позицию последнего курсора композера. */
   onInsertPaths: (relativePaths: string[]) => void;
-  /** Убрать чипы путей `.spec/` из черновика композера. */
+  /** Убрать чипы путей `.spec/`/задач из черновика композера. */
   onRemovePaths: (relativePaths: string[]) => void;
 }
+
+const EMPTY_PATHS: string[] = [];
+const TASKS_SECTION_KEY = 'tasks-section';
 
 interface SpeedSearchState {
   query: string;
@@ -64,7 +75,20 @@ interface FileRow {
   file: ProjectSpecFile;
 }
 
-type SpecRow = SectionRow | FileRow;
+interface TasksSectionRow {
+  kind: 'tasks-section';
+  key: string;
+  count: number;
+}
+
+interface TaskRow {
+  kind: 'task';
+  key: string;
+  task: ProjectTask;
+}
+
+type SpecRow = SectionRow | FileRow | TasksSectionRow | TaskRow;
+type SearchMatch = FileRow | TaskRow;
 
 function sectionKey(sectionName: string): string {
   return `section:${sectionName}`;
@@ -72,6 +96,10 @@ function sectionKey(sectionName: string): string {
 
 function fileKey(filePath: string): string {
   return `file:${filePath}`;
+}
+
+function taskKey(taskId: string): string {
+  return `task:${taskId}`;
 }
 
 function focusComposerAtEnd() {
@@ -115,6 +143,7 @@ export function SpecPicker({
   projectPath,
   fullWidth = false,
   selectedPaths,
+  selectedTaskPaths = EMPTY_PATHS,
   onInsertPaths,
   onRemovePaths,
 }: SpecPickerProps) {
@@ -122,11 +151,17 @@ export function SpecPicker({
   const loading = useSpecStore((state) => state.loading);
   const error = useSpecStore((state) => state.error);
   const loadSpec = useSpecStore((state) => state.load);
+  const tasks = useTasksStore((state) => state.tasks);
+  const loadTasks = useTasksStore((state) => state.load);
+  const pickerView = useWorkspaceStore((state) => state.specPickerView);
+  const setSpecPickerView = useWorkspaceStore((state) => state.setSpecPickerView);
+  const cycleSpecPickerView = useWorkspaceStore((state) => state.cycleSpecPickerView);
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [cursor, setCursor] = useState<string | null>(null);
   const [listFocused, setListFocused] = useState(false);
   const [speedSearch, setSpeedSearch] = useState<SpeedSearchState | null>(null);
   const [activeFile, setActiveFile] = useState<ProjectSpecFile | null>(null);
+  const [activeTask, setActiveTask] = useState<ProjectTask | null>(null);
   const [previewContent, setPreviewContent] = useState('');
   const [previewLoading, setPreviewLoading] = useState(false);
   const [previewError, setPreviewError] = useState<string | null>(null);
@@ -139,29 +174,49 @@ export function SpecPicker({
 
   useEffect(() => {
     setActiveFile(null);
+    setActiveTask(null);
     setExpanded({});
     setCursor(null);
     void loadSpec(projectId, { force: true });
-  }, [loadSpec, projectId]);
+    void loadTasks(projectId);
+  }, [loadSpec, loadTasks, projectId]);
 
   useEffect(() => {
     if (loading) return;
     setCursor((previous) => {
       if (previous) {
-        const stillExists =
-          previous.startsWith('section:')
-            ? sections.some((section) => sectionKey(section.name) === previous)
-            : sections.some((section) =>
-                section.files.some((file) => fileKey(file.path) === previous),
-              );
-        if (stillExists) return previous;
+        if (previous === TASKS_SECTION_KEY && pickerView !== 'spec') return previous;
+        if (previous.startsWith('section:')) {
+          if (pickerView !== 'tasks' && sections.some((section) => sectionKey(section.name) === previous)) {
+            return previous;
+          }
+        } else if (previous.startsWith('file:')) {
+          if (
+            pickerView !== 'tasks' &&
+            sections.some((section) => section.files.some((file) => fileKey(file.path) === previous))
+          ) {
+            return previous;
+          }
+        } else if (previous.startsWith('task:')) {
+          const taskId = previous.slice('task:'.length);
+          if (pickerView !== 'spec' && tasks.some((task) => task.id === taskId)) {
+            return previous;
+          }
+        }
+      }
+      if (pickerView !== 'spec') {
+        const sorted = sortTasks(tasks, 'priority');
+        if (sorted[0]) return taskKey(sorted[0].id);
+        if (pickerView === 'tasks') return TASKS_SECTION_KEY;
       }
       const firstSectionWithFiles = sections.find((section) => section.files.length > 0);
       const firstFile = firstSectionWithFiles?.files[0];
       if (firstFile) return fileKey(firstFile.path);
-      return sections[0] ? sectionKey(sections[0].name) : null;
+      if (pickerView !== 'tasks' && sections[0]) return sectionKey(sections[0].name);
+      if (pickerView !== 'spec') return TASKS_SECTION_KEY;
+      return null;
     });
-  }, [loading, sections]);
+  }, [loading, sections, tasks, pickerView]);
 
   useEffect(() => {
     if (loading) return;
@@ -192,8 +247,20 @@ export function SpecPicker({
     [sections],
   );
 
-  /** Ключ строки дерева → путь внутри `.spec/` для вставки в композер. */
-  const relativePathByKey = useMemo(() => {
+  const sortedTasks = useMemo(() => sortTasks(tasks, 'priority'), [tasks]);
+
+  const allTaskRows = useMemo<TaskRow[]>(
+    () =>
+      sortedTasks.map((task) => ({
+        kind: 'task' as const,
+        key: taskKey(task.id),
+        task,
+      })),
+    [sortedTasks],
+  );
+
+  /** Ключ строки дерева → ссылка для вставки в композер (`.spec/` путь или токен задачи). */
+  const refByKey = useMemo(() => {
     const map = new Map<string, string>();
     for (const section of sections) {
       map.set(sectionKey(section.name), section.name);
@@ -201,32 +268,54 @@ export function SpecPicker({
         map.set(fileKey(file.path), file.relativePath);
       }
     }
+    for (const task of sortedTasks) {
+      map.set(taskKey(task.id), `/${task.path}`);
+    }
     return map;
-  }, [sections]);
+  }, [sections, sortedTasks]);
 
   /** Отмеченные в дереве пункты определяются чипами, реально присутствующими в черновике. */
   const selectedKeySet = useMemo(() => {
     const set = new Set<string>();
-    for (const relativePath of selectedPaths) {
-      for (const [key, path] of relativePathByKey) {
-        if (path === relativePath) {
-          set.add(key);
-          break;
-        }
+    const specSet = new Set(selectedPaths);
+    for (const section of sections) {
+      if (specSet.has(section.name)) set.add(sectionKey(section.name));
+      for (const file of section.files) {
+        if (specSet.has(file.relativePath)) set.add(fileKey(file.path));
       }
     }
+    const taskSet = new Set(selectedTaskPaths);
+    for (const task of tasks) {
+      if (taskSet.has(task.path)) set.add(taskKey(task.id));
+    }
     return set;
-  }, [selectedPaths, relativePathByKey]);
+  }, [selectedPaths, selectedTaskPaths, sections, tasks]);
 
-  // Курсор на файле — справа показываем его Markdown-превью.
+  // Курсор на файле спецификации или задаче — справа показываем его Markdown-превью.
   useEffect(() => {
-    if (!cursor || !cursor.startsWith('file:')) return;
-    const row = allFileRows.find((item) => item.key === cursor);
-    if (row) setActiveFile(row.file);
-  }, [cursor, allFileRows]);
+    if (!cursor) return;
+    if (cursor.startsWith('file:')) {
+      const row = allFileRows.find((item) => item.key === cursor);
+      if (row) {
+        setActiveFile(row.file);
+        setActiveTask(null);
+      }
+      return;
+    }
+    if (cursor.startsWith('task:')) {
+      const row = allTaskRows.find((item) => item.key === cursor);
+      if (row) {
+        setActiveTask(row.task);
+        setActiveFile(null);
+      }
+    }
+  }, [cursor, allFileRows, allTaskRows]);
+
+  const previewPath = activeFile ? activeFile.path : activeTask ? activeTask.path : null;
+  const previewKind: 'spec' | 'task' | null = activeFile ? 'spec' : activeTask ? 'task' : null;
 
   useEffect(() => {
-    if (!activeFile) {
+    if (!previewPath) {
       setPreviewContent('');
       setPreviewError(null);
       setPreviewLoading(false);
@@ -236,11 +325,12 @@ export function SpecPicker({
     setPreviewLoading(true);
     setPreviewError(null);
     api<ProjectFileContent>(
-      `/projects/${projectId}/file?path=${encodeURIComponent(activeFile.path)}`,
+      `/projects/${projectId}/file?path=${encodeURIComponent(previewPath)}`,
     )
       .then((data) => {
         if (cancelled) return;
-        setPreviewContent(data.binary || !data.content ? '' : data.content);
+        const raw = data.binary || !data.content ? '' : data.content;
+        setPreviewContent(previewKind === 'task' ? parseTaskFrontmatter(raw).body : raw);
         setPreviewLoading(false);
       })
       .catch((loadError) => {
@@ -249,39 +339,65 @@ export function SpecPicker({
         setPreviewError(
           loadError instanceof Error
             ? loadError.message
-            : 'Не удалось загрузить файл спецификации',
+            : 'Не удалось загрузить файл',
         );
         setPreviewLoading(false);
       });
     return () => {
       cancelled = true;
     };
-  }, [projectId, activeFile]);
+  }, [projectId, previewPath, previewKind]);
 
   const fileHaystack = (section: ProjectSpecSection, file: ProjectSpecFile) =>
     `${section.name} ${formatSpecDisplayName(section.name)} ${file.name} ${formatSpecDisplayName(file.name)} ${file.path} ${file.relativePath} ${file.title} ${file.description}`.toLowerCase();
 
-  const findSpeedSearchMatches = (query: string): FileRow[] => {
+  const taskHaystack = (task: ProjectTask) =>
+    `${task.title} ${task.id} ${task.path} ${task.spec.join(' ')}`.toLowerCase();
+
+  const findSpeedSearchMatches = (query: string): SearchMatch[] => {
     const needle = query.trim().toLowerCase();
     if (!needle) return [];
-    return allFileRows.filter((row) =>
-      fileHaystack(row.section, row.file).includes(needle),
-    );
+    const matches: SearchMatch[] = [];
+    if (pickerView !== 'tasks') {
+      matches.push(
+        ...allFileRows.filter((row) =>
+          fileHaystack(row.section, row.file).includes(needle),
+        ),
+      );
+    }
+    if (pickerView !== 'spec') {
+      matches.push(
+        ...allTaskRows.filter((row) => taskHaystack(row.task).includes(needle)),
+      );
+    }
+    return matches;
   };
 
   const speedSearchMatches = useMemo(() => {
     const query = speedSearch?.query ?? '';
     return findSpeedSearchMatches(query);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [allFileRows, speedSearch?.query]);
+  }, [allFileRows, allTaskRows, pickerView, speedSearch?.query]);
 
   const searchActive = speedSearch !== null && speedSearch.query.trim().length > 0;
 
   const visibleRows = useMemo<SpecRow[]>(() => {
     const rows: SpecRow[] = [];
     if (searchActive) {
+      const matchedTasks = speedSearchMatches.filter(
+        (row): row is TaskRow => row.kind === 'task',
+      );
+      if (matchedTasks.length > 0) {
+        rows.push({
+          kind: 'tasks-section',
+          key: TASKS_SECTION_KEY,
+          count: matchedTasks.length,
+        });
+        rows.push(...matchedTasks);
+      }
       const matchedBySection = new Map<string, FileRow[]>();
       for (const row of speedSearchMatches) {
+        if (row.kind !== 'file') continue;
         const list = matchedBySection.get(row.section.name) ?? [];
         list.push(row);
         matchedBySection.set(row.section.name, list);
@@ -295,20 +411,32 @@ export function SpecPicker({
       return rows;
     }
 
-    for (const section of sections) {
-      rows.push({ kind: 'section', key: sectionKey(section.name), section });
-      if (expanded[section.name] === false) continue;
-      for (const file of section.files) {
-        rows.push({
-          kind: 'file',
-          key: fileKey(file.path),
-          section,
-          file,
-        });
+    if (pickerView !== 'spec') {
+      rows.push({
+        kind: 'tasks-section',
+        key: TASKS_SECTION_KEY,
+        count: allTaskRows.length,
+      });
+      if (expanded[TASKS_SECTION_KEY] !== false) {
+        rows.push(...allTaskRows);
+      }
+    }
+    if (pickerView !== 'tasks') {
+      for (const section of sections) {
+        rows.push({ kind: 'section', key: sectionKey(section.name), section });
+        if (expanded[section.name] === false) continue;
+        for (const file of section.files) {
+          rows.push({
+            kind: 'file',
+            key: fileKey(file.path),
+            section,
+            file,
+          });
+        }
       }
     }
     return rows;
-  }, [sections, expanded, searchActive, speedSearchMatches]);
+  }, [sections, expanded, searchActive, speedSearchMatches, pickerView, allTaskRows]);
 
   useEffect(() => {
     if (!cursor) return;
@@ -323,14 +451,15 @@ export function SpecPicker({
   const startSpeedSearch = (initialKey: string) => {
     const matches = findSpeedSearchMatches(initialKey);
     let matchIndex = 0;
-    const currentFileIndex = allFileRows.findIndex((row) => row.key === cursor);
-    if (currentFileIndex >= 0) {
+    const ordered = [...allTaskRows, ...allFileRows];
+    const currentIndex = ordered.findIndex((row) => row.key === cursor);
+    if (currentIndex >= 0) {
       const currentMatch = matches.findIndex((row) => row.key === cursor);
       if (currentMatch >= 0) {
         matchIndex = currentMatch;
       } else {
         const after = matches.findIndex(
-          (row) => allFileRows.findIndex((item) => item.key === row.key) > currentFileIndex,
+          (row) => ordered.findIndex((item) => item.key === row.key) > currentIndex,
         );
         matchIndex = after >= 0 ? after : 0;
       }
@@ -377,23 +506,24 @@ export function SpecPicker({
   };
 
   const collapseAllSections = () => {
-    setExpanded(
-      Object.fromEntries(sections.map((section) => [section.name, false])),
-    );
+    setExpanded({
+      ...Object.fromEntries(sections.map((section) => [section.name, false])),
+      [TASKS_SECTION_KEY]: false,
+    });
   };
 
   /** Space / Ctrl+клик: вставить чип в позицию курсора или убрать его из черновика. */
   const toggleRowSelection = (row: SpecRow) => {
-    const relativePath = relativePathByKey.get(row.key);
-    if (!relativePath) return;
-    if (selectedKeySet.has(row.key)) onRemovePaths([relativePath]);
-    else onInsertPaths([relativePath]);
+    const ref = refByKey.get(row.key);
+    if (!ref) return;
+    if (selectedKeySet.has(row.key)) onRemovePaths([ref]);
+    else onInsertPaths([ref]);
   };
 
   /** Enter / кнопка «Вставить» / Speed Search: вставить путь в позицию последнего курсора. */
   const insertRowKey = (key: string) => {
-    const relativePath = relativePathByKey.get(key);
-    if (relativePath) onInsertPaths([relativePath]);
+    const ref = refByKey.get(key);
+    if (ref) onInsertPaths([ref]);
     setSpeedSearch(null);
     setCursor(key);
     window.requestAnimationFrame(() => listRef.current?.focus({ preventScroll: true }));
@@ -407,6 +537,11 @@ export function SpecPicker({
   /** Подставляет путь каталога `/.spec/<раздел>` в композер (раскрытие — только ←/→). */
   const chooseSection = (section: ProjectSpecSection) => {
     insertRowKey(sectionKey(section.name));
+  };
+
+  /** Подставляет токен файла задачи `/.task-manager/...` в композер. */
+  const chooseTask = (task: ProjectTask) => {
+    insertRowKey(taskKey(task.id));
   };
 
   const moveCursorTo = (target: SpecRow | undefined) => {
@@ -509,6 +644,15 @@ export function SpecPicker({
     if (key === 'ArrowRight') {
       if (!currentRow) return;
       event.preventDefault();
+      if (currentRow.kind === 'tasks-section') {
+        if (expanded[TASKS_SECTION_KEY] === false) {
+          setExpanded((previous) => ({ ...previous, [TASKS_SECTION_KEY]: true }));
+          return;
+        }
+        const nextRow = visibleRows[currentIndex + 1];
+        if (nextRow?.kind === 'task') moveCursorTo(nextRow);
+        return;
+      }
       if (currentRow.kind === 'section') {
         if (expanded[currentRow.section.name] === false) {
           toggleSection(currentRow.section);
@@ -525,10 +669,21 @@ export function SpecPicker({
     if (key === 'ArrowLeft') {
       if (!currentRow) return;
       event.preventDefault();
+      if (currentRow.kind === 'tasks-section') {
+        if (expanded[TASKS_SECTION_KEY] !== false) {
+          setExpanded((previous) => ({ ...previous, [TASKS_SECTION_KEY]: false }));
+        }
+        return;
+      }
       if (currentRow.kind === 'section') {
         if (expanded[currentRow.section.name] !== false) {
           toggleSection(currentRow.section);
         }
+        return;
+      }
+      if (currentRow.kind === 'task') {
+        const parentRow = visibleRows.find((row) => row.kind === 'tasks-section');
+        if (parentRow) moveCursorTo(parentRow);
         return;
       }
       const parentRow = visibleRows.find(
@@ -543,8 +698,15 @@ export function SpecPicker({
       if (!currentRow) return;
       event.preventDefault();
       event.stopPropagation();
+      if (currentRow.kind === 'tasks-section') {
+        setExpanded((previous) => ({
+          ...previous,
+          [TASKS_SECTION_KEY]: previous[TASKS_SECTION_KEY] === false,
+        }));
+        return;
+      }
       // WebStorm-логика множественного выбора: Space отмечает/снимает фокусный
-      // пункт (файл или каталог), сохраняя уже отмеченные другие.
+      // пункт (файл, каталог или задачу), сохраняя уже отмеченные другие.
       toggleRowSelection(currentRow);
       return;
     }
@@ -555,10 +717,17 @@ export function SpecPicker({
       event.stopPropagation();
       if (currentRow.kind === 'file') {
         chooseFile(currentRow.file);
-      } else {
+      } else if (currentRow.kind === 'task') {
+        chooseTask(currentRow.task);
+      } else if (currentRow.kind === 'section') {
         // Enter на разделе подставляет путь каталога в композер (одиночный выбор);
         // раскрытие/сворачивание раздела — стрелками ←/→ или кликом.
         chooseSection(currentRow.section);
+      } else {
+        setExpanded((previous) => ({
+          ...previous,
+          [TASKS_SECTION_KEY]: previous[TASKS_SECTION_KEY] === false,
+        }));
       }
       return;
     }
@@ -589,7 +758,10 @@ export function SpecPicker({
       event.preventDefault();
       const index = activeSpeedSearchIndex >= 0 ? activeSpeedSearchIndex : 0;
       const match = speedSearchMatches[index];
-      if (match) chooseFile(match.file);
+      if (match) {
+        if (match.kind === 'file') chooseFile(match.file);
+        else chooseTask(match.task);
+      }
       return;
     }
     if (event.key === 'Escape') {
@@ -602,6 +774,26 @@ export function SpecPicker({
   const handleRootKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     if (scrollPreviewWithShiftKey(event)) return;
     const isMod = event.ctrlKey || event.metaKey;
+
+    // Alt+←/→ — переключить, что показывать в обзорщике: Всё / Спека / Задачи.
+    if (
+      event.altKey &&
+      !isMod &&
+      !event.shiftKey &&
+      !event.nativeEvent.getModifierState('AltGraph') &&
+      (event.key === 'ArrowLeft' ||
+        event.key === 'ArrowRight' ||
+        event.code === 'ArrowLeft' ||
+        event.code === 'ArrowRight')
+    ) {
+      event.preventDefault();
+      event.stopPropagation();
+      if (event.repeat) return;
+      const direction =
+        event.key === 'ArrowRight' || event.code === 'ArrowRight' ? 'next' : 'prev';
+      cycleSpecPickerView(direction);
+      return;
+    }
 
     // WebStorm-логика дерева: Ctrl/Cmd+Numpad ± или Ctrl/Cmd+=/- — раскрыть/свернуть все разделы.
     const treeFold = getTreeFoldAllShortcut(event.nativeEvent);
@@ -630,6 +822,7 @@ export function SpecPicker({
   return (
     <div
       data-spec-picker-root="true"
+      data-spec-picker-view={pickerView}
       className="flex min-h-0 flex-1 flex-col overflow-hidden p-2"
       onKeyDown={handleRootKeyDown}
     >
@@ -645,7 +838,7 @@ export function SpecPicker({
           <div className="flex shrink-0 items-center gap-1.5 border-b border-black/30 px-2 py-1.5">
             <Sparkles size={12} className="shrink-0 text-blue-400" />
             <span className="min-w-0 flex-1 truncate text-[11px] font-semibold uppercase tracking-wide text-slate-200">
-              Спецификация проекта
+              Спецификация и задачи
             </span>
             <span
               title="Ctrl+Num+ / Ctrl+= — раскрыть все разделы, Ctrl+Num− / Ctrl+- — свернуть; Ctrl+Shift+Alt+←/→ — ширина оглавления"
@@ -659,6 +852,40 @@ export function SpecPicker({
             className="shrink-0 truncate border-b border-black/20 px-2 py-0.5 font-mono text-[9px] text-slate-500"
           >
             {projectPath}
+          </div>
+
+          <div
+            role="group"
+            aria-label="Что показать: спецификация и задачи"
+            title="Alt+←/→ — переключить «Всё / Спека / Задачи»"
+            className="flex shrink-0 items-center gap-0.5 border-b border-black/20 px-1 py-0.5"
+          >
+            {([
+              { value: 'all' as SpecPickerView, label: 'Всё', icon: Layers },
+              { value: 'spec' as SpecPickerView, label: 'Спека', icon: FileText },
+              { value: 'tasks' as SpecPickerView, label: 'Задачи', icon: ListTodo },
+            ]).map((item) => {
+              const Icon = item.icon;
+              const active = pickerView === item.value;
+              return (
+                <button
+                  key={item.value}
+                  type="button"
+                  data-spec-picker-view-mode={item.value}
+                  aria-pressed={active}
+                  title={`${item.label} (Alt+←/→)`}
+                  onClick={() => setSpecPickerView(item.value)}
+                  className={`flex min-w-0 flex-1 items-center justify-center gap-1 rounded px-1 py-0.5 text-[10px] transition ${
+                    active
+                      ? 'bg-blue-600/25 text-blue-200'
+                      : 'text-slate-400 hover:bg-white/5 hover:text-slate-200'
+                  }`}
+                >
+                  <Icon size={10} className="shrink-0" />
+                  <span className="truncate">{item.label}</span>
+                </button>
+              );
+            })}
           </div>
 
           <div
@@ -678,22 +905,141 @@ export function SpecPicker({
             {loading ? (
               <div className="flex items-center gap-1.5 px-2 py-3 text-[11px] text-slate-400">
                 <Loader2 size={12} className="animate-spin" />
-                Загрузка спецификации…
+                Загрузка…
               </div>
             ) : error ? (
               <div className="px-2 py-3 text-[11px] text-red-300">{error}</div>
-            ) : sections.length === 0 ? (
-              <div className="px-2 py-3 text-[11px] leading-relaxed text-slate-400">
-                В проекте нет папки <span className="font-mono text-slate-300">spec</span> со
-                спецификацией.
-              </div>
             ) : visibleRows.length === 0 ? (
-              <div className="px-2 py-3 text-[11px] text-slate-500">
-                {searchActive ? 'Ничего не найдено' : 'Спецификация пуста'}
+              <div className="px-2 py-3 text-[11px] leading-relaxed text-slate-400">
+                {searchActive
+                  ? 'Ничего не найдено'
+                  : pickerView === 'tasks'
+                    ? 'Задач пока нет'
+                    : sections.length === 0
+                      ? 'В проекте нет папки spec со спецификацией.'
+                      : 'Спецификация пуста'}
               </div>
             ) : (
               <div className="flex flex-col">
                 {visibleRows.map((row) => {
+                  if (row.kind === 'tasks-section') {
+                    const isExpanded =
+                      searchActive || expanded[TASKS_SECTION_KEY] !== false;
+                    const isCursor = row.key === cursor;
+                    const showCursor = isCursor && listFocused;
+                    return (
+                      <div
+                        key={row.key}
+                        ref={(node) => {
+                          if (node) rowRefs.current.set(row.key, node);
+                          else rowRefs.current.delete(row.key);
+                        }}
+                        role="treeitem"
+                        aria-expanded={isExpanded}
+                        data-spec-cursor={isCursor ? 'true' : undefined}
+                        data-spec-tasks-section="true"
+                        title="Задачи"
+                        onMouseDown={(event) => event.preventDefault()}
+                        onClick={() => {
+                          listRef.current?.focus({ preventScroll: true });
+                          setCursor(row.key);
+                          if (!searchActive) {
+                            setExpanded((previous) => ({
+                              ...previous,
+                              [TASKS_SECTION_KEY]: previous[TASKS_SECTION_KEY] === false,
+                            }));
+                          }
+                        }}
+                        className={`flex cursor-pointer select-none items-center gap-1 rounded px-1.5 py-0.5 text-[11px] transition ${
+                          showCursor
+                            ? 'bg-[#2e436e] text-white'
+                            : 'text-slate-200 hover:bg-white/5'
+                        } ${showCursor ? 'ring-1 ring-inset ring-blue-400/70' : ''}`}
+                      >
+                        {isExpanded ? (
+                          <ChevronDown size={12} className="shrink-0 text-slate-400" />
+                        ) : (
+                          <ChevronRight size={12} className="shrink-0 text-slate-400" />
+                        )}
+                        <ListTodo size={12} className="shrink-0 text-amber-400" />
+                        <span className="min-w-0 flex-1 truncate font-semibold">
+                          Задачи
+                        </span>
+                        <span className="shrink-0 rounded bg-white/5 px-1 text-[9px] tabular-nums text-slate-400">
+                          {row.count}
+                        </span>
+                      </div>
+                    );
+                  }
+
+                  if (row.kind === 'task') {
+                    const isCursor = row.key === cursor;
+                    const isSelected = selectedKeySet.has(row.key);
+                    const showCursor = isCursor && (listFocused || speedSearchOpen);
+                    const done = row.task.status === 'done';
+                    const label = row.task.title || row.task.id;
+                    return (
+                      <div
+                        key={row.key}
+                        ref={(node) => {
+                          if (node) rowRefs.current.set(row.key, node);
+                          else rowRefs.current.delete(row.key);
+                        }}
+                        role="treeitem"
+                        aria-selected={isSelected}
+                        data-spec-cursor={isCursor ? 'true' : undefined}
+                        data-spec-selected={isSelected ? 'true' : undefined}
+                        data-spec-task-id={row.task.id}
+                        title={`${label}\n${row.task.path}`}
+                        onMouseDown={(event) => event.preventDefault()}
+                        onClick={(event) => {
+                          listRef.current?.focus({ preventScroll: true });
+                          setCursor(row.key);
+                          if (event.ctrlKey || event.metaKey) {
+                            toggleRowSelection(row);
+                          }
+                        }}
+                        className={`relative ml-3 flex cursor-pointer select-none items-center gap-1.5 rounded py-0.5 pl-4 pr-1.5 text-left transition ${
+                          isSelected
+                            ? 'bg-[#5b4720] text-white'
+                            : showCursor
+                              ? 'bg-[#2e436e] text-white'
+                              : 'text-slate-300 hover:bg-white/5 hover:text-white'
+                        } ${showCursor ? 'ring-1 ring-inset ring-blue-400/70' : ''}`}
+                      >
+                        <span
+                          aria-hidden="true"
+                          className="pointer-events-none absolute left-0 top-0 h-full w-px bg-slate-700/70"
+                        />
+                        <span
+                          aria-hidden="true"
+                          className="pointer-events-none absolute left-0 top-1/2 h-px w-3 bg-slate-700/70"
+                        />
+                        <ListTodo
+                          size={12}
+                          className={`shrink-0 ${
+                            isSelected ? 'text-amber-200' : 'text-amber-400/90'
+                          }`}
+                        />
+                        <span className="min-w-0 flex-1">
+                          <span
+                            className={`block truncate text-[11px] font-medium leading-4 ${
+                              done ? 'text-slate-500 line-through' : ''
+                            }`}
+                          >
+                            <HighlightedText text={label} query={searchQuery} />
+                          </span>
+                          <span className="block truncate text-[9px] leading-3 text-slate-500">
+                            Задача · приоритет {row.task.priority} · {row.task.status}
+                          </span>
+                        </span>
+                        {isSelected && (
+                          <Check size={11} className="shrink-0 text-emerald-300" />
+                        )}
+                      </div>
+                    );
+                  }
+
                   if (row.kind === 'section') {
                     const isExpanded =
                       searchActive || expanded[row.section.name] !== false;
@@ -867,7 +1213,7 @@ export function SpecPicker({
           )}
 
           <div
-            title="↑↓/Ctrl+↑↓ — фокус, Space — вставить/убрать чип в позиции курсора, Enter — вставить в позицию курсора, ←/→ — свернуть/развернуть, Tab — в чат, Shift+Tab — назад, Shift+стрелки — прокрутка превью, Ctrl+Shift+Alt+←/→ — ширина"
+            title="↑↓/Ctrl+↑↓ — фокус, Space — вставить/убрать чип в позиции курсора, Enter — вставить в позицию курсора, ←/→ — свернуть/развернуть, Alt+←/→ — Всё/Спека/Задачи, Tab — в чат, Shift+Tab — назад, Shift+стрелки — прокрутка превью, Ctrl+Shift+Alt+←/→ — ширина"
             className="shrink-0 truncate border-t border-black/20 px-2 py-0.5 text-[9px] text-slate-500"
           >
             ↑↓/Ctrl+↑↓ — фокус · Space — вставить/убрать · Enter — вставить · ←/→ — свернуть
@@ -878,23 +1224,37 @@ export function SpecPicker({
           data-spec-preview="true"
           className="flex min-h-0 min-w-0 flex-1 flex-col bg-[#1d1d26]"
         >
-          {activeFile ? (
+          {activeFile || activeTask ? (
             <>
               <div className="flex shrink-0 items-center gap-1.5 border-b border-black/30 bg-[#2b2d30] px-2.5 py-1">
-                <FileText size={12} className="shrink-0 text-blue-400" />
+                {activeFile ? (
+                  <FileText size={12} className="shrink-0 text-blue-400" />
+                ) : (
+                  <ListTodo size={12} className="shrink-0 text-amber-400" />
+                )}
                 <span className="min-w-0 truncate text-[11px] font-medium text-slate-200">
-                  {activeFile.title}
+                  {activeFile
+                    ? activeFile.title
+                    : activeTask?.title || activeTask?.id}
                 </span>
                 <span
-                  title={activeFile.relativePath}
+                  title={activeFile ? activeFile.relativePath : activeTask?.path}
                   className="min-w-0 flex-1 truncate font-mono text-[9px] text-slate-500"
                 >
-                  {formatSpecPath(activeFile.relativePath)}
+                  {activeFile
+                    ? formatSpecPath(activeFile.relativePath)
+                    : activeTask?.path}
                 </span>
                 <button
                   type="button"
-                  title="Подставить путь файла в композер (Enter)"
-                  onClick={() => chooseFile(activeFile)}
+                  title={
+                    activeFile
+                      ? 'Подставить путь файла в композер (Enter)'
+                      : 'Подставить задачу в композер (Enter)'
+                  }
+                  onClick={() =>
+                    activeFile ? chooseFile(activeFile) : activeTask && chooseTask(activeTask)
+                  }
                   className="flex shrink-0 items-center gap-1 rounded border border-slate-700 px-1.5 py-0.5 text-[10px] text-slate-300 transition hover:border-blue-500/60 hover:bg-blue-600/20 hover:text-white"
                 >
                   <CornerDownLeft size={10} />
@@ -911,7 +1271,11 @@ export function SpecPicker({
                   <div className="px-4 py-4 text-[11px] text-red-300">{previewError}</div>
                 ) : (
                   <MarkdownPreview
-                    key={activeFile.path}
+                    key={
+                      activeFile
+                        ? activeFile.path
+                        : `task:${activeTask?.id ?? ''}`
+                    }
                     content={previewContent}
                     scrollContainerRef={previewScrollRef}
                   />
@@ -920,7 +1284,7 @@ export function SpecPicker({
             </>
           ) : (
             <div className="flex h-full items-center justify-center px-4 text-center text-[11px] text-slate-500">
-              Выберите файл в оглавлении слева, чтобы посмотреть его спецификацию.
+              Выберите файл спецификации или задачу слева, чтобы посмотреть содержимое.
             </div>
           )}
         </div>

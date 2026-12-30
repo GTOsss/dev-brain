@@ -2,7 +2,9 @@ import { FormEvent, useEffect, useRef, useState, type KeyboardEvent as ReactKeyb
 import { Loader2, Send, ShieldCheck } from 'lucide-react';
 import {
   extractSpecRelativePaths,
+  extractTaskRelativePaths,
   insertSpecTokenAt,
+  normalizeRefToken,
   removeSpecTokenOccurrences,
 } from '@/shared/specPaths';
 import { SESSION_SAFE_MODE_SHORTCUT } from '@/shared/ui/shortcuts';
@@ -13,9 +15,9 @@ import { SpecTokenInput, type SpecTokenInputHandle } from './SpecTokenInput';
 export interface ComposerInsertRequest {
   id: number;
   sessionId: string;
-  /** Пути внутри `.spec/`, чипы которых нужно вставить в позицию последнего курсора. */
+  /** Пути внутри `.spec/` или полные токены задач (`/.task-manager/...`). */
   insert?: string[];
-  /** Пути внутри `.spec/`, чипы которых нужно убрать из черновика. */
+  /** Пути внутри `.spec/` или полные токены задач (`/.task-manager/...`). */
   remove?: string[];
 }
 
@@ -35,6 +37,8 @@ interface SessionComposerProps {
   onInsertRequestApplied?: (id: number) => void;
   /** Синхронизация отмеченных в дереве спецификации путей с чипами черновика. */
   onSpecTokensChange?: (relativePaths: string[]) => void;
+  /** Синхронизация отмеченных в дереве задач путей `.task-manager/...` с чипами черновика. */
+  onTaskTokensChange?: (taskPaths: string[]) => void;
 }
 
 export function SessionComposer({
@@ -48,6 +52,7 @@ export function SessionComposer({
   insertRequest = null,
   onInsertRequestApplied,
   onSpecTokensChange,
+  onTaskTokensChange,
 }: SessionComposerProps) {
   const [input, setInput] = useState(() => readSessionDraft(sessionId));
   const [sending, setSending] = useState(false);
@@ -77,13 +82,13 @@ export function SessionComposer({
     let next = inputValueRef.current;
     let caret = editor?.getCaretOffset() ?? next.length;
     for (const relativePath of insertRequest.remove ?? []) {
-      const token = `/.spec/${relativePath}`;
+      const token = normalizeRefToken(relativePath);
       const result = removeSpecTokenOccurrences(next, caret, token);
       next = result.value;
       caret = result.caret;
     }
     for (const relativePath of insertRequest.insert ?? []) {
-      const token = `/.spec/${relativePath}`;
+      const token = normalizeRefToken(relativePath);
       const result = insertSpecTokenAt(next, caret, token);
       next = result.value;
       caret = result.caret;
@@ -97,7 +102,8 @@ export function SessionComposer({
 
   useEffect(() => {
     onSpecTokensChange?.(extractSpecRelativePaths(input));
-  }, [input, onSpecTokensChange]);
+    onTaskTokensChange?.(extractTaskRelativePaths(input));
+  }, [input, onSpecTokensChange, onTaskTokensChange]);
 
   const busy = disabled || sending;
 

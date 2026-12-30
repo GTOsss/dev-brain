@@ -1,6 +1,5 @@
 import type { ProjectTask } from '@/shared/types';
 
-export type TaskViewMode = 'list' | 'spec';
 export type TaskSort = 'created' | 'priority';
 export type TaskStatusFilter = 'all' | 'todo' | 'done';
 

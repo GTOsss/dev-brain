@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Outlet, useNavigate } from 'react-router-dom';
 import {
-  BookOpen,
   FolderTree,
   GitCommitHorizontal,
   Globe2,
+  Layers,
   ListTodo,
   LogOut,
   Settings,
@@ -19,7 +19,6 @@ import {
 import { AiSessionsPanel, useSessionsStore } from '@/modules/sessions';
 import { CommitChangesPanel, useGitCommitStore } from '@/modules/git';
 import { TasksPanel, useTasksStore } from '@/modules/tasks';
-import { SpecSidebar } from '@/modules/spec';
 import { PANEL_WIDTH_STEP, useWorkspaceStore } from '@/modules/workspace';
 import {
   EditorWorkspaceBridge,
@@ -47,6 +46,8 @@ export function AppLayout() {
   const activeProjectId = useProjectsStore((s) => s.activeProjectId);
   const sessionsCount = useSessionsStore((s) => s.sessions.length);
   const { activePanel, sidebarVisible, togglePanel, sidebarWidths } = useWorkspaceStore();
+  const tasksSidebarView = useWorkspaceStore((s) => s.tasksSidebarView);
+  const setTasksSidebarView = useWorkspaceStore((s) => s.setTasksSidebarView);
   const toggleLanguageSettings = useLanguageSettingsDialogStore((s) => s.toggle);
   const commitModeOpen = activePanel === 'commit' && sidebarVisible;
   const commitModeChangeCount = useGitCommitStore((s) =>
@@ -192,6 +193,18 @@ export function AppLayout() {
     });
   };
 
+  const focusTasksSidebarList = () => {
+    const focus = () => {
+      document
+        .querySelector<HTMLElement>('[data-tasks-list="true"]')
+        ?.focus({ preventScroll: true });
+    };
+    window.requestAnimationFrame(() => {
+      focus();
+      window.requestAnimationFrame(focus);
+    });
+  };
+
   useEffect(() => {
     if (activeProjectId) {
       void useSessionsStore.getState().load(activeProjectId);
@@ -203,10 +216,7 @@ export function AppLayout() {
 
   useEffect(() => {
     const panel = useWorkspaceStore.getState().activePanel;
-    if (
-      !activeProjectId &&
-      (panel === 'commit' || panel === 'tasks' || panel === 'spec')
-    ) {
+    if (!activeProjectId && (panel === 'commit' || panel === 'tasks')) {
       useWorkspaceStore.getState().setPanel('explorer');
     }
   }, [activeProjectId]);
@@ -307,6 +317,45 @@ export function AppLayout() {
         return;
       }
 
+      // Alt+←/→ в объединённом сайдбаре «Задачи и спецификация» переключает
+      // режимы «Всё / Задачи»; в SpecPicker — «Всё / Спека / Задачи».
+      if (
+        event.altKey &&
+        !isMod &&
+        !event.shiftKey &&
+        !event.getModifierState('AltGraph') &&
+        (event.code === 'ArrowLeft' ||
+          event.code === 'ArrowRight' ||
+          event.key === 'ArrowLeft' ||
+          event.key === 'ArrowRight')
+      ) {
+        const activeElement = document.activeElement as HTMLElement | null;
+        if (activeElement?.closest('[data-spec-picker-root="true"]')) {
+          // Событие обрабатывает сам SpecPicker.
+          return;
+        }
+        const sidebarElement = activeElement?.closest<HTMLElement>(
+          '[data-tasks-spec-sidebar="true"]',
+        );
+        if (
+          useWorkspaceStore.getState().activePanel === 'tasks' &&
+          sidebarElement
+        ) {
+          event.preventDefault();
+          event.stopPropagation();
+          if (event.repeat) return;
+          const direction =
+            event.code === 'ArrowRight' || event.key === 'ArrowRight' ? 'next' : 'prev';
+          // Контейнер сайдбара не перемонтируется — удерживаем на нём фокус,
+          // пока панели режимов меняются местами, чтобы следующее нажатие
+          // Alt+←/→ снова попало в обработчик.
+          sidebarElement.focus({ preventScroll: true });
+          useWorkspaceStore.getState().cycleTasksSidebarView(direction);
+          focusTasksSidebarList();
+          return;
+        }
+      }
+
       // Alt+←/→ — переключение открытых вкладок редактора (навигация по файлам).
       const tabDirection = getEditorTabNavigationShortcut(event);
       if (tabDirection) {
@@ -336,7 +385,7 @@ export function AppLayout() {
           );
           const inSidebarList = Boolean(
             activeElement?.closest(
-              '[data-session-list="true"], [data-commit-file-list="true"], [role="tree"][aria-label="Файлы проекта"], [data-tasks-list="true"], [data-spec-tree="true"]',
+              '[data-session-list="true"], [data-commit-file-list="true"], [role="tree"][aria-label="Файлы проекта"], [data-tasks-list="true"]',
             ),
           );
           const target: 'spec' | 'sidebar' | null = inSpec
@@ -491,12 +540,12 @@ export function AppLayout() {
         if (event.repeat) return;
         if (!useProjectsStore.getState().activeProjectId) return;
         const workspace = useWorkspaceStore.getState();
-        const list = document.querySelector<HTMLElement>('[data-tasks-list="true"]');
+        const sidebar = document.querySelector<HTMLElement>('[data-tasks-spec-sidebar="true"]');
         if (
           workspace.activePanel === 'tasks' &&
           workspace.sidebarVisible &&
-          list &&
-          list.contains(document.activeElement)
+          sidebar &&
+          sidebar.contains(document.activeElement)
         ) {
           workspace.togglePanel('tasks');
           return;
@@ -510,31 +559,6 @@ export function AppLayout() {
         window.requestAnimationFrame(() => {
           focusList();
           window.requestAnimationFrame(focusList);
-        });
-      } else if (event.code === 'Digit4') {
-        event.preventDefault();
-        if (event.repeat) return;
-        if (!useProjectsStore.getState().activeProjectId) return;
-        const workspace = useWorkspaceStore.getState();
-        const tree = document.querySelector<HTMLElement>('[data-spec-tree="true"]');
-        if (
-          workspace.activePanel === 'spec' &&
-          workspace.sidebarVisible &&
-          tree &&
-          tree.contains(document.activeElement)
-        ) {
-          workspace.togglePanel('spec');
-          return;
-        }
-        workspace.setPanel('spec');
-        const focusTree = () => {
-          document
-            .querySelector<HTMLElement>('[data-spec-tree="true"]')
-            ?.focus({ preventScroll: true });
-        };
-        window.requestAnimationFrame(() => {
-          focusTree();
-          window.requestAnimationFrame(focusTree);
         });
       }
     };
@@ -591,10 +615,10 @@ export function AppLayout() {
           type="button"
           title={
             activeProjectId
-              ? 'Задачи (Alt+3)'
-              : 'Задачи (Alt+3) — сначала откройте проект'
+              ? 'Задачи и спецификация (Alt+3)'
+              : 'Задачи и спецификация (Alt+3) — сначала откройте проект'
           }
-          aria-label="Задачи"
+          aria-label="Задачи и спецификация"
           aria-pressed={activePanel === 'tasks' && sidebarVisible}
           disabled={!activeProjectId}
           onClick={() => togglePanel('tasks')}
@@ -604,25 +628,6 @@ export function AppLayout() {
             <span className="absolute left-[-2px] top-1/2 h-6 w-0.5 -translate-y-1/2 rounded-r bg-blue-400" />
           )}
           <ListTodo size={20} />
-        </button>
-
-        <button
-          type="button"
-          title={
-            activeProjectId
-              ? 'Спецификация (Alt+4)'
-              : 'Спецификация (Alt+4) — сначала откройте проект'
-          }
-          aria-label="Спецификация"
-          aria-pressed={activePanel === 'spec' && sidebarVisible}
-          disabled={!activeProjectId}
-          onClick={() => togglePanel('spec')}
-          className={`${panelButtonClass(activePanel === 'spec' && sidebarVisible)} disabled:cursor-default disabled:opacity-40 disabled:hover:bg-transparent disabled:hover:text-slate-400`}
-        >
-          {activePanel === 'spec' && sidebarVisible && (
-            <span className="absolute left-[-2px] top-1/2 h-6 w-0.5 -translate-y-1/2 rounded-r bg-blue-400" />
-          )}
-          <BookOpen size={20} />
         </button>
 
         <button
@@ -715,9 +720,51 @@ export function AppLayout() {
           ) : activePanel === 'ai' ? (
             <AiSessionsPanel />
           ) : activePanel === 'tasks' ? (
-            <TasksPanel />
-          ) : activePanel === 'spec' ? (
-            <SpecSidebar />
+            <div
+              data-tasks-spec-sidebar="true"
+              data-tasks-sidebar-view={tasksSidebarView}
+              tabIndex={-1}
+              className="flex h-full min-h-0 flex-col outline-none"
+            >
+              <div
+                role="group"
+                aria-label="Вид объединённой панели"
+                title="Alt+←/→ — переключить «Всё / Задачи»"
+                className="flex shrink-0 items-center gap-0.5 border-b border-black/30 bg-[#26282c] px-1.5 py-1"
+              >
+                {([
+                  { value: 'all' as const, label: 'Всё', icon: Layers },
+                  { value: 'tasks' as const, label: 'Задачи', icon: ListTodo },
+                ]).map((item) => {
+                  const Icon = item.icon;
+                  const active = tasksSidebarView === item.value;
+                  return (
+                    <button
+                      key={item.value}
+                      type="button"
+                      data-tasks-sidebar-view-mode={item.value}
+                      aria-pressed={active}
+                      title={`${item.label} (Alt+←/→)`}
+                      onClick={() => {
+                        setTasksSidebarView(item.value);
+                        focusTasksSidebarList();
+                      }}
+                      className={`flex min-w-0 flex-1 items-center justify-center gap-1 rounded px-1 py-0.5 text-[10px] transition ${
+                        active
+                          ? 'bg-blue-600/25 text-blue-200'
+                          : 'text-slate-400 hover:bg-white/5 hover:text-slate-200'
+                      }`}
+                    >
+                      <Icon size={11} className="shrink-0" />
+                      <span className="truncate">{item.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+              <div className="min-h-0 flex-1 overflow-hidden">
+                <TasksPanel />
+              </div>
+            </div>
           ) : (
             <CommitChangesPanel />
           )}

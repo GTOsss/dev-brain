@@ -150,6 +150,8 @@ export function WorkspacePage() {
   const [specInsertRequest, setSpecInsertRequest] =
     useState<ComposerInsertRequest | null>(null);
   const [composerSpecPaths, setComposerSpecPaths] = useState<string[]>([]);
+  const [composerTaskPaths, setComposerTaskPaths] = useState<string[]>([]);
+  const tasksMainView = useWorkspaceStore((s) => s.tasksMainView);
   const presetMenuRef = useRef<HTMLDivElement | null>(null);
   const previousSessionRef = useRef<string | null>(null);
   const specInsertCounterRef = useRef(0);
@@ -181,6 +183,18 @@ export function WorkspacePage() {
         return previous;
       }
       return relativePaths;
+    });
+  }, []);
+
+  const handleComposerTaskPathsChange = useCallback((taskPaths: string[]) => {
+    setComposerTaskPaths((previous) => {
+      if (
+        previous.length === taskPaths.length &&
+        previous.every((path, index) => path === taskPaths[index])
+      ) {
+        return previous;
+      }
+      return taskPaths;
     });
   }, []);
 
@@ -369,11 +383,7 @@ export function WorkspacePage() {
   }
 
   if (activePanel === 'tasks') {
-    return <TasksMainView />;
-  }
-
-  if (activePanel === 'spec') {
-    return <SpecMainView />;
+    return tasksMainView === 'spec' ? <SpecMainView /> : <TasksMainView />;
   }
 
   // Пока открыт обзор проекта (панель «Проект», Alt+1), чат AI-сессии не показываем.
@@ -657,6 +667,7 @@ export function WorkspacePage() {
           projectPath={activeProject.path}
           fullWidth={fullWidth}
           selectedPaths={composerSpecPaths}
+          selectedTaskPaths={composerTaskPaths}
           onInsertPaths={(relativePaths) =>
             requestSpecChange({ insert: relativePaths })
           }
@@ -717,6 +728,7 @@ export function WorkspacePage() {
             }
             onInsertRequestApplied={handleInsertRequestApplied}
             onSpecTokensChange={handleComposerSpecPathsChange}
+            onTaskTokensChange={handleComposerTaskPathsChange}
           />
         )}
       </div>
