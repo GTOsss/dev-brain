@@ -5,6 +5,12 @@ import type { CancellationToken, Diagnostic, ServerCapabilities } from 'vscode-l
 import type { ProjectSettings } from '@ai-ide/language-core';
 import type { ProviderStatusValue } from './provider-status.service';
 import type { LanguageProvider, ProviderContext } from './provider.types';
+import {
+  buildTaskSpecCompletionItems,
+  collectTaskSpecPaths,
+  getTaskSpecCompletionContext,
+  isTaskFilePath,
+} from './task-spec-completion';
 
 const esmImport = new Function('specifier', 'return import(specifier)') as (
   specifier: string,
@@ -373,7 +379,30 @@ export class MarkdownLanguageProvider implements LanguageProvider {
     // push-диагностика
   }
 
+  private async getTaskSpecCompletion(params: any): Promise<any | null> {
+    const uri = params?.textDocument?.uri;
+    const position = params?.position;
+    if (typeof uri !== 'string' || !position) return null;
+    let fsPath: string;
+    try {
+      fsPath = URI.parse(uri).fsPath;
+    } catch {
+      return null;
+    }
+    if (!isTaskFilePath(this.ctx.projectPath, fsPath)) return null;
+    const document = this.ctx.documents.get(uri);
+    if (!document) return null;
+    const context = getTaskSpecCompletionContext(document.getText(), position);
+    if (!context) return null;
+    const entries = await collectTaskSpecPaths(this.ctx.projectPath);
+    return { isIncomplete: false, items: buildTaskSpecCompletionItems(entries, context) };
+  }
+
   async request(method: string, params: any): Promise<any> {
+    if (method === 'textDocument/completion') {
+      const taskSpecCompletion = await this.getTaskSpecCompletion(params);
+      if (taskSpecCompletion) return taskSpecCompletion;
+    }
     if (!this.service) return null;
     if (method === 'workspace/symbol') {
       return (await this.service.getWorkspaceSymbols(String(params?.query ?? ''), NO_CANCEL)) ?? [];
