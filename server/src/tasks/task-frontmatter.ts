@@ -2,8 +2,28 @@
 
 export type TaskStatus = 'todo' | 'done';
 
+export const TASK_TYPES = [
+  'feat',
+  'fix',
+  'docs',
+  'chore',
+  'refactor',
+  'perf',
+  'test',
+  'style',
+  'build',
+  'ci',
+  'revert',
+] as const;
+
+export type TaskType = (typeof TASK_TYPES)[number];
+
+export const DEFAULT_TASK_TYPE: TaskType = 'chore';
+
 export interface TaskCreateInput {
   title?: string;
+  type?: string;
+  scope?: string | null;
   priority?: unknown;
   spec?: unknown;
   status?: TaskStatus;
@@ -13,10 +33,16 @@ export interface TaskCreateInput {
 export interface TaskUpdateInput {
   status?: TaskStatus;
   worktree?: boolean;
+  type?: string;
+  scope?: string | null;
 }
 
 export interface TaskFrontmatterData {
   title?: string;
+  /** Тип Conventional Commits; отсутствие в файле читается как `chore` в ProjectTask. */
+  type?: TaskType;
+  /** Область Conventional Commits (нормализованная строка) или null, если не задана. */
+  scope: string | null;
   priority?: number;
   createdAt?: string;
   spec: string[];
@@ -36,6 +62,32 @@ export const TASK_DIR_NAME = '.task-manager';
 export const TASK_STATUSES: TaskStatus[] = ['todo', 'done'];
 export const TASK_MAX_FILE_BYTES = 64 * 1024;
 export const TASK_MAX_COUNT = 5000;
+export const TASK_SCOPE_MAX_LENGTH = 40;
+
+/** Приводит тип задачи к допустимому Conventional Commits; неизвестный/пустой → `chore`. */
+export function normalizeTaskType(value: unknown): TaskType {
+  if (typeof value === 'string') {
+    const normalized = value.trim().toLowerCase();
+    if ((TASK_TYPES as readonly string[]).includes(normalized)) {
+      return normalized as TaskType;
+    }
+  }
+  return DEFAULT_TASK_TYPE;
+}
+
+/** Нормализует scope: нижний регистр, допустимые символы `[a-z0-9._-]`; пусто → null. */
+export function normalizeTaskScope(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  let normalized = value.trim().toLowerCase();
+  if (normalized.startsWith('(')) normalized = normalized.slice(1);
+  if (normalized.endsWith(')')) normalized = normalized.slice(0, -1);
+  normalized = normalized
+    .replace(/[^a-z0-9._-]+/g, '-')
+    .replace(/^[-._]+/, '')
+    .slice(0, TASK_SCOPE_MAX_LENGTH)
+    .replace(/[-._]+$/, '');
+  return normalized || null;
+}
 
 function normalizeLineEndings(value: string): string {
   return value.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
@@ -150,7 +202,7 @@ export function parseTaskFrontmatter(content: string): ParsedTaskFile {
   const normalized = normalizeLineEndings(content);
   const lines = normalized.split('\n');
   if (lines[0]?.trim() !== '---') {
-    return { data: { spec: [] }, body: normalized, hasFrontmatter: false };
+    return { data: { spec: [], scope: null }, body: normalized, hasFrontmatter: false };
   }
   let closingIndex = -1;
   for (let index = 1; index < lines.length; index += 1) {
@@ -160,7 +212,7 @@ export function parseTaskFrontmatter(content: string): ParsedTaskFile {
     }
   }
   if (closingIndex === -1) {
-    return { data: { spec: [] }, body: normalized, hasFrontmatter: false };
+    return { data: { spec: [], scope: null }, body: normalized, hasFrontmatter: false };
   }
 
   const raw: Record<string, unknown> = {};
@@ -207,6 +259,11 @@ export function parseTaskFrontmatter(content: string): ParsedTaskFile {
   const data: TaskFrontmatterData = {
     spec: normalizeSpecPaths(raw.spec),
     title: typeof raw.title === 'string' && raw.title.trim() ? raw.title.trim() : undefined,
+    type:
+      raw.type === undefined || raw.type === null || raw.type === ''
+        ? undefined
+        : normalizeTaskType(raw.type),
+    scope: normalizeTaskScope(raw.scope),
     priority: raw.priority === undefined || raw.priority === null ? undefined : normalizePriority(raw.priority),
     createdAt: isValidDate(raw.createdAt) ? raw.createdAt : undefined,
     source: typeof raw.source === 'string' && raw.source.trim() ? raw.source.trim() : undefined,
@@ -238,13 +295,21 @@ export function serializeNewTaskFile(input: {
   createdAt: string;
   spec: string[];
   worktree?: boolean;
+  type?: string;
+  scope?: string | null;
 }): string {
-  const lines = [
-    '---',
-    `title: ${formatYamlString(input.title)}`,
+  const lines = ['---', `title: ${formatYamlString(input.title)}`];
+  if (input.type !== undefined) {
+    lines.push(`type: ${normalizeTaskType(input.type)}`);
+  }
+  const scope = normalizeTaskScope(input.scope);
+  if (scope) {
+    lines.push(`scope: ${scope}`);
+  }
+  lines.push(
     `priority: ${normalizePriority(input.priority)}`,
     `createdAt: ${input.createdAt}`,
-  ];
+  );
   if (input.spec.length > 0) {
     lines.push('spec:');
     for (const specPath of input.spec) {
@@ -260,20 +325,27 @@ export function serializeNewTaskFile(input: {
   return lines.join('\n');
 }
 
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
 /**
- * Точечно меняет поле `worktree` во frontmatter файла задачи, сохраняя
- * остальные поля, тело и переводы строк. Если frontmatter отсутствует и
- * нужно включить флаг — добавляет минимальный frontmatter.
+ * Точечно меняет/удаляет поле frontmatter файла задачи, сохраняя остальные
+ * поля, тело и переводы строк. `value === null` удаляет поле. Если
+ * frontmatter отсутствует и нужно задать значение — добавляет минимальный.
  */
-export function setTaskWorktreeInContent(content: string, worktree: boolean): string {
+export function setTaskMetaFieldInContent(
+  content: string,
+  field: string,
+  value: string | null,
+): string {
   const eol = content.includes('\r\n') ? '\r\n' : '\n';
   const normalized = normalizeLineEndings(content);
   const lines = normalized.split('\n');
-  const value = worktree ? 'true' : 'false';
-  const fieldLine = `worktree: ${value}`;
+  const fieldLine = value === null ? null : `${field}: ${value}`;
 
   if (lines[0]?.trim() !== '---') {
-    if (!worktree) return content;
+    if (fieldLine === null) return content;
     return ['---', fieldLine, '---', '', normalized].join(eol);
   }
   let closingIndex = -1;
@@ -284,20 +356,44 @@ export function setTaskWorktreeInContent(content: string, worktree: boolean): st
     }
   }
   if (closingIndex === -1) {
-    if (!worktree) return content;
+    if (fieldLine === null) return content;
     return ['---', fieldLine, '---', '', normalized].join(eol);
   }
 
-  let replaced = false;
+  const fieldRe = new RegExp(`^${escapeRegExp(field)}\\s*:`);
+  let foundIndex = -1;
   for (let index = 1; index < closingIndex; index += 1) {
-    if (/^worktree\s*:/.test(lines[index])) {
-      lines[index] = fieldLine;
-      replaced = true;
+    if (fieldRe.test(lines[index])) {
+      foundIndex = index;
       break;
     }
   }
-  if (!replaced) {
+  if (foundIndex !== -1) {
+    if (fieldLine === null) {
+      lines.splice(foundIndex, 1);
+      return lines.join(eol);
+    }
+    if (lines[foundIndex] === fieldLine) return content;
+    lines[foundIndex] = fieldLine;
+    return lines.join(eol);
+  }
+  if (fieldLine !== null) {
     lines.splice(closingIndex, 0, fieldLine);
   }
   return lines.join(eol);
+}
+
+/**
+ * Точечно меняет поле `worktree` во frontmatter файла задачи, сохраняя
+ * остальные поля, тело и переводы строк. Если frontmatter отсутствует и
+ * нужно включить флаг — добавляет минимальный frontmatter.
+ */
+export function setTaskWorktreeInContent(content: string, worktree: boolean): string {
+  if (!worktree) {
+    const lines = normalizeLineEndings(content).split('\n');
+    const hasFrontmatter =
+      lines[0]?.trim() === '---' && lines.slice(1).some((line) => line.trim() === '---');
+    if (!hasFrontmatter) return content;
+  }
+  return setTaskMetaFieldInContent(content, 'worktree', worktree ? 'true' : 'false');
 }

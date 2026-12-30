@@ -1,8 +1,10 @@
-import type { ProjectTask } from '@/shared/types';
+import { TASK_TYPES, type ProjectTask, type TaskType } from '@/shared/types';
 import { normalizeSpecRelativePath } from '@/modules/spec/links';
 
 export interface ParsedTaskFrontmatter {
   title?: string;
+  type?: TaskType;
+  scope?: string | null;
   priority?: number;
   createdAt?: string;
   spec: string[];
@@ -10,6 +12,29 @@ export interface ParsedTaskFrontmatter {
   externalId?: string | null;
   externalUrl?: string | null;
   worktree?: boolean;
+}
+
+export function normalizeTaskTypeInput(value: unknown): TaskType {
+  if (typeof value === 'string') {
+    const normalized = value.trim().toLowerCase();
+    if ((TASK_TYPES as readonly string[]).includes(normalized)) {
+      return normalized as TaskType;
+    }
+  }
+  return 'chore';
+}
+
+export function normalizeTaskScopeInput(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  let normalized = value.trim().toLowerCase();
+  if (normalized.startsWith('(')) normalized = normalized.slice(1);
+  if (normalized.endsWith(')')) normalized = normalized.slice(0, -1);
+  normalized = normalized
+    .replace(/[^a-z0-9._-]+/g, '-')
+    .replace(/^[-._]+/, '')
+    .slice(0, 40)
+    .replace(/[-._]+$/, '');
+  return normalized || null;
 }
 
 function splitList(raw: string): string[] {
@@ -103,7 +128,7 @@ export function parseTaskFrontmatter(content: string): {
   const normalized = content.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
   const lines = normalized.split('\n');
   if (lines[0]?.trim() !== '---') {
-    return { data: { spec: [] }, body: normalized, hasFrontmatter: false };
+    return { data: { spec: [], scope: null }, body: normalized, hasFrontmatter: false };
   }
   let closingIndex = -1;
   for (let index = 1; index < lines.length; index += 1) {
@@ -113,7 +138,7 @@ export function parseTaskFrontmatter(content: string): {
     }
   }
   if (closingIndex === -1) {
-    return { data: { spec: [] }, body: normalized, hasFrontmatter: false };
+    return { data: { spec: [], scope: null }, body: normalized, hasFrontmatter: false };
   }
 
   const raw: Record<string, unknown> = {};
@@ -165,6 +190,11 @@ export function parseTaskFrontmatter(content: string): {
   return {
     data: {
       title: typeof raw.title === 'string' && raw.title.trim() ? raw.title.trim() : undefined,
+      type:
+        raw.type === undefined || raw.type === null || raw.type === ''
+          ? undefined
+          : normalizeTaskTypeInput(raw.type),
+      scope: normalizeTaskScopeInput(raw.scope),
       priority: clampPriority(raw.priority),
       createdAt,
       spec: normalizeSpecPathsInput(raw.spec),
@@ -191,6 +221,8 @@ export function applyTaskContentToMeta(task: ProjectTask, content: string): Proj
   return {
     ...task,
     title: parsed.data.title || task.id,
+    type: normalizeTaskTypeInput(parsed.data.type),
+    scope: normalizeTaskScopeInput(parsed.data.scope),
     priority: parsed.data.priority ?? 5,
     createdAt: parsed.data.createdAt ?? task.createdAt,
     spec: parsed.data.spec,
@@ -198,6 +230,7 @@ export function applyTaskContentToMeta(task: ProjectTask, content: string): Proj
     externalId: parsed.data.externalId ?? null,
     externalUrl: parsed.data.externalUrl ?? null,
     worktree: parsed.data.worktree === true,
+    hasBody: parsed.body.trim().length > 0,
   };
 }
 

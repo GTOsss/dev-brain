@@ -283,6 +283,8 @@ export interface SpecProjectSettings {
 
 export interface GitProjectSettings {
   commitViewMode?: 'tree' | 'flat';
+  /** Шаблон сообщения squash-коммита мержа worktree и авто-коммита его изменений. */
+  worktreeCommitMessageTemplate?: string;
   [key: string]: unknown;
 }
 

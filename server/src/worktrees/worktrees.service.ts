@@ -1,8 +1,12 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
 import { execFile } from 'child_process';
 import { existsSync, promises as fs } from 'fs';
+import type { Dirent } from 'fs';
 import * as path from 'path';
 import { HarnessPresetsService } from '../harness/harness-presets.service';
+import { cleanSessionTitle, resolveManualWorktreeTaskTitle } from '../sessions/session-title';
+import { normalizeTaskScope, normalizeTaskType } from '../tasks/task-frontmatter';
+import { safeBranchPart, slugifyWorktreePart } from './worktree-names';
 import type {
   SessionWorktree,
   WorktreeCreateInput,
@@ -23,10 +27,6 @@ const MAX_GIT_OUTPUT_BYTES = 16 * 1024 * 1024;
 
 function safeDirName(value: string): string {
   return value.replace(/[^a-zA-Z0-9._-]/g, '_') || 'default';
-}
-
-function safeBranchPart(value: string): string {
-  return value.replace(/[^a-zA-Z0-9._-]/g, '-').replace(/-+/g, '-').replace(/^-|-$/g, '');
 }
 
 function describeGitError(error: unknown): string {
@@ -143,9 +143,23 @@ export class WorktreesService {
       );
     }
 
-    const taskPart = input.taskId ? safeBranchPart(input.taskId) : 'session';
-    const sessionPart = safeBranchPart(input.sessionId.slice(0, 8));
-    const baseName = `dev-brain/${taskPart}-${sessionPart}`;
+    const isTaskWorktree = Boolean(input.taskId);
+    const sessionTitle = cleanSessionTitle(input.sessionTitle ?? '');
+    const taskTitle = isTaskWorktree
+      ? input.taskTitle?.trim() || (input.taskId as string)
+      : resolveManualWorktreeTaskTitle({
+          title: input.sessionTitle ?? '',
+          originText: input.originText ?? '',
+        });
+    const taskType = isTaskWorktree ? normalizeTaskType(input.taskType) : 'chore';
+    const taskScope = isTaskWorktree
+      ? normalizeTaskScope(input.taskScope)
+      : normalizeTaskScope(slugifyWorktreePart(input.projectName ?? '', 30));
+
+    const titleSlug =
+      slugifyWorktreePart(taskTitle, 40) || (isTaskWorktree ? 'task' : 'session');
+    const idPart = safeBranchPart(input.taskId ?? input.sessionId.slice(0, 8)) || 'session';
+    const baseName = `dev-brain/${titleSlug}-${idPart}`;
     let branch = baseName;
     for (let suffix = 2; suffix < 1000; suffix += 1) {
       const exists = await execGit(
@@ -178,16 +192,80 @@ export class WorktreesService {
     const workPath = prefix
       ? path.join(worktreeRoot, ...prefix.replace(/\/$/, '').split('/'))
       : worktreeRoot;
+    // Worktree создан от baseBranch и не видит незакоммиченных правок
+    // `.task-manager` в основной папке — синхронизируем файлы задач, чтобы
+    // агент в worktree работал с актуальным (причёсанным) описанием.
+    await this.syncTaskFiles(projectPath, workPath).catch(() => undefined);
     return {
       branch,
       path: workPath,
       baseBranch,
       baseCommit,
       taskId: input.taskId,
+      taskTitle,
+      taskType,
+      taskScope,
+      sessionTitle: sessionTitle || null,
       createdAt: new Date().toISOString(),
       mergedAt: null,
       missingAt: null,
     };
+  }
+
+  /** Зеркалирует `.task-manager/{todo,done}/*.md` основной папки в worktree. */
+  private async syncTaskFiles(sourceProjectPath: string, targetWorkPath: string): Promise<void> {
+    const sourceTaskRoot = path.join(sourceProjectPath, '.task-manager');
+    const targetTaskRoot = path.join(targetWorkPath, '.task-manager');
+    for (const status of ['todo', 'done']) {
+      const sourceDir = path.join(sourceTaskRoot, status);
+      const targetDir = path.join(targetTaskRoot, status);
+      let sourceEntries;
+      try {
+        sourceEntries = await fs.readdir(sourceDir, { withFileTypes: true });
+      } catch {
+        continue;
+      }
+      const sourceFiles = new Set(
+        sourceEntries
+          .filter(
+            (entry) =>
+              entry.isFile() &&
+              !entry.isSymbolicLink() &&
+              entry.name.toLowerCase().endsWith('.md'),
+          )
+          .map((entry) => entry.name),
+      );
+      let targetEntries: Dirent[] = [];
+      try {
+        targetEntries = await fs.readdir(targetDir, { withFileTypes: true });
+      } catch {
+        targetEntries = [];
+      }
+      for (const entry of targetEntries) {
+        if (
+          entry.isFile() &&
+          !entry.isSymbolicLink() &&
+          entry.name.toLowerCase().endsWith('.md') &&
+          !sourceFiles.has(entry.name)
+        ) {
+          await fs.rm(path.join(targetDir, entry.name), { force: true }).catch(() => undefined);
+        }
+      }
+      if (sourceFiles.size === 0) continue;
+      await fs.mkdir(targetDir, { recursive: true });
+      for (const name of sourceFiles) {
+        const sourceFile = path.join(sourceDir, name);
+        const targetFile = path.join(targetDir, name);
+        const [sourceContent, targetContent] = await Promise.all([
+          fs.readFile(sourceFile, 'utf8').catch(() => null),
+          fs.readFile(targetFile, 'utf8').catch(() => null),
+        ]);
+        if (sourceContent === null) continue;
+        if (sourceContent !== targetContent) {
+          await fs.writeFile(targetFile, sourceContent, 'utf8');
+        }
+      }
+    }
   }
 
   private async refExists(ref: string, cwd: string): Promise<boolean> {

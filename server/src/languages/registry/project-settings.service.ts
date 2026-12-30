@@ -63,6 +63,7 @@ const DEFAULT_SETTINGS: ProjectSettings = {
   },
   git: {
     commitViewMode: 'tree',
+    worktreeCommitMessageTemplate: '{{type}}({{scope}}): {{taskTitle}} ({{taskId}})',
   },
   files: {
     associations: {},

@@ -13,8 +13,11 @@ import {
   TASK_STATUSES,
   normalizePriority,
   normalizeSpecPaths,
+  normalizeTaskScope,
+  normalizeTaskType,
   parseTaskFrontmatter,
   serializeNewTaskFile,
+  setTaskMetaFieldInContent,
   setTaskWorktreeInContent,
   type TaskCreateInput,
   type TaskStatus,
@@ -70,6 +73,8 @@ function taskFromFile(
     path: `${TASK_DIR_NAME}/${status}/${fileName}`,
     title,
     status,
+    type: normalizeTaskType(parsed.data.type),
+    scope: normalizeTaskScope(parsed.data.scope),
     priority: parsed.data.priority ?? 5,
     spec: parsed.data.spec,
     createdAt: parseCreatedAt(parsed.data.createdAt, mtimeMs),
@@ -78,6 +83,7 @@ function taskFromFile(
     externalId: parsed.data.externalId ?? null,
     externalUrl: parsed.data.externalUrl ?? null,
     worktree: parsed.data.worktree === true,
+    hasBody: parsed.body.trim().length > 0,
   };
 }
 
@@ -233,6 +239,8 @@ export class LocalTaskProvider implements TaskProvider {
       createdAt,
       spec,
       worktree: input.worktree === true,
+      type: input.type,
+      scope: input.scope,
     });
     await fs.writeFile(filePath, content, { encoding: 'utf8', flag: 'wx' });
     const stat = await fs.stat(filePath);
@@ -275,9 +283,30 @@ export class LocalTaskProvider implements TaskProvider {
       currentStatus = changes.status;
     }
 
-    if (changes.worktree !== undefined && changes.worktree !== found.task.worktree) {
+    const writeWorktree =
+      changes.worktree !== undefined && changes.worktree !== found.task.worktree;
+    const writeType = changes.type !== undefined;
+    const writeScope = changes.scope !== undefined;
+    if (writeWorktree || writeType || writeScope) {
       const raw = await fs.readFile(currentPath, 'utf8');
-      const next = setTaskWorktreeInContent(raw, changes.worktree);
+      let next = raw;
+      if (writeWorktree && changes.worktree !== undefined) {
+        next = setTaskWorktreeInContent(next, changes.worktree);
+      }
+      if (writeType) {
+        next = setTaskMetaFieldInContent(
+          next,
+          'type',
+          normalizeTaskType(changes.type),
+        );
+      }
+      if (writeScope) {
+        next = setTaskMetaFieldInContent(
+          next,
+          'scope',
+          normalizeTaskScope(changes.scope),
+        );
+      }
       if (next !== raw) {
         await fs.writeFile(currentPath, next, 'utf8');
       }

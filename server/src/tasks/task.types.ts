@@ -1,6 +1,11 @@
-import type { TaskCreateInput, TaskStatus, TaskUpdateInput } from './task-frontmatter';
+import type {
+  TaskCreateInput,
+  TaskStatus,
+  TaskType,
+  TaskUpdateInput,
+} from './task-frontmatter';
 
-export type { TaskCreateInput, TaskStatus, TaskUpdateInput };
+export type { TaskCreateInput, TaskStatus, TaskType, TaskUpdateInput };
 
 export type TaskSource = 'local' | (string & {});
 
@@ -11,6 +16,10 @@ export interface ProjectTask {
   path: string;
   title: string;
   status: TaskStatus;
+  /** Тип Conventional Commits; отсутствие в файле → `chore`. */
+  type: TaskType;
+  /** Scope Conventional Commits (нормализованный) или null, если не задан. */
+  scope: string | null;
   /** Целая шкала 1–10, 10 — наивысший приоритет. */
   priority: number;
   /** Пути внутри `.spec/` (`<раздел>/<файл>.md` или `<раздел>`). */
@@ -24,6 +33,8 @@ export interface ProjectTask {
   externalUrl: string | null;
   /** Выполнять задачу в отдельной git-ветке через worktree AI-сессии. */
   worktree: boolean;
+  /** В теле файла задачи есть непустое описание (не черновик после Shift+Insert). */
+  hasBody: boolean;
 }
 
 export interface TaskProvider {

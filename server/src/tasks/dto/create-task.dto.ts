@@ -5,6 +5,16 @@ export class CreateTaskDto {
   @IsString()
   title?: string;
 
+  /** Тип Conventional Commits; нормализуется провайдером (неизвестный → chore). */
+  @IsOptional()
+  @IsString()
+  type?: string;
+
+  /** Scope Conventional Commits; нормализуется провайдером (пусто → не задан). */
+  @IsOptional()
+  @IsString()
+  scope?: string;
+
   /** Нормализуется провайдером (1–10, дефолт 5) — принимаем любое значение. */
   @IsOptional()
   @Allow()

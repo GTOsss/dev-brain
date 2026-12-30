@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import {
   Check,
   Clock,
@@ -8,7 +8,7 @@ import {
   Link2,
   Trash2,
 } from 'lucide-react';
-import type { ProjectTask } from '@/shared/types';
+import { TASK_TYPES, type ProjectTask, type TaskType } from '@/shared/types';
 import { formatSpecPath } from '@/shared/specPaths';
 import { useProjectsStore } from '@/modules/projects/store';
 import { useWorkspaceStore } from '@/modules/workspace/store';
@@ -25,11 +25,24 @@ export function TaskCardHeader({ task }: { task: ProjectTask }) {
   const loadSpec = useSpecStore((state) => state.load);
   const changeStatus = useTasksStore((state) => state.changeStatus);
   const setTaskWorktree = useTasksStore((state) => state.setTaskWorktree);
+  const updateTaskMeta = useTasksStore((state) => state.updateTaskMeta);
   const deleteTask = useTasksStore((state) => state.deleteTask);
+  const [scopeDraft, setScopeDraft] = useState(task.scope ?? '');
 
   useEffect(() => {
     if (activeProjectId) void loadSpec(activeProjectId);
   }, [activeProjectId, loadSpec]);
+
+  useEffect(() => {
+    setScopeDraft(task.scope ?? '');
+  }, [task.id, task.scope]);
+
+  const commitScope = () => {
+    const next = scopeDraft.trim();
+    const current = task.scope ?? '';
+    if (next === current) return;
+    void updateTaskMeta(task.id, { scope: next || null }).catch(() => undefined);
+  };
 
   const done = task.status === 'done';
   const hasExternalLink = Boolean(task.externalUrl);
@@ -82,6 +95,45 @@ export function TaskCardHeader({ task }: { task: ProjectTask }) {
           )}`}
         >
           Приоритет {task.priority}
+        </span>
+        <span className="inline-flex shrink-0 items-center gap-1">
+          <select
+            data-task-type={task.type}
+            value={task.type}
+            title="Тип коммита (Conventional Commits)"
+            aria-label="Тип задачи (Conventional Commits)"
+            onChange={(event) => {
+              void updateTaskMeta(task.id, {
+                type: event.target.value as TaskType,
+              }).catch(() => undefined);
+            }}
+            className="rounded border border-slate-700 bg-[#1e1f22] px-1.5 py-0.5 text-[11px] text-slate-200 outline-none focus:border-blue-500"
+          >
+            {TASK_TYPES.map((type) => (
+              <option key={type} value={type}>
+                {type}
+              </option>
+            ))}
+          </select>
+          <input
+            data-task-scope={task.scope ?? ''}
+            value={scopeDraft}
+            placeholder="scope"
+            title="Scope коммита (Conventional Commits): worktree, git, tasks, ui…"
+            aria-label="Scope задачи (Conventional Commits)"
+            spellCheck={false}
+            onChange={(event) => setScopeDraft(event.target.value)}
+            onBlur={commitScope}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter') {
+                event.currentTarget.blur();
+              } else if (event.key === 'Escape') {
+                setScopeDraft(task.scope ?? '');
+                event.currentTarget.blur();
+              }
+            }}
+            className="w-24 rounded border border-slate-700 bg-[#1e1f22] px-1.5 py-0.5 font-mono text-[11px] text-slate-200 outline-none placeholder:text-slate-600 focus:border-blue-500"
+          />
         </span>
         <span className="shrink-0 rounded border border-slate-700 bg-[#1e1f22] px-1.5 py-0.5 text-[11px] text-slate-300">
           {done ? 'Done' : 'Todo'}

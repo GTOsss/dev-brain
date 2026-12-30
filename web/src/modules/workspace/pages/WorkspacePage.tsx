@@ -476,8 +476,10 @@ export function WorkspacePage() {
               }
               title={
                 activeSessionPresentation.worktreeOrigin === 'task'
-                  ? `Режим отдельной ветки включён задачей ${activeSession.worktree.taskId}: у задачи в файле стоит флаг «Отдельная ветка» (worktree: true).`
-                  : 'Режим отдельной ветки включён вручную кнопкой «Ветка» в композере.'
+                  ? `Отдельную ветку включила задача «${
+                      activeSession.worktree.taskTitle || activeSession.worktree.taskId
+                    }» (${activeSession.worktree.taskId}): у задачи в файле стоит флаг «Отдельная ветка» (worktree: true).`
+                  : 'Отдельная ветка включена вручную кнопкой «Ветка» в композере.'
               }
               className={`flex shrink-0 items-center gap-1 rounded-md border px-2 py-1 text-[11px] ${
                 activeSessionPresentation.worktreeOrigin === 'task'
@@ -487,15 +489,11 @@ export function WorkspacePage() {
             >
               <GitBranch size={11} className="shrink-0" />
               {activeSessionPresentation.worktreeOrigin === 'task' ? (
-                <span className="whitespace-nowrap">
-                  Задача{' '}
-                  <span className="font-mono">{activeSession.worktree.taskId}</span>{' '}
-                  включила отдельную ветку
+                <span className="max-w-[180px] truncate">
+                  {activeSession.worktree.taskTitle || activeSession.worktree.taskId}
                 </span>
               ) : (
-                <span className="whitespace-nowrap">
-                  Отдельная ветка включена вручную
-                </span>
+                <span className="whitespace-nowrap">Вручную</span>
               )}
             </span>
           )}

@@ -10,6 +10,7 @@ import { HarnessModule } from '../harness/harness.module';
 import { OpencodeModule } from '../opencode/opencode.module';
 import { ActionCommentsModule } from '../action-comments/action-comments.module';
 import { TasksModule } from '../tasks/tasks.module';
+import { LanguagesModule } from '../languages/languages.module';
 import { WorktreesModule } from '../worktrees/worktrees.module';
 import { WorktreesController } from '../worktrees/worktrees.controller';
 import { SessionsController } from './sessions.controller';
@@ -24,6 +25,7 @@ import { SessionsGateway } from './sessions.gateway';
     OpencodeModule,
     ActionCommentsModule,
     TasksModule,
+    LanguagesModule,
     WorktreesModule,
   ],
   controllers: [SessionsController, WorktreesController],

@@ -13,6 +13,8 @@ import { createHash, randomUUID } from 'crypto';
 import { Server, Socket } from 'socket.io';
 import { SessionsService } from './sessions.service';
 import { buildSessionOrigin } from './session-origin';
+import { buildFallbackSessionTitle } from './session-title';
+import type { ProjectTask } from '../tasks/task.types';
 import { HarnessRunnerService } from '../opencode/harness-runner.service';
 import { OpencodeService } from '../opencode/opencode.service';
 import { HarnessPresetsService } from '../harness/harness-presets.service';
@@ -165,40 +167,8 @@ function buildFormAnswers(form: OpencodeForm, answer: OpencodeFormAnswer): Messa
   };
 }
 
-const SPEC_TOKEN_RE =
-  /\/\.spec\/(?:[^\s]*?\.md|[^\s]+)|\/\.task-manager\/[^\s]+?\.md/g;
-
-/** Читаемое имя файла/раздела спецификации из пути `.spec/` для заголовка-заглушки. */
-function formatSpecTitleName(relativePath: string): string {
-  const segments = relativePath.split('/').filter(Boolean);
-  const last = segments[segments.length - 1] ?? relativePath;
-  return (
-    last
-      .replace(/\.md$/i, '')
-      .replace(/^\s*\d+(?:[._-]\d+)*[._\s-]+/, '')
-      .replace(/[-_]+/g, ' ')
-      .replace(/\s+/g, ' ')
-      .trim() || relativePath
-  );
-}
-
-/** Заголовок-заглушка из первого сообщения: без сырых токенов `/.spec/...` и `/.task-manager/...`. */
-function buildFallbackSessionTitle(content: string): string {
-  const readable = content
-    .replace(SPEC_TOKEN_RE, (token) => {
-      if (token.startsWith('/.task-manager/')) {
-        const relativePath = token.replace(/^\/+/, '');
-        const segments = relativePath.split('/').filter(Boolean);
-        const fileName = segments[segments.length - 1] ?? relativePath;
-        const id = fileName.replace(/\.md$/i, '');
-        return `задача ${id}`;
-      }
-      return formatSpecTitleName(token.replace(/^\/\.spec\//, ''));
-    })
-    .replace(/\s+/g, ' ')
-    .trim();
-  if (!readable) return '';
-  return readable.length > 50 ? `${readable.slice(0, 50)}…` : readable;
+function isTaskReadyForWorktree(task: ProjectTask): boolean {
+  return Boolean(task.worktree && task.scope && task.hasBody);
 }
 
 function formatFormAnswersText(formAnswers: MessageFormAnswers): string {
@@ -263,12 +233,16 @@ export class SessionsGateway implements OnGatewayConnection, OnModuleInit {
     });
   }
 
-  /** Задача из первого сообщения, для которой включён режим отдельной ветки. */
+  /**
+   * Задача из сообщений сессии, для которой включён режим отдельной ветки и
+   * которая уже причёсана (заполнены scope и описание); черновик после
+   * Shift+Insert сначала причёсывается в основной папке.
+   */
   private async findWorktreeTask(
     ownerId: string,
     projectId: string,
     taskTokens: string[],
-  ): Promise<{ id: string } | null> {
+  ): Promise<ProjectTask | null> {
     const ids = taskTokens
       .map((token) => /\/([^/]+)\.md$/i.exec(token)?.[1] ?? null)
       .filter((id): id is string => Boolean(id));
@@ -277,7 +251,7 @@ export class SessionsGateway implements OnGatewayConnection, OnModuleInit {
       const { tasks } = await this.tasks.list(ownerId, projectId);
       for (const id of ids) {
         const task = tasks.find((item) => item.id === id);
-        if (task?.worktree) return { id: task.id };
+        if (task && isTaskReadyForWorktree(task)) return task;
       }
     } catch (error) {
       this.logger.warn(
@@ -658,10 +632,12 @@ export class SessionsGateway implements OnGatewayConnection, OnModuleInit {
       const origin = isFirstUserMessage ? buildSessionOrigin(content) : null;
       if (origin) {
         await this.sessions.setSessionOrigin(sessionId, origin).catch(() => undefined);
+        session.origin = origin;
         const title = buildFallbackSessionTitle(content);
         const savedTitle = title
           ? await this.sessions.touchTitle(sessionId, title)
           : session.title;
+        session.title = savedTitle;
         this.server
           .to(room)
           .emit('session:updated', {
@@ -672,9 +648,13 @@ export class SessionsGateway implements OnGatewayConnection, OnModuleInit {
       }
 
       try {
-        // Отдельная ветка: если первое сообщение ссылается на задачу с
+        // Отдельная ветка: если сообщение ссылается на задачу с
         // `worktree: true`, сессия выполняется в своём git-worktree; дальше
         // все прогоны сессии идут в том же каталоге до вмерживания ветки.
+        // Токены задач берём и из сохранённого origin: непричёсанная задача
+        // сначала обрабатывается в основной папке, а worktree создаётся на
+        // следующем сообщении, когда метаданные уже заполнены.
+        const originTasks = origin?.tasks ?? session.origin?.tasks ?? [];
         let runProjectPath = project.path;
         const activeWorktree =
           session.worktree && !session.worktree.mergedAt && !session.worktree.missingAt
@@ -687,11 +667,11 @@ export class SessionsGateway implements OnGatewayConnection, OnModuleInit {
             );
           }
           runProjectPath = activeWorktree.path;
-        } else if (!session.worktree && origin) {
+        } else if (!session.worktree && originTasks.length > 0) {
           const worktreeTask = await this.findWorktreeTask(
             user.id,
             project.id,
-            origin.tasks,
+            originTasks,
           );
           if (worktreeTask) {
             const worktree = await this.worktrees.createForSession({
@@ -699,6 +679,11 @@ export class SessionsGateway implements OnGatewayConnection, OnModuleInit {
               projectId: project.id,
               projectPath: project.path,
               taskId: worktreeTask.id,
+              taskTitle: worktreeTask.title,
+              taskType: worktreeTask.type,
+              taskScope: worktreeTask.scope,
+              sessionTitle: session.title,
+              projectName: project.name,
             });
             await this.sessions.setSessionWorktree(sessionId, worktree);
             session.worktree = worktree;

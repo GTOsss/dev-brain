@@ -26,9 +26,15 @@
 - Поле `worktree` хранится в `ProjectTask` и в frontmatter задачи (`worktree: true` /
   `worktree: false`; отсутствие = `false`). В списке и дереве задач задача с флагом
   помечается иконкой ветки (в компактном дереве — подписью «отдельная ветка»).
-- Флаг означает: сессия, первое сообщение которой ссылается на эту задачу
+- Флаг означает: сессия, сообщение которой ссылается на эту задачу
   (`/.task-manager/...`), должна выполняться в отдельной ветке, а не в рабочей копии
   основной ветки.
+- Автосоздание worktree выполняется только для **причёсанной** задачи: заполнены `type` и
+  `scope` в frontmatter (см. `10-1`) и в теле есть непустое описание. Черновик после
+  `Shift+Insert` (пустое тело, нет `type`/`scope`) сначала выполняется в основной папке и
+  только обогащает файл задачи; worktree создаётся на следующем сообщении/прогоне, когда
+  метаданные заполнены (проверяется сохранённый `session.origin.tasks`, а не только первое
+  сообщение).
 - Пользователь может включить отдельную ветку самостоятельно для любой сессии (в том числе
   без задачи) — тумблером «Ветка» в композере (см. ниже). Источник режима хранится в самом
   `SessionWorktree`: `taskId` заполнен, если ветку создала задача, и `null`, если ветка
@@ -40,9 +46,12 @@
   **«Ветка»** (`role="switch"`, `aria-label="Отдельная ветка (worktree)"`,
   `data-session-worktree-toggle="off|active|merged|missing"`). Пока у сессии нет worktree,
   он выключен и активен: клик вызывает `POST /api/sessions/:id/worktree`, сервер сразу
-  создаёт отдельную ветку с `taskId: null` (`dev-brain/session-<sessionId[0..8]>`), сохраняет
-  её в `sessions.worktree` и рассылает `session:updated`; тумблер становится фиолетовым
-  включённым и блокируется. Пока идёт создание, показывается `Loader2`.
+  создаёт отдельную ветку с `taskId: null` по заголовку сессии
+  (`dev-brain/<slug-заголовка>-<sessionId[0..8]>`), сохраняет снимок метаданных
+  (`taskType: 'chore'`, `taskScope` = slug имени проекта, `taskTitle` = очищенный заголовок
+  сессии или читаемый текст первого сообщения, `sessionTitle`) в `sessions.worktree` и
+  рассылает `session:updated`; тумблер становится фиолетовым включённым и блокируется.
+  Пока идёт создание, показывается `Loader2`.
 - Если worktree у сессии уже есть (активен, вмержен или потерян), тумблер заблокирован:
   активный — включён (фиолетовый), вмерженный/потерянный — выключен и приглушён. В одной
   сессии повторное создание ветки не поддерживается.
@@ -53,26 +62,36 @@
   ветка уже использовалась) возвращается как `400` и показывается в `error` сессии.
 - После ручного создания первое и последующие сообщения сессии выполняются в
   `session.worktree.path` — той же веткой `onSend` пользуется и для задач.
-- В тулбаре активной сессии (`WorkspacePage`) виден бейдж-источник
-  `data-session-worktree-origin="task|manual"`: «Задача `<taskId>` включила отдельную ветку»
-  или «Отдельная ветка включена вручную»; подсказка объясняет, что режим включён флагом
-  «Отдельная ветка» задачи или кнопкой «Ветка» в композере.
+- В тулбаре активной сессии (`WorkspacePage`) виден компактный бейдж-источник
+  `data-session-worktree-origin="task|manual"`: иконка `GitBranch` и название/taskId задачи
+  (или «Вручную»); подробности (флаг «Отдельная ветка» задачи / ручное включение кнопкой
+  «Ветка») — в `title`-подсказке.
 
 ### Создание отдельной ветки (worktree) для сессии
 
-- При первом пользовательском сообщении в сессии `SessionsGateway.onSend` разбирает
-  `origin.tasks` (уникальные токены `/.task-manager/...` из первого сообщения), через
-  `TasksService.list` находит задачу и проверяет её `worktree: true`.
-- Если флаг включён, сервер до запуска harness вызывает
+- `SessionsGateway.onSend` берёт токены задач из `origin.tasks` первого сообщения либо из
+  сохранённого `session.origin.tasks` (для последующих сообщений — чтобы worktree создался
+  после причёсывания задачи), через `TasksService.list` находит задачу с `worktree: true` и
+  проверяет её готовность: заполнен `scope` и есть непустое тело. Непричёсанная задача
+  worktree не создаёт — прогон идёт в основной папке.
+- Если задача готова, сервер до запуска harness вызывает
   `WorktreesService.createForSession`:
   - определяет корень Git-репозитория, префикс папки проекта в репозитории и текущую ветку;
-  - создаёт ветку `dev-brain/<taskId|session>-<первые 8 символов sessionId>` от текущей
-    ветки (`git worktree add -b <branch> <worktreeDir> <baseBranch>`);
+  - формирует снимок метаданных: `taskId`, `taskTitle`, `taskType`, `taskScope`,
+    `sessionTitle` (очищенный от токенов-чипов заголовок сессии);
+  - создаёт ветку по шаблону `dev-brain/<slug-задачи>-<taskId>` от текущей ветки
+    (`git worktree add -b <branch> <worktreeDir> <baseBranch>`); slug — безопасная
+    транслитерация названия задачи с очисткой недопустимых для git символов, при коллизии
+    имени добавляется суффикс `-2`, `-3`, …; для ручного worktree суффикс —
+    `<sessionId[0..8]>`;
   - размещает worktree вне проекта в
     `<DATA_DIR>/worktrees/<projectId>/<sessionId>`;
+  - синхронизирует в worktree актуальные `.task-manager/{todo,done}/*.md` из основной папки
+    (worktree создан от `baseBranch` и не видит незакоммиченных правок задач);
   - возвращает `SessionWorktree`: `branch`, `path` (рабочий каталог проекта внутри
     worktree с учётом префикса подпапки), `baseBranch`, `baseCommit` (HEAD основной
-    ветки на момент создания), `taskId`, `createdAt`, `mergedAt: null`, `missingAt: null`.
+    ветки на момент создания), `taskId`, `taskTitle`, `taskType`, `taskScope`,
+    `sessionTitle`, `createdAt`, `mergedAt: null`, `missingAt: null`.
 - Результат сохраняется в `sessions.worktree` (jsonb) через
   `SessionsService.setSessionWorktree`, владельцу рассылается
   `session:updated { sessionId, worktree }`.
@@ -94,8 +113,9 @@
   - получает фиолетовую точку-классификатор (`kind: 'worktree'`,
     `data-session-dot="worktree"`);
   - под заголовком/чипами показывает строку с иконкой ветки, именем ветки, меткой
-    `· не вмержена` (`data-session-worktree="active"`) и источником режима
-    `· от задачи` или `· вручную` (`data-session-worktree-origin="task|manual"`);
+    `· не вмержена` (`data-session-worktree="active"`) и компактным источником режима
+    (`data-session-worktree-origin="task|manual"`: `· <название/taskId задачи>` или
+    `· вручную`, подробности в `title`);
   - в preview-тултипе (`SessionPreview`) показывает секцию «Отдельная ветка (worktree)»:
     ветка, статус, «Включена задачей `<taskId>` (флаг «Отдельная ветка»)» или «Включена
     вручную пользователем в композере», основная ветка.
@@ -111,9 +131,9 @@
 
 - В тулбаре активной AI-сессии (`WorkspacePage`) при активной ветке worktree показывается
   кнопка `<branch> · Вмержить (squash)`; после вмерживания — приглушённый бейдж
-  `<branch> · вмержена`. Рядом всегда виден бейдж-источник
-  (`data-session-worktree-origin="task|manual"`): «Задача `<taskId>` включила отдельную
-  ветку» или «Отдельная ветка включена вручную».
+  `<branch> · вмержена`. Рядом всегда виден компактный бейдж-источник
+  (`data-session-worktree-origin="task|manual"`): иконка `GitBranch` + название/taskId задачи
+  (для ручного — «Вручную»), подробности в `title`.
 - Клик с подтверждением вызывает `POST /api/sessions/:id/worktree/merge`
   (`mergeWorktree` в сторе сессий). Кнопка недоступна во время активного прогона
   (`pending`) или операции merge.
@@ -121,15 +141,18 @@
   1. если у сессии уже стоит `mergedAt`, это идемпотентный успех: возвращает
      `{ merge: { merged: true, branch, alreadyMerged: true, ... } }` без изменений;
   2. проверяет, что сессия не выполняется (`session_runs` без завершения);
-  3. `WorktreesService.merge`: проверяет наличие ветки; если в worktree есть
+  3. `SessionsService.mergeWorktree` собирает сообщение коммита по шаблону
+     `git.worktreeCommitMessageTemplate` из `.dev-brain/settings.json` (по умолчанию
+     `{{type}}({{scope}}): {{taskTitle}} ({{taskId}})`) и снимку метаданных worktree;
+     `WorktreesService.merge`: проверяет наличие ветки; если в worktree есть
      незакоммиченные изменения (`git status --porcelain`), делает `git add -A` и
-     `git commit -m "Dev Brain: сессия «<title>»"`;
+     `git commit -m <commitMessage>`;
   4. считает коммиты ветки, не содержащиеся в `baseBranch` (`git rev-list --count
      refs/heads/<branch> ^refs/heads/<baseBranch>`): если 0 — ветка уже вмержена,
      возвращает `alreadyMerged: true` без squash; иначе проверяет, что основная папка на
      `baseBranch` (иначе просит переключиться) и чиста от незакоммиченных отслеживаемых
      изменений, затем выполняет `git merge --squash <branch>` и один коммит
-     `git commit -m "Dev Brain: сессия «<title>»"` (плоская история: один squash-коммит
+     `git commit -m <commitMessage>` (плоская история: один squash-коммит
      на сессию, без merge-коммитов). Если после squash нет изменений — `alreadyMerged:
      true`. При конфликте/ошибке основная папка возвращается к `HEAD` (`reset --hard`,
      перед squash она была чиста), worktree/ветка сохраняются, возвращается текст ошибки;
@@ -178,40 +201,45 @@
 
 | Файл | Роль |
 | --- | --- |
-| `server/src/worktrees/worktrees.service.ts` | Создание worktree/ветки (`createForSession`), сверка с git (`inspect`), идемпотентный squash-мерж с авто-коммитом (`merge`), очистка (`cleanup`), вызовы `git` |
-| `server/src/worktrees/worktree.types.ts` | `SessionWorktree` (`baseCommit`, `missingAt`), `WorktreeCreateInput`, `WorktreeMergeInput`, `WorktreeMergeResult` (`alreadyMerged`), `WorktreeInspection` |
+| `server/src/worktrees/worktrees.service.ts` | Создание worktree/ветки (`createForSession`: снимок метаданных задачи, slug-имя ветки, синхронизация `.task-manager`), сверка с git (`inspect`), идемпотентный squash-мерж с авто-коммитом (`merge`), очистка (`cleanup`), вызовы `git` |
+| `server/src/worktrees/worktree.types.ts` | `SessionWorktree` (`baseCommit`, `missingAt`, `taskTitle`/`taskType`/`taskScope`/`sessionTitle`), `WorktreeCreateInput`, `WorktreeMergeInput`, `WorktreeMergeResult` (`alreadyMerged`), `WorktreeInspection` |
+| `server/src/worktrees/worktree-names.ts` | Транслитерация кириллицы, slug для ветки/scope (`slugifyWorktreePart`), безопасная часть ветки (`safeBranchPart`) |
+| `server/src/worktrees/worktree-commit-message.ts` | Дефолтный шаблон сообщения мержа, подстановки `{{type}}`/`{{scope}}`/`{{taskTitle}}`/`{{taskId}}`/`{{sessionTitle}}`/`{{branch}}`, очистка пустых скобок |
 | `server/src/worktrees/dev-brain-cli.ts` | CLI `dev-brain worktree merge` для harness-агента: разбор аргументов, `POST /api/worktrees/merge` |
 | `server/src/worktrees/worktrees.controller.ts`, `dto/merge-worktree.dto.ts` | `POST /api/worktrees/merge` (`MergeWorktreeDto`: `sessionId`/`branch`/`cwd`) + broadcast `session:updated` |
 | `server/src/worktrees/worktrees.module.ts` | Модуль `WorktreesModule` (импортирует `HarnessModule`, экспортирует `WorktreesService`) |
 | `server/src/entities/session.entity.ts` | Колонка `sessions.worktree` (jsonb `SessionWorktree \| null`) |
-| `server/src/sessions/sessions.gateway.ts` | В `onSend`: `findWorktreeTask`, создание worktree на первом сообщении, выбор `runProjectPath`, `notifySessionWorktree`, выпуск `cliToken`/`cliApiUrl` для harness; fallback path в `recoverOrFailRun` |
-| `server/src/sessions/sessions.service.ts` | `setSessionWorktree`, `enableWorktree` (ручное создание worktree с `taskId: null`, проверки активного прогона и уже использованной ветки), `mergeWorktree` (проверки, идемпотентность, вызов `WorktreesService.merge`/`cleanup`, сохранение `mergedAt`), `mergeWorktreeByLocation`, `reconcileWorktrees` |
+| `server/src/sessions/sessions.gateway.ts` | В `onSend`: `findWorktreeTask` (только причёсанные задачи с `scope` и телом), создание worktree по `origin.tasks`/сохранённому `session.origin.tasks`, выбор `runProjectPath`, `notifySessionWorktree`, выпуск `cliToken`/`cliApiUrl` для harness; fallback path в `recoverOrFailRun` |
+| `server/src/sessions/sessions.service.ts` | `setSessionWorktree`, `enableWorktree` (ручное создание worktree с `taskId: null`, снимок метаданных, проверки активного прогона и уже использованной ветки), `mergeWorktree` (проверки, идемпотентность, сообщение по шаблону настроек, вызов `WorktreesService.merge`/`cleanup`, сохранение `mergedAt`), `mergeWorktreeByLocation`, `reconcileWorktrees` |
+| `server/src/sessions/session-title.ts` | Очистка заголовков сессий от токенов `/.spec/...` и `/.task-manager/...`, заголовок-заглушка, `taskTitle` ручного worktree |
 | `server/src/sessions/sessions.controller.ts` | `POST /api/sessions/:id/worktree` (ручное включение) и `POST /api/sessions/:id/worktree/merge` + broadcast `session:updated`; в `GET /sessions` — сверка worktree и рассылка обновлений |
 | `server/src/sessions/sessions.module.ts` | Импорт `TasksModule` и `WorktreesModule`, регистрация `WorktreesController` |
 | `server/src/opencode/opencode.service.ts` | `prepareEnvironment`: генерация PATH-обёрток `dev-brain`/`dev-brain.cmd` в `<DATA_DIR>/opencode/bin`; `run`: проброс `DEV_BRAIN_API_URL`/`DEV_BRAIN_TOKEN`/`DEV_BRAIN_SESSION_ID` |
 | `server/src/opencode/opencode.types.ts` | `OpencodeRunOptions.appSessionId`/`cliApiUrl`/`cliToken` |
 | `server/src/opencode/harness-runner.service.ts`, `harness-worker.ts` | Передают CLI-токен и URL API в окружение detached-воркера и в `opencode.run` |
-| `server/src/tasks/task-frontmatter.ts` | Разбор/сериализация `worktree`, `setTaskWorktreeInContent`, `TaskUpdateInput` |
-| `server/src/tasks/local-task.provider.ts` | `update` задачи: смена статуса и/или точечная правка `worktree` в frontmatter |
-| `server/src/tasks/task.types.ts` | `ProjectTask.worktree`, `TaskProvider.update` |
-| `server/src/tasks/dto/create-task.dto.ts`, `dto/update-task.dto.ts` | Валидация `worktree?: boolean` (и опционального `status` в update) |
-| `server/src/tasks/tasks.controller.ts`, `tasks.service.ts` | Проброс `PATCH /projects/:id/tasks/:taskId` в `TasksService.update` |
+| `server/src/tasks/task-frontmatter.ts` | Разбор/сериализация `worktree`, `type`, `scope`; `normalizeTaskType`/`normalizeTaskScope`, `setTaskWorktreeInContent`, `setTaskMetaFieldInContent`, `TaskUpdateInput` |
+| `server/src/tasks/local-task.provider.ts` | `update` задачи: смена статуса и/или точечная правка `worktree`/`type`/`scope` в frontmatter |
+| `server/src/tasks/task.types.ts` | `ProjectTask.worktree`/`type`/`scope`/`hasBody`, `TaskProvider.update` |
+| `server/src/tasks/dto/create-task.dto.ts`, `dto/update-task.dto.ts` | Валидация `worktree?: boolean`, `type?: string`, `scope?: string` (и опционального `status` в update) |
+| `server/src/tasks/tasks.controller.ts`, `tasks.service.ts` | Проброс `PATCH /projects/:id/tasks/:taskId` в `TasksService.update` (включая `type`/`scope`) |
+| `server/src/languages/registry/project-settings.service.ts` | Дефолт `git.worktreeCommitMessageTemplate` в эффективных настройках `.dev-brain/settings.json` |
+| `packages/language-core/src/index.cjs` | Схема настроек: `git.worktreeCommitMessageTemplate` (строка 1–500 символов) |
 
 ### Клиент
 
 | Файл | Роль |
 | --- | --- |
-| `web/src/shared/types.ts` | `ProjectTask.worktree`, `SessionWorktree` (`baseCommit`, `missingAt`), `SessionWorktreeMergeResult` (`alreadyMerged`), `Session.worktree` |
-| `web/src/modules/tasks/taskMeta.ts` | Клиентский разбор `worktree` из frontmatter, `applyTaskContentToMeta` |
-| `web/src/modules/tasks/store.ts` | `setTaskWorktree`: сохранение буфера, `PATCH`, перечитывание модели из диска, обновление стора |
-| `web/src/modules/tasks/components/TaskCardHeader.tsx` | Чекбокс «Отдельная ветка» (`data-task-worktree`) |
+| `web/src/shared/types.ts` | `ProjectTask.worktree`/`type`/`scope`/`hasBody`, `SessionWorktree` (`baseCommit`, `missingAt`, `taskTitle`/`taskType`/`taskScope`/`sessionTitle`), `SessionWorktreeMergeResult` (`alreadyMerged`), `Session.worktree` |
+| `web/src/modules/tasks/taskMeta.ts` | Клиентский разбор `worktree`/`type`/`scope` из frontmatter, `applyTaskContentToMeta` |
+| `web/src/modules/tasks/store.ts` | `setTaskWorktree`/`updateTaskMeta`: сохранение буфера, `PATCH`, перечитывание модели из диска, обновление стора |
+| `web/src/modules/tasks/components/TaskCardHeader.tsx` | Чекбокс «Отдельная ветка» (`data-task-worktree`), выбор `type` и поле `scope` (`data-task-type`/`data-task-scope`) |
 | `web/src/modules/tasks/components/SpecTaskTree.tsx` | Иконка/подпись отдельной ветки у задачи с `worktree: true` |
 | `web/src/modules/sessions/sessionPresentation.ts` | `SessionDotKind` с `worktree`, `getSessionWorktreeOrigin`, `describeSession`: `worktree`/`worktreeOrigin`/`worktreeActive`/`worktreeMerged`/`worktreeMissing`, точка `worktree` (фиолетовая/розовая) |
 | `web/src/modules/sessions/components/AiSessionsPanel.tsx` | Строка ветки/статуса в списке (`data-session-worktree`: `active`/`missing`/`merged`, `data-session-worktree-origin`: `task`/`manual`) |
 | `web/src/modules/sessions/components/SessionPreview.tsx` | Секция «Отдельная ветка (worktree)» в preview (включая «ветка потеряна» и источник включения) |
 | `web/src/modules/sessions/components/SessionComposer.tsx` | Тумблер ручного включения отдельной ветки «Ветка» (`data-session-worktree-toggle`: `off`/`active`/`merged`/`missing`) |
 | `web/src/modules/sessions/store.ts` | Обработка `session:updated.worktree`, состояния `enablingWorktree`/`mergingWorktree`, действия `enableWorktree`/`mergeWorktree` |
-| `web/src/modules/workspace/pages/WorkspacePage.tsx` | Бейдж-источник worktree (`data-session-worktree-origin`), кнопка «Вмержить»/бейджи «вмержена» и «ветка потеряна» в тулбаре, передача worktree-пропсов в `SessionComposer` |
+| `web/src/modules/workspace/pages/WorkspacePage.tsx` | Компактный бейдж-источник worktree (`data-session-worktree-origin`: иконка + название/taskId задачи или «Вручную», подробности в `title`), кнопка «Вмержить»/бейджи «вмержена» и «ветка потеряна» в тулбаре, передача worktree-пропсов в `SessionComposer` |
 
 ## Контракты
 
@@ -225,25 +253,50 @@ interface SessionWorktree {
   baseBranch: string | null;  // ветка, от которой создан worktree
   baseCommit?: string | null; // HEAD основной ветки на момент создания
   taskId: string | null;      // задача, чей флаг worktree включил режим; null — включён вручную
+  taskTitle?: string | null;  // снимок названия задачи (или ручного worktree) на момент создания
+  taskType?: TaskType | null; // feat|fix|docs|chore|refactor|perf|test|style|build|ci|revert
+  taskScope?: string | null;  // scope Conventional Commits (slug проекта для ручного worktree)
+  sessionTitle?: string | null; // очищенный заголовок сессии (без токенов-чипов)
   createdAt: string;          // ISO
   mergedAt: string | null;    // ISO после вмерживания
   missingAt?: string | null;  // ISO, когда сверка не нашла ветку/worktree без мержа
 }
 
 // .task-manager/todo|done/<id>.md (frontmatter) и ProjectTask
-worktree: boolean; // по умолчанию false; в YAML: worktree: true|false
+worktree: boolean;   // по умолчанию false; в YAML: worktree: true|false
+type: TaskType;      // по умолчанию/для старых задач chore
+scope: string | null; // допустимые символы [a-z0-9._-]; отсутствие → null, скобки в шаблоне не выводятся
 ```
+
+Настройка шаблона сообщения мержа в `.dev-brain/settings.json`:
+
+```json
+{
+  "git": {
+    "worktreeCommitMessageTemplate": "{{type}}({{scope}}): {{taskTitle}} ({{taskId}})"
+  }
+}
+```
+
+Дефолт `{{type}}({{scope}}): {{taskTitle}} ({{taskId}})`; подстановки: `{{type}}`,
+`{{scope}}`, `{{taskTitle}}`, `{{taskId}}`, `{{sessionTitle}}`, `{{branch}}`. Для ручного
+worktree без задачи: `type: chore`, `scope` = slug имени проекта, `taskId` = короткий
+`sessionId` (первые 8 символов), `taskTitle` = очищенный заголовок сессии или читаемый текст
+первого сообщения (`origin.text` без токенов-ссылок), иначе «Изменения сессии»;
+`{{sessionTitle}}` — очищенный `Session.title`. Пустой `scope` убирает пустые скобки `()`.
 
 Расположение файлов: worktree — `<DATA_DIR>/worktrees/<projectId>/<sessionId>` (вне
 папки проекта, чтобы не попадать в файловый индекс и не конфликтовать с рабочими
-каталогами). Ветка — `dev-brain/<taskId|session>-<sessionId[0..8]>`, при коллизии имени
+каталогами). Ветка — `dev-brain/<slug-задачи>-<taskId>` (для ручного worktree —
+`dev-brain/<slug-заголовка>-<sessionId[0..8]>`); slug получается безопасной
+транслитерацией кириллицы и очисткой недопустимых для git символов; при коллизии имени
 добавляется суффикс `-2`, `-3`, …
 
 ### REST (`/api`, JWT)
 
 | Метод и путь | Назначение |
 | --- | --- |
-| `PATCH /projects/:id/tasks/:taskId` | `{ status?: 'todo' \| 'done', worktree?: boolean }` — обновить статус и/или флаг worktree задачи; возвращает `ProjectTask` |
+| `PATCH /projects/:id/tasks/:taskId` | `{ status?: 'todo' \| 'done', worktree?: boolean, type?: string, scope?: string }` — обновить статус/флаг worktree/`type`/`scope` задачи; возвращает `ProjectTask` |
 | `POST /sessions/:id/worktree` | Ручное включение отдельной ветки: создаёт worktree с `taskId: null` от текущей ветки проекта; возвращает `{ session: Session, worktree: SessionWorktree }`, рассылает `session:updated`. Для уже активного worktree — идемпотентно возвращает текущую сессию; `400` — активный прогон, ветка уже использовалась (`mergedAt`/`missingAt`), проект не Git-репозиторий, detached HEAD, нет коммитов, ошибка git |
 | `POST /sessions/:id/worktree/merge` | Вмержить ветку worktree в основную ветку и удалить worktree/ветку; `{ session: Session, merge: { merged: true, branch, commitHash, committedChanges, alreadyMerged } }`. Для уже вмерженной (`mergedAt` заполнен) — идемпотентный успех с `alreadyMerged: true`. Вмерживание — squash-коммит (плоская история). Ошибки: `400` — нет ветки worktree, активный прогон, не та ветка в основной папке, незакоммиченные изменения в основной папке, конфликт squash, отсутствие Git-репозитория |
 | `POST /worktrees/merge` | `{ sessionId?: string, branch?: string, cwd?: string }` — тот же мерж для CLI harness-агента: сервер находит сессию владельца по id/ветке/вхождению `cwd` в `worktree.path` и возвращает тот же `{ session, merge }`; `400` — сессия не найдена, активный прогон, ошибки git |
@@ -262,39 +315,48 @@ worktree: boolean; // по умолчанию false; в YAML: worktree: true|fal
 ### Флаг задачи
 
 - `TaskFrontmatterData.worktree` разбирается из YAML: `true`/строка `'true'` → `true`,
-  иначе `false`. `serializeNewTaskFile` пишет `worktree: true`, если поле передано при
-  создании (по умолчанию строка не пишется).
+  иначе `false`. `serializeNewTaskFile` пишет `worktree: true`, `type`, `scope`, если поля
+  переданы при создании (по умолчанию строки не пишутся).
 - `setTaskWorktreeInContent(content, worktree)` в `task-frontmatter.ts` сохраняет переводы
   строк (`\r\n`/`\n`) и остальные поля frontmatter: находит строку `worktree:` и заменяет
   её, либо вставляет перед закрывающим `---`; если frontmatter отсутствует и флаг
   включается — добавляет минимальный frontmatter `--- / worktree: true / ---`. При
-  снятии флага без frontmatter файл не меняется.
+  снятии флага без frontmatter файл не меняется. `setTaskMetaFieldInContent` обобщает это
+  для `type`/`scope` (включая удаление `scope` при пустом значении).
 - `LocalTaskProvider.update` сначала при необходимости переносит файл между `todo/` и
-  `done/` (`409 TASK_EXISTS` при существующей цели), затем при изменении `worktree`
-  переписывает файл тем же путём.
-- Клиент `setTaskWorktree` в `tasks/store.ts`: если файл задачи открыт в редакторе, перед
-  `PATCH` сохраняет буфер (`documentService.saveUri`; при конфликте показывает ошибку и
-  не продолжает), после `PATCH` обновляет задачу в сторе и перечитывает модель из диска
-  (`documentService.reloadFromDisk`), сохраняя `title` вкладки.
+  `done/` (`409 TASK_EXISTS` при существующей цели), затем при изменении
+  `worktree`/`type`/`scope` переписывает файл тем же путём.
+- Клиент `setTaskWorktree`/`updateTaskMeta` в `tasks/store.ts`: если файл задачи открыт в
+  редакторе, перед `PATCH` сохраняет буфер (`documentService.saveUri`; при конфликте
+  показывает ошибку и не продолжает), после `PATCH` обновляет задачу в сторе и
+  перечитывает модель из диска (`documentService.reloadFromDisk`), сохраняя `title` вкладки.
 - При живой правке md-файла `TasksMainView` → `applyLiveTaskContent` →
-  `applyTaskContentToMeta` подхватывает `worktree` из буфера и обновляет шапку/дерево.
+  `applyTaskContentToMeta` подхватывает `worktree`, `type`, `scope`, `hasBody` из буфера и
+  обновляет шапку/дерево.
 
 ### Создание worktree в `onSend`
 
 - `SessionsGateway.onSend` на первом сообщении (`isFirstUserMessage`) вычисляет `origin`
-  через `buildSessionOrigin(content)` (сохраняет его как раньше). Внутри запускает
-  `findWorktreeTask(user.id, project.id, origin.tasks)`: извлекает id задач из токенов
+  через `buildSessionOrigin(content)` и сохраняет его. Токены задач для проверки worktree
+  берутся из `origin.tasks` первого сообщения либо из сохранённого `session.origin.tasks`
+  (последующие сообщения — после причёсывания задачи).
+- `findWorktreeTask(user.id, project.id, taskTokens)` извлекает id задач из токенов
   `/.task-manager/.../<id>.md`, вызывает `TasksService.list` и возвращает первую задачу с
-  `worktree: true`.
+  `worktree: true`, у которой заполнен `scope` и есть непустое тело (`hasBody`).
+  Непричёсанная задача worktree не создаёт — прогон идёт в основной папке.
 - Если задача найдена, вызывается `WorktreesService.createForSession({ sessionId,
-  projectId, projectPath: project.path, taskId })`. Результат пишется в БД, в
+  projectId, projectPath: project.path, taskId, taskTitle, taskType, taskScope,
+  sessionTitle, projectName })`. Результат со снимком метаданных пишется в БД, в
   `session.worktree`, рассылается `session:updated`, и `job.projectPath` получает
   `worktree.path`.
 - Ветка создаётся от `symbolic-ref --short HEAD` в корне репозитория командой
   `git worktree add -b <branch> <worktreeRoot> <baseBranch>`; перед этим проверяются
   `rev-parse --is-inside-work-tree`, наличие `HEAD`, отказ от detached HEAD; значение
-  `HEAD` сохраняется как `baseCommit`. При ошибке каталог worktree удаляется, наружу
-  бросается `BadRequestException` с текстом git-ошибки.
+  `HEAD` сохраняется как `baseCommit`. Имя ветки — `dev-brain/<slug-задачи>-<taskId>`
+  (`slugifyWorktreePart` + `safeBranchPart`, транслитерация кириллицы, коллизии `-2`, `-3`, …).
+  После создания каталога `syncTaskFiles` зеркалирует `.task-manager/{todo,done}/*.md`
+  основной папки в worktree (worktree не видит незакоммиченных правок задач). При ошибке
+  каталог worktree удаляется, наружу бросается `BadRequestException` с текстом git-ошибки.
 - `runProjectPath` для первого прогона — путь worktree; для последующих сообщений, если
   `session.worktree` активен (`!mergedAt && !missingAt`), `runProjectPath =
   session.worktree.path`; если `mergedAt` или `missingAt` заполнены — `project.path`.
@@ -315,10 +377,14 @@ worktree: boolean; // по умолчанию false; в YAML: worktree: true|fal
 - `SessionsService.enableWorktree` берёт сессию с проектом (`findOwnedWithProject`), для уже
   активного worktree возвращает текущую сессию без изменений, для вмерженного/потерянного
   бросает `400`; при активном прогоне (`findActiveRunBySession`) бросает `400`; иначе вызывает
-  `WorktreesService.createForSession({ sessionId, projectId, projectPath, taskId: null })`,
+  `WorktreesService.createForSession({ sessionId, projectId, projectPath, taskId: null,
+  sessionTitle: session.title, originText: session.origin?.text, projectName: project.name })`,
   сохраняет `session.worktree` через `sessions.save` и возвращает `{ session, worktree }`.
-- `WorktreesService.createForSession` при `taskId: null` формирует ветку
-  `dev-brain/session-<sessionId[0..8]>` (с суффиксом при коллизии), worktree — в
+- `WorktreesService.createForSession` при `taskId: null` подставляет метаданные
+  (`taskType: 'chore'`, `taskScope` = `slugifyWorktreePart(projectName)`, `taskTitle` =
+  `resolveManualWorktreeTaskTitle` по очищенному `Session.title`/`origin.text`, иначе
+  «Изменения сессии», `sessionTitle` = очищенный `Session.title`), формирует ветку
+  `dev-brain/<slug-taskTitle>-<sessionId[0..8]>` (с суффиксом при коллизии), worktree — в
   `<DATA_DIR>/worktrees/<projectId>/<sessionId>`; при ошибке git каталог удаляется, наружу
   летит `BadRequestException`.
 - В `onSend` ручной worktree ничем не отличается от задачного: активный `session.worktree`
@@ -333,6 +399,15 @@ worktree: boolean; // по умолчанию false; в YAML: worktree: true|fal
   `SessionsService.mergeWorktreeByLocation` (поиск сессии по `sessionId` → `branch` →
   `cwd` внутри `worktree.path`, приоритет более длинному пути) и тот же `mergeWorktree`,
   затем рассылает `session:updated`.
+- `SessionsService.mergeWorktree` перед вызовом `WorktreesService.merge` читает
+  `ProjectSettingsService.getEffective(project.path)` (`git.worktreeCommitMessageTemplate`,
+  при ошибке/пустом значении — дефолт
+  `{{type}}({{scope}}): {{taskTitle}} ({{taskId}})`) и рендерит сообщение
+  `renderWorktreeCommitMessage(buildWorktreeCommitMessageVars(worktree, session, project.name))`:
+  тип/scope/title/id берутся из снимка `SessionWorktree`, `sessionTitle` — из снимка или
+  очищенного `session.title`, ручной worktree получает `taskId` = `sessionId.slice(0, 8)`,
+  `scope` = slug проекта; пустой scope убирает `()`, неизвестные подстановки → пустая строка.
+  Это же сообщение передаётся как `commitMessage` и для авто-коммита, и для squash-коммита.
 - `WorktreesService.merge` работает с основной папкой проекта (`projectPath`) и не
   удаляет worktree/ветку:
   - проверяет существование ветки (`rev-parse --verify refs/heads/<branch>`);
@@ -374,7 +449,9 @@ worktree: boolean; // по умолчанию false; в YAML: worktree: true|fal
 
 - `TaskCardHeader`: кнопка-чекбокс `role="checkbox"` с `aria-checked={task.worktree}`,
   стили фиолетовые при включении, подсказка объясняет режим. При переключении вызывает
-  `setTaskWorktree(task.id, !task.worktree)`.
+  `setTaskWorktree(task.id, !task.worktree)`. Рядом — `select` типа (`data-task-type`,
+  `updateTaskMeta(task.id, { type })`) и `input` scope (`data-task-scope`, сохранение по
+  blur/Enter, очистка сбрасывает поле).
 - `SpecTaskTree`: в полном дереве у задачи с `worktree` — фиолетовая иконка `GitBranch`
   с подсказкой; в компактном `TasksPanel`/`session` дереве в подписи добавляется
   «· отдельная ветка».
@@ -385,8 +462,9 @@ worktree: boolean; // по умолчанию false; в YAML: worktree: true|fal
   поля `worktreeOrigin` (`getSessionWorktreeOrigin`: `task` при заполненном `taskId`, иначе
   `manual`), `worktreeActive`/`worktreeMerged`/`worktreeMissing`.
 - `AiSessionsPanel`: под `SessionChips` рендерит строку ветки; `data-session-worktree`
-  равен `active`/`missing`/`merged`; цвета violet/rose/slate; после статуса — метка
-  источника `· от задачи` / `· вручную` (`data-session-worktree-origin`). Preview-тултип
+  равен `active`/`missing`/`merged`; цвета violet/rose/slate; после статуса — компактный
+  источник `· <название/taskId задачи>` / `· вручную` (`data-session-worktree-origin`,
+  полный текст в `title`). Preview-тултип
   `SessionPreview` показывает секцию с веткой, статусом («не вмержена» / «ветка
   потеряна» / «вмержена»), источником («Включена задачей `<taskId>` (флаг «Отдельная
   ветка»)» / «Включена вручную пользователем в композере», `data-session-worktree-origin`)
@@ -401,9 +479,10 @@ worktree: boolean; // по умолчанию false; в YAML: worktree: true|fal
 - `store.ts`: `enableWorktree(sessionId)` поднимает `enablingWorktree`, шлёт
   `POST /sessions/:id/worktree`, заменяет сессию ответом (`{ ...session, ...response.session }`),
   при ошибке пишет текст в `error` (показывается в ленте чата) и пробрасывает ошибку.
-- `WorkspacePage`: в тулбаре активной сессии при наличии worktree — бейдж-источник
-  `data-session-worktree-origin` («Задача `<taskId>` включила отдельную ветку» /
-  «Отдельная ветка включена вручную»); при активном worktree (`!mergedAt && !missingAt`) —
+- `WorkspacePage`: в тулбаре активной сессии при наличии worktree — компактный
+  бейдж-источник `data-session-worktree-origin` (иконка `GitBranch` + название/taskId
+  задачи, для ручного — «Вручную»; подробности в `title`); при активном worktree
+  (`!mergedAt && !missingAt`) —
   кнопка «Вмержить (squash)» с `window.confirm` (описывает авто-коммит, объединение в один
   squash-коммит, удаление worktree/ветки и требование чистой основной папки), disabled при
   `pending` или `mergingWorktree`, показывает `Loader2` при выполнении; при `mergedAt` —
@@ -413,11 +492,17 @@ worktree: boolean; // по умолчанию false; в YAML: worktree: true|fal
 
 ## Ограничения и не реализовано
 
-- Один worktree на сессию: ветка создаётся по первому сообщению задачи с `worktree: true`
-  либо вручную тумблером «Ветка» в композере до/во время работы сессии (если worktree ещё
-  не было и нет активного прогона); после вмерживания или потери ветки повторно worktree в
-  той же сессии не создаётся (нужна новая сессия). Автоматически по флагу задачи режим
-  по-прежнему включается только по первому сообщению с токеном задачи.
+- Один worktree на сессию: ветка создаётся по сообщению с задачей `worktree: true`
+  (только причёсанной — с `scope` и непустым телом) либо вручную тумблером «Ветка» в
+  композере до/во время работы сессии (если worktree ещё не было и нет активного прогона);
+  после вмерживания или потери ветки повторно worktree в той же сессии не создаётся (нужна
+  новая сессия). Автоматически по флагу задачи режим включается по токенам задач из первого
+  сообщения или сохранённого `session.origin.tasks`, пока worktree ещё не создан.
+- UI настроек для `git.worktreeCommitMessageTemplate` нет — шаблон правится в
+  `.dev-brain/settings.json` (эффективное значение читает сервер при мерже).
+- В worktree синхронизируются только `.task-manager/{todo,done}/*.md`; остальные
+  незакоммиченные изменения основной папки в worktree не переносятся (worktree создан от
+  `baseBranch`).
 - Удаление сессии не останавливает detached-воркер и не удаляет активный worktree/ветку
   (ветка и каталог в `<DATA_DIR>/worktrees` остаются; очистить можно вручную).
 - Merge не делает `push`, не разрешает конфликты и использует только squash-стратегию
@@ -452,18 +537,23 @@ worktree: boolean; // по умолчанию false; в YAML: worktree: true|fal
 ## Где менять
 
 - Флаг задачи и его хранение: `server/src/tasks/task-frontmatter.ts`
-  (`worktree`, `setTaskWorktreeInContent`, `TaskUpdateInput`),
+  (`worktree`/`type`/`scope`, `setTaskWorktreeInContent`, `setTaskMetaFieldInContent`,
+  `normalizeTaskType`/`normalizeTaskScope`, `TaskUpdateInput`),
   `server/src/tasks/local-task.provider.ts` (`update`), `server/src/tasks/task.types.ts`,
   DTO `server/src/tasks/dto/*`, `web/src/modules/tasks/taskMeta.ts`,
-  `web/src/modules/tasks/store.ts` (`setTaskWorktree`),
+  `web/src/modules/tasks/store.ts` (`setTaskWorktree`, `updateTaskMeta`),
   `web/src/modules/tasks/components/TaskCardHeader.tsx`, `SpecTaskTree.tsx`.
 - Создание/вмерживание worktree: `server/src/worktrees/worktrees.service.ts`
-  (`createForSession`, `inspect`, `merge`, `cleanup`),
-  `server/src/worktrees/worktree.types.ts`,
+  (`createForSession`, `syncTaskFiles`, `inspect`, `merge`, `cleanup`),
+  `server/src/worktrees/worktree.types.ts`, `server/src/worktrees/worktree-names.ts`,
+  `server/src/worktrees/worktree-commit-message.ts`,
+  `server/src/sessions/session-title.ts`,
   `server/src/sessions/sessions.gateway.ts` (`onSend`, `findWorktreeTask`,
   `notifySessionWorktree`, выпуск `cliToken`/`cliApiUrl`),
   `server/src/sessions/sessions.service.ts` (`setSessionWorktree`, `enableWorktree`,
   `mergeWorktree`, `mergeWorktreeByLocation`, `reconcileWorktrees`),
+  шаблон мержа в настройках — `packages/language-core/src/index.cjs`,
+  `server/src/languages/registry/project-settings.service.ts`,
   `server/src/sessions/sessions.controller.ts` (маршруты `/sessions/:id/worktree`,
   `/sessions/:id/worktree/merge` и сверка в `GET /sessions`),
   `server/src/worktrees/worktrees.controller.ts`,
@@ -477,6 +567,9 @@ worktree: boolean; // по умолчанию false; в YAML: worktree: true|fal
   `AiSessionsPanel.tsx`, `SessionPreview.tsx`, `SessionComposer.tsx` (тумблер ручного
   включения), `web/src/modules/workspace/pages/WorkspacePage.tsx` (бейдж-источник),
   `web/src/modules/sessions/store.ts` (`enableWorktree`, `mergeWorktree`, `session:updated.worktree`),
-  `web/src/shared/types.ts` (`SessionWorktree`).
+  `web/src/shared/types.ts` (`SessionWorktree`, `ProjectTask.type/scope/hasBody`).
 - Новая логика/команды Git — в `WorktreesService`; при изменении пути хранения или
   шаблона имени ветки обновите этот файл и `8-6` (там описан `projectPath` в job).
+- Шаблон сообщения мержа и его подстановки — `worktree-commit-message.ts`,
+  `DEFAULT_SETTINGS.git.worktreeCommitMessageTemplate` в `project-settings.service.ts`,
+  схема `packages/language-core/src/index.cjs`.

@@ -20,6 +20,12 @@ import { sanitizeForStorage, stripNullChars } from '../common/sanitize';
 import { buildSessionOrigin, type SessionOrigin } from './session-origin';
 import { WorktreesService } from '../worktrees/worktrees.service';
 import type { SessionWorktree, WorktreeMergeResult } from '../worktrees/worktree.types';
+import {
+  buildWorktreeCommitMessageVars,
+  renderWorktreeCommitMessage,
+  WORKTREE_COMMIT_MESSAGE_TEMPLATE,
+} from '../worktrees/worktree-commit-message';
+import { ProjectSettingsService } from '../languages/registry/project-settings.service';
 
 @Injectable()
 export class SessionsService {
@@ -31,6 +37,7 @@ export class SessionsService {
     @InjectRepository(User) private readonly users: Repository<User>,
     private readonly harnessPresets: HarnessPresetsService,
     private readonly worktrees: WorktreesService,
+    private readonly projectSettings: ProjectSettingsService,
   ) {}
 
   async findAll(ownerId: string, projectId?: string) {
@@ -118,6 +125,9 @@ export class SessionsService {
       projectId: project.id,
       projectPath: project.path,
       taskId: null,
+      sessionTitle: session.title,
+      originText: session.origin?.text ?? null,
+      projectName: project.name,
     });
     session.worktree = worktree;
     const saved = await this.sessions.save(session);
@@ -162,10 +172,22 @@ export class SessionsService {
     });
     if (!project) throw new NotFoundException('Проект сессии не найден');
 
+    let template = WORKTREE_COMMIT_MESSAGE_TEMPLATE;
+    try {
+      const settings = await this.projectSettings.getEffective(project.path);
+      template =
+        settings.git?.worktreeCommitMessageTemplate?.trim() || WORKTREE_COMMIT_MESSAGE_TEMPLATE;
+    } catch {
+      // Ошибка чтения настроек не должна блокировать мерж — используем дефолтный шаблон.
+    }
+    const commitMessage = renderWorktreeCommitMessage(
+      template,
+      buildWorktreeCommitMessageVars(worktree, session, project.name),
+    );
     const merge = await this.worktrees.merge({
       projectPath: project.path,
       worktree,
-      commitMessage: `Dev Brain: сессия «${session.title}»`,
+      commitMessage,
     });
     session.worktree = {
       ...worktree,

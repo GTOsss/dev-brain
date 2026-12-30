@@ -561,7 +561,10 @@ export function AiSessionsPanel() {
                                 : ' — вмержена обратно squash-коммитом'
                           }. ${
                             presentation.worktreeOrigin === 'task'
-                              ? `Режим включён задачей ${presentation.worktree.taskId} (флаг «Отдельная ветка»).`
+                              ? `Режим включён задачей «${
+                                  presentation.worktree.taskTitle ||
+                                  presentation.worktree.taskId
+                                }» (${presentation.worktree.taskId}, флаг «Отдельная ветка»).`
                               : 'Режим включён вручную в композере.'
                           }`}
                           className={`inline-flex min-w-0 items-center gap-1 text-[10px] leading-tight ${
@@ -587,10 +590,21 @@ export function AiSessionsPanel() {
                             data-session-worktree-origin={
                               presentation.worktreeOrigin ?? undefined
                             }
-                            className="shrink-0 opacity-80"
+                            title={
+                              presentation.worktreeOrigin === 'task'
+                                ? `Задача ${
+                                    presentation.worktree.taskTitle ||
+                                    presentation.worktree.taskId
+                                  } (${presentation.worktree.taskId}) включила отдельную ветку`
+                                : 'Отдельная ветка включена вручную'
+                            }
+                            className="max-w-[110px] shrink-0 truncate opacity-80"
                           >
                             {presentation.worktreeOrigin === 'task'
-                              ? '· от задачи'
+                              ? `· ${
+                                  presentation.worktree.taskTitle ||
+                                  presentation.worktree.taskId
+                                }`
                               : '· вручную'}
                           </span>
                         </span>

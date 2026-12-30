@@ -74,12 +74,43 @@ export type TaskStatus = 'todo' | 'done';
 
 export type TaskSource = 'local' | (string & {});
 
+export type TaskType =
+  | 'feat'
+  | 'fix'
+  | 'docs'
+  | 'chore'
+  | 'refactor'
+  | 'perf'
+  | 'test'
+  | 'style'
+  | 'build'
+  | 'ci'
+  | 'revert';
+
+export const TASK_TYPES: readonly TaskType[] = [
+  'feat',
+  'fix',
+  'docs',
+  'chore',
+  'refactor',
+  'perf',
+  'test',
+  'style',
+  'build',
+  'ci',
+  'revert',
+];
+
 export interface ProjectTask {
   id: string;
   /** Путь от корня проекта: `.task-manager/todo/<id>.md`. */
   path: string;
   title: string;
   status: TaskStatus;
+  /** Тип Conventional Commits; отсутствие в файле → `chore`. */
+  type: TaskType;
+  /** Scope Conventional Commits (нормализованный) или null. */
+  scope: string | null;
   /** Числовая шкала 1–10, 10 — наивысший приоритет. */
   priority: number;
   /** Пути внутри `.spec/` (`<раздел>/<файл>.md` или `<раздел>`). */
@@ -91,6 +122,8 @@ export interface ProjectTask {
   externalUrl: string | null;
   /** Выполнять задачу в отдельной git-ветке (worktree AI-сессии). */
   worktree: boolean;
+  /** В теле файла есть непустое описание. */
+  hasBody: boolean;
 }
 
 export interface ProjectTasksResponse {
@@ -210,8 +243,14 @@ export interface SessionWorktree {
   baseBranch: string | null;
   /** Коммит основной ветки на момент создания worktree. */
   baseCommit?: string | null;
-  /** Задача, чей флаг `worktree` включил отдельную ветку. */
+  /** Задача, чей флаг `worktree` включил отдельную ветку (null — вручную). */
   taskId: string | null;
+  /** Снимок названия/типа/scope задачи (или ручного worktree) на момент создания. */
+  taskTitle?: string | null;
+  taskType?: TaskType | null;
+  taskScope?: string | null;
+  /** Очищенный заголовок сессии на момент создания. */
+  sessionTitle?: string | null;
   createdAt: string;
   /** ISO-время успешного вмерживания ветки обратно (null — ещё не вмержена). */
   mergedAt: string | null;

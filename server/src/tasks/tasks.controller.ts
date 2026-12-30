@@ -48,6 +48,8 @@ export class TasksController {
     return this.tasks.update(user.id, id, taskId, {
       ...(dto.status !== undefined ? { status: dto.status } : {}),
       ...(dto.worktree !== undefined ? { worktree: dto.worktree } : {}),
+      ...(dto.type !== undefined ? { type: dto.type } : {}),
+      ...(dto.scope !== undefined ? { scope: dto.scope } : {}),
     });
   }
 

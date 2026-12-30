@@ -307,6 +307,7 @@ const specSettingsSchema = z
 const gitSettingsSchema = z
   .object({
     commitViewMode: z.enum(['tree', 'flat']).optional(),
+    worktreeCommitMessageTemplate: z.string().min(1).max(500).optional(),
   })
   .passthrough();
 

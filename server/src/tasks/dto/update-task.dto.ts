@@ -10,6 +10,16 @@ export class UpdateTaskDto {
   @IsOptional()
   worktree?: boolean;
 
+  /** Тип Conventional Commits (нормализуется провайдером). */
+  @IsOptional()
+  @IsString()
+  type?: string;
+
+  /** Scope Conventional Commits (пустая строка очищает поле). */
+  @IsOptional()
+  @IsString()
+  scope?: string;
+
   /** Задел для будущих операций переименования/правки метаданных; локально не используются. */
   @IsOptional()
   @IsString()

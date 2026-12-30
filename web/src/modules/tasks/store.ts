@@ -5,6 +5,7 @@ import type {
   ProjectTask,
   ProjectTasksResponse,
   TaskStatus,
+  TaskType,
 } from '@/shared/types';
 import { documentService } from '@/modules/editor/documents/documentService';
 import { editorModelService } from '@/modules/editor/monaco/modelService';
@@ -79,6 +80,10 @@ interface TasksState {
   selectTask: (taskId: string | null, options?: { openFile?: boolean }) => Promise<void>;
   changeStatus: (taskId: string, status?: TaskStatus) => Promise<void>;
   setTaskWorktree: (taskId: string, worktree: boolean) => Promise<void>;
+  updateTaskMeta: (
+    taskId: string,
+    patch: { type?: TaskType; scope?: string | null },
+  ) => Promise<void>;
   deleteTask: (taskId: string) => Promise<void>;
   applyLiveTaskContent: (taskId: string, content: string) => void;
   applyProjectSettings: (settings: TasksProjectSettings) => void;
@@ -95,6 +100,37 @@ function syncTaskTabTitles(tasks: ProjectTask[]) {
     const name = task.title || task.id;
     if (tab.name !== name) editor.setTabName(tab.uri, name);
   }
+}
+
+async function patchTaskMetadata(
+  projectId: string,
+  task: ProjectTask,
+  body: Record<string, unknown>,
+): Promise<ProjectTask> {
+  const editor = useEditorStore.getState();
+  const tab = editor.tabs.find((item) => item.relativePath === task.path);
+  const hasModel = Boolean(tab && editorModelService.has(tab.uri));
+  if (tab && hasModel) {
+    const saved = await documentService.saveUri(projectId, tab.uri);
+    if (!saved.ok) {
+      throw new Error(
+        saved.conflict
+          ? 'Файл задачи изменён на диске — сохраните или перезагрузите его и повторите'
+          : 'Не удалось сохранить файл задачи перед изменением метаданных',
+      );
+    }
+  }
+  const updated = await api<ProjectTask>(
+    `/projects/${projectId}/tasks/${encodeURIComponent(task.id)}`,
+    {
+      method: 'PATCH',
+      body: JSON.stringify(body),
+    },
+  );
+  if (tab && hasModel) {
+    await documentService.reloadFromDisk(projectId, tab.uri);
+  }
+  return updated;
 }
 
 async function openTaskFile(task: ProjectTask, focusAtTitle = false) {
@@ -285,41 +321,42 @@ export const useTasksStore = create<TasksState>((set, get) => ({
     if (!projectId) return;
     const task = get().tasks.find((item) => item.id === taskId);
     if (!task || task.worktree === worktree) return;
-    const editor = useEditorStore.getState();
-    const tab = editor.tabs.find((item) => item.relativePath === task.path);
-    const hasModel = Boolean(tab && editorModelService.has(tab.uri));
     try {
-      if (tab && hasModel) {
-        const saved = await documentService.saveUri(projectId, tab.uri);
-        if (!saved.ok) {
-          set({
-            error:
-              saved.conflict
-                ? 'Файл задачи изменён на диске — сохраните или перезагрузите его и повторите'
-                : 'Не удалось сохранить файл задачи перед сменой флага',
-          });
-          return;
-        }
-      }
-      const updated = await api<ProjectTask>(
-        `/projects/${projectId}/tasks/${encodeURIComponent(task.id)}`,
-        {
-          method: 'PATCH',
-          body: JSON.stringify({ worktree }),
-        },
-      );
+      const updated = await patchTaskMetadata(projectId, task, { worktree });
       if (get().projectId !== projectId) return;
       set((state) => ({
         tasks: state.tasks.map((item) => (item.id === updated.id ? updated : item)),
         error: null,
       }));
-      if (tab && hasModel) {
-        await documentService.reloadFromDisk(projectId, tab.uri);
-      }
       syncTaskTabTitles(get().tasks);
     } catch (error) {
       set({
         error: error instanceof Error ? error.message : 'Не удалось изменить флаг worktree',
+      });
+    }
+  },
+
+  updateTaskMeta: async (taskId, patch) => {
+    const projectId = get().projectId;
+    if (!projectId) return;
+    const task = get().tasks.find((item) => item.id === taskId);
+    if (!task) return;
+    const body: Record<string, unknown> = {};
+    if (patch.type !== undefined) body.type = patch.type;
+    if (patch.scope !== undefined) body.scope = patch.scope ?? '';
+    if (Object.keys(body).length === 0) return;
+    try {
+      const updated = await patchTaskMetadata(projectId, task, body);
+      if (get().projectId !== projectId) return;
+      set((state) => ({
+        tasks: state.tasks.map((item) => (item.id === updated.id ? updated : item)),
+        error: null,
+      }));
+      syncTaskTabTitles(get().tasks);
+    } catch (error) {
+      set({
+        error:
+          error instanceof Error ? error.message : 'Не удалось изменить метаданные задачи',
       });
     }
   },
@@ -367,7 +404,10 @@ export const useTasksStore = create<TasksState>((set, get) => ({
       const next = applyTaskContentToMeta(task, content);
       const changed =
         next.title !== task.title ||
+        next.type !== task.type ||
+        next.scope !== task.scope ||
         next.priority !== task.priority ||
+        next.hasBody !== task.hasBody ||
         next.createdAt !== task.createdAt ||
         next.source !== task.source ||
         next.externalId !== task.externalId ||
