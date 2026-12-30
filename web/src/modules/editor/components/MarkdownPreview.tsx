@@ -6,6 +6,8 @@ interface MarkdownPreviewProps {
   content: string;
   /** Прокручиваемый контейнер превью (для программной прокрутки, напр. Shift+стрелки в SpecPicker). */
   scrollContainerRef?: RefObject<HTMLDivElement>;
+  /** Крупный вариант для отдельного раздела спецификации (Alt+4); дефолт не меняет редактор. */
+  variant?: 'default' | 'large';
 }
 
 /**
@@ -15,17 +17,26 @@ interface MarkdownPreviewProps {
 export const MarkdownPreview = memo(function MarkdownPreview({
   content,
   scrollContainerRef,
+  variant = 'default',
 }: MarkdownPreviewProps) {
+  const isLarge = variant === 'large';
   return (
-    <div ref={scrollContainerRef} className="h-full w-full overflow-auto bg-[#1d1d26] px-6 py-5">
+    <div
+      ref={scrollContainerRef}
+      data-markdown-preview="true"
+      data-spec-preview-scroll={isLarge ? 'true' : undefined}
+      className={`h-full w-full overflow-auto bg-[#1d1d26] ${
+        isLarge ? 'px-8 py-6' : 'px-6 py-5'
+      }`}
+    >
       {content.trim() ? (
-        <div className="mx-auto max-w-4xl">
-          <MarkdownContent content={content} />
+        <div className={`mx-auto ${isLarge ? 'max-w-5xl' : 'max-w-4xl'}`}>
+          <MarkdownContent content={content} size={isLarge ? 'large' : 'default'} />
         </div>
       ) : (
         <div className="flex h-full flex-col items-center justify-center gap-2 text-slate-500">
-          <FileText size={24} />
-          <span className="text-xs">Документ пуст</span>
+          <FileText size={isLarge ? 28 : 24} />
+          <span className={isLarge ? 'text-sm' : 'text-xs'}>Документ пуст</span>
         </div>
       )}
     </div>

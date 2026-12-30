@@ -231,15 +231,23 @@ const remarkPlugins = [remarkGfm, remarkBreaks];
 interface MarkdownContentProps {
   content: string;
   className?: string;
+  /** Крупная типографика для обзорщика спецификации (Alt+4); дефолт не меняется. */
+  size?: 'default' | 'large';
 }
+
+const LARGE_TYPOGRAPHY_CLASSES =
+  'text-[15px] leading-7 [&_h1]:text-[22px] [&_h2]:text-[18px] [&_h3]:text-[16px] [&_h3]:leading-6 [&_h4]:text-[15px] [&_p]:my-3 [&_ul]:my-3 [&_ol]:my-3 [&_li]:text-[15px] [&_table]:text-sm [&_pre]:text-[13px]';
 
 export const MarkdownContent = memo(function MarkdownContent({
   content,
   className = '',
+  size = 'default',
 }: MarkdownContentProps) {
   return (
     <div
-      className={`markdown-body min-w-0 break-words text-sm leading-relaxed text-slate-200 ${className}`}
+      className={`markdown-body min-w-0 break-words text-sm leading-relaxed text-slate-200 ${
+        size === 'large' ? LARGE_TYPOGRAPHY_CLASSES : ''
+      } ${className}`}
     >
       <ReactMarkdown
         remarkPlugins={remarkPlugins}

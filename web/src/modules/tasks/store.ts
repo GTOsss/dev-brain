@@ -1,0 +1,345 @@
+import { create } from 'zustand';
+import { api } from '@/shared/api/client';
+import type {
+  ProjectTask,
+  ProjectTasksResponse,
+  TaskStatus,
+} from '@/shared/types';
+import { documentService } from '@/modules/editor/documents/documentService';
+import { editorModelService } from '@/modules/editor/monaco/modelService';
+import { useEditorStore } from '@/modules/editor/store';
+import { useProjectsStore } from '@/modules/projects/store';
+import { useFileTreeStore } from '@/modules/projects/fileTreeStore';
+import {
+  applyTaskContentToMeta,
+  findTitleLineColumn,
+} from './taskMeta';
+import {
+  filterTasksByStatus,
+  sortTasks,
+  type TaskSort,
+  type TaskStatusFilter,
+  type TaskViewMode,
+} from './taskView';
+
+const VIEW_MODE_KEY = 'ai-ide:tasks-view-mode';
+const SORT_KEY = 'ai-ide:tasks-sort';
+const FILTER_KEY = 'ai-ide:tasks-status-filter';
+
+function readViewMode(): TaskViewMode {
+  try {
+    return localStorage.getItem(VIEW_MODE_KEY) === 'spec' ? 'spec' : 'list';
+  } catch {
+    return 'list';
+  }
+}
+
+function readSort(): TaskSort {
+  try {
+    return localStorage.getItem(SORT_KEY) === 'priority' ? 'priority' : 'created';
+  } catch {
+    return 'created';
+  }
+}
+
+function readStatusFilter(): TaskStatusFilter {
+  try {
+    const raw = localStorage.getItem(FILTER_KEY);
+    if (raw === 'todo' || raw === 'done') return raw;
+  } catch {
+    // localStorage может быть недоступен
+  }
+  return 'all';
+}
+
+function persistString(key: string, value: string) {
+  try {
+    localStorage.setItem(key, value);
+  } catch {
+    // localStorage может быть недоступен
+  }
+}
+
+function getActiveProjectFor(projectId: string | null) {
+  if (!projectId) return null;
+  return useProjectsStore.getState().projects.find((project) => project.id === projectId) ?? null;
+}
+
+interface CreateTaskOptions {
+  spec?: string[];
+}
+
+interface TasksState {
+  projectId: string | null;
+  tasks: ProjectTask[];
+  loading: boolean;
+  error: string | null;
+  viewMode: TaskViewMode;
+  sort: TaskSort;
+  statusFilter: TaskStatusFilter;
+  selectedTaskId: string | null;
+  /** Путь узла `.spec/` под курсором в дереве «По спеке» для создания задачи с привязкой. */
+  specPathHint: string | null;
+
+  load: (projectId: string | null) => Promise<void>;
+  refresh: () => Promise<void>;
+  createTask: (options?: CreateTaskOptions) => Promise<void>;
+  selectTask: (taskId: string | null, options?: { openFile?: boolean }) => Promise<void>;
+  changeStatus: (taskId: string, status?: TaskStatus) => Promise<void>;
+  deleteTask: (taskId: string) => Promise<void>;
+  applyLiveTaskContent: (taskId: string, content: string) => void;
+  setViewMode: (mode: TaskViewMode) => void;
+  setSort: (sort: TaskSort) => void;
+  setStatusFilter: (filter: TaskStatusFilter) => void;
+  setSpecPathHint: (path: string | null) => void;
+}
+
+async function openTaskFile(task: ProjectTask, focusAtTitle = false) {
+  const projectId = useProjectsStore.getState().activeProjectId;
+  const project = getActiveProjectFor(projectId);
+  if (!project) return false;
+  const targetProjectId = project.id;
+  useFileTreeStore.getState().openFile(task.path);
+  const uri = await documentService.openFile(targetProjectId, project.path, task.path, {
+    activate: true,
+  });
+  if (!uri) return false;
+  if (focusAtTitle) {
+    const model = editorModelService.getModel(uri);
+    const position = model ? findTitleLineColumn(model.getValue()) : { line: 1, column: 1 };
+    useEditorStore.getState().requestFocus(task.path, position);
+  }
+  return true;
+}
+
+export const useTasksStore = create<TasksState>((set, get) => ({
+  projectId: null,
+  tasks: [],
+  loading: false,
+  error: null,
+  viewMode: readViewMode(),
+  sort: readSort(),
+  statusFilter: readStatusFilter(),
+  selectedTaskId: null,
+  specPathHint: null,
+
+  load: async (projectId) => {
+    if (!projectId) {
+      set({
+        projectId: null,
+        tasks: [],
+        loading: false,
+        error: null,
+        selectedTaskId: null,
+        specPathHint: null,
+      });
+      return;
+    }
+    if (get().projectId === projectId && get().loading) return;
+    const switching = get().projectId !== projectId;
+    set({
+      projectId,
+      loading: true,
+      error: null,
+      ...(switching ? { tasks: [], selectedTaskId: null, specPathHint: null } : {}),
+    });
+    try {
+      const data = await api<ProjectTasksResponse>(`/projects/${projectId}/tasks`);
+      if (get().projectId !== projectId) return;
+      set((state) => ({
+        tasks: data.tasks,
+        loading: false,
+        error: null,
+        selectedTaskId:
+          state.selectedTaskId && data.tasks.some((task) => task.id === state.selectedTaskId)
+            ? state.selectedTaskId
+            : null,
+      }));
+    } catch (error) {
+      if (get().projectId !== projectId) return;
+      set({
+        tasks: [],
+        loading: false,
+        error: error instanceof Error ? error.message : 'Не удалось загрузить задачи',
+      });
+    }
+  },
+
+  refresh: async () => {
+    const projectId = get().projectId;
+    if (!projectId) return;
+    try {
+      const data = await api<ProjectTasksResponse>(`/projects/${projectId}/tasks`);
+      if (get().projectId !== projectId) return;
+      set((state) => ({
+        tasks: data.tasks,
+        error: null,
+        loading: false,
+        selectedTaskId:
+          state.selectedTaskId && data.tasks.some((task) => task.id === state.selectedTaskId)
+            ? state.selectedTaskId
+            : null,
+      }));
+    } catch (error) {
+      if (get().projectId !== projectId) return;
+      set({
+        error: error instanceof Error ? error.message : 'Не удалось обновить задачи',
+      });
+    }
+  },
+
+  createTask: async (options) => {
+    const projectId = get().projectId;
+    if (!projectId) return;
+    const project = getActiveProjectFor(projectId);
+    if (!project) return;
+    const spec = options?.spec && options.spec.length > 0 ? options.spec : undefined;
+    try {
+      const created = await api<ProjectTask>(`/projects/${projectId}/tasks`, {
+        method: 'POST',
+        body: JSON.stringify({ spec }),
+      });
+      if (get().projectId !== projectId) return;
+      const shouldResetFilter = get().statusFilter === 'done';
+      if (shouldResetFilter) persistString(FILTER_KEY, 'all');
+      set((state) => ({
+        tasks: [created, ...state.tasks.filter((task) => task.id !== created.id)],
+        error: null,
+        statusFilter: shouldResetFilter ? 'all' : state.statusFilter,
+        selectedTaskId: created.id,
+        specPathHint: null,
+      }));
+      await openTaskFile(created, true);
+    } catch (error) {
+      set({
+        error: error instanceof Error ? error.message : 'Не удалось создать задачу',
+      });
+    }
+  },
+
+  selectTask: async (taskId, options = {}) => {
+    if (!taskId) {
+      set({ selectedTaskId: null });
+      return;
+    }
+    const task = get().tasks.find((item) => item.id === taskId);
+    if (!task) {
+      set({ selectedTaskId: null });
+      return;
+    }
+    set({ selectedTaskId: task.id });
+    if (options.openFile !== false) {
+      await openTaskFile(task);
+    }
+  },
+
+  changeStatus: async (taskId, status) => {
+    const projectId = get().projectId;
+    if (!projectId) return;
+    const task = get().tasks.find((item) => item.id === taskId);
+    if (!task) return;
+    const nextStatus: TaskStatus = status ?? (task.status === 'todo' ? 'done' : 'todo');
+    if (nextStatus === task.status) return;
+    try {
+      const updated = await api<ProjectTask>(
+        `/projects/${projectId}/tasks/${encodeURIComponent(task.id)}`,
+        {
+          method: 'PATCH',
+          body: JSON.stringify({ status: nextStatus }),
+        },
+      );
+      if (get().projectId !== projectId) return;
+      if (updated.path !== task.path) {
+        await documentService.renamePath(task.path, updated.path);
+        const tree = useFileTreeStore.getState();
+        if (tree.openedFilePath === task.path) {
+          tree.openFile(updated.path);
+        }
+      }
+      set((state) => ({
+        tasks: state.tasks.map((item) => (item.id === updated.id ? updated : item)),
+        selectedTaskId:
+          state.selectedTaskId === updated.id ? updated.id : state.selectedTaskId,
+        error: null,
+      }));
+    } catch (error) {
+      set({
+        error: error instanceof Error ? error.message : 'Не удалось сменить статус задачи',
+      });
+    }
+  },
+
+  deleteTask: async (taskId) => {
+    const projectId = get().projectId;
+    if (!projectId) return;
+    const task = get().tasks.find((item) => item.id === taskId);
+    if (!task) return;
+    try {
+      await api<{ ok: boolean }>(
+        `/projects/${projectId}/tasks/${encodeURIComponent(task.id)}`,
+        { method: 'DELETE' },
+      );
+      if (get().projectId !== projectId) return;
+      await documentService.deletePath(task.path);
+      const state = get();
+      const remaining = state.tasks.filter((item) => item.id !== task.id);
+      const next =
+        sortTasks(filterTasksByStatus(remaining, state.statusFilter), state.sort)[0] ??
+        sortTasks(remaining, state.sort)[0] ??
+        null;
+      set({
+        tasks: remaining,
+        selectedTaskId: next?.id ?? null,
+        error: null,
+      });
+      if (next) {
+        await openTaskFile(next);
+      }
+    } catch (error) {
+      set({
+        error: error instanceof Error ? error.message : 'Не удалось удалить задачу',
+      });
+    }
+  },
+
+  applyLiveTaskContent: (taskId, content) => {
+    set((state) => {
+      const task = state.tasks.find((item) => item.id === taskId);
+      if (!task) return state;
+      const next = applyTaskContentToMeta(task, content);
+      const changed =
+        next.title !== task.title ||
+        next.priority !== task.priority ||
+        next.createdAt !== task.createdAt ||
+        next.source !== task.source ||
+        next.externalId !== task.externalId ||
+        next.externalUrl !== task.externalUrl ||
+        next.spec.length !== task.spec.length ||
+        next.spec.some((item, index) => item !== task.spec[index]);
+      if (!changed) return state;
+      return {
+        tasks: state.tasks.map((item) => (item.id === task.id ? next : item)),
+      };
+    });
+  },
+
+  setViewMode: (mode) => {
+    persistString(VIEW_MODE_KEY, mode);
+    set({ viewMode: mode });
+  },
+
+  setSort: (sort) => {
+    persistString(SORT_KEY, sort);
+    set({ sort });
+  },
+
+  setStatusFilter: (filter) => {
+    persistString(FILTER_KEY, filter);
+    set({ statusFilter: filter });
+  },
+
+  setSpecPathHint: (path) => {
+    if (get().specPathHint === path) return;
+    set({ specPathHint: path });
+  },
+}));

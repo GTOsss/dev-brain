@@ -1,0 +1,78 @@
+import { Injectable, NotFoundException } from '@nestjs/common';
+import { ProjectsService } from '../projects/projects.service';
+import { LocalTaskProvider } from './local-task.provider';
+import type { ProjectTask, TaskCreateInput, TaskProvider, TaskStatus } from './task.types';
+
+/**
+ * Фасад таск-менеджера: агрегирует провайдеров задач (сейчас локальный `.task-manager`).
+ * Внешние провайдеры (Jira и др.) добавляются сюда без изменения REST-контракта и UI.
+ */
+@Injectable()
+export class TasksService {
+  private readonly providers: TaskProvider[];
+
+  constructor(
+    private readonly projects: ProjectsService,
+    private readonly localProvider: LocalTaskProvider,
+  ) {
+    this.providers = [this.localProvider];
+  }
+
+  async list(ownerId: string, projectId: string): Promise<{ tasks: ProjectTask[] }> {
+    const project = await this.projects.findOne(ownerId, projectId);
+    const lists = await Promise.all(
+      this.providers.map((provider) => provider.list(project.path).catch(() => [])),
+    );
+    const tasks = lists
+      .flat()
+      .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
+    return { tasks };
+  }
+
+  async create(
+    ownerId: string,
+    projectId: string,
+    input: TaskCreateInput,
+  ): Promise<ProjectTask> {
+    const project = await this.projects.findOne(ownerId, projectId);
+    const provider = this.providerForSource('local');
+    return provider.create(project.path, input);
+  }
+
+  async changeStatus(
+    ownerId: string,
+    projectId: string,
+    taskId: string,
+    status: TaskStatus,
+  ): Promise<ProjectTask> {
+    const project = await this.projects.findOne(ownerId, projectId);
+    const task = await this.findTask(project.path, taskId);
+    const provider = this.providerForSource(task.source);
+    return provider.changeStatus(project.path, taskId, task, status);
+  }
+
+  async remove(ownerId: string, projectId: string, taskId: string): Promise<{ ok: true }> {
+    const project = await this.projects.findOne(ownerId, projectId);
+    const task = await this.findTask(project.path, taskId);
+    const provider = this.providerForSource(task.source);
+    await provider.remove(project.path, task);
+    return { ok: true };
+  }
+
+  private providerForSource(source: string): TaskProvider {
+    const provider = this.providers.find((item) => item.source === source);
+    if (!provider) {
+      throw new NotFoundException('Провайдер задач для этого источника не подключён');
+    }
+    return provider;
+  }
+
+  private async findTask(projectPath: string, taskId: string): Promise<ProjectTask> {
+    const lists = await Promise.all(
+      this.providers.map((provider) => provider.list(projectPath).catch(() => [])),
+    );
+    const task = lists.flat().find((item) => item.id === taskId);
+    if (!task) throw new NotFoundException('Задача не найдена');
+    return task;
+  }
+}

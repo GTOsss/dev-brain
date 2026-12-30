@@ -327,4 +327,17 @@ export class SessionsService {
     await this.sessions.update({ id: sessionId }, { title: next });
     return next;
   }
+
+  /**
+   * Обновляет заголовок сессии из OpenCode, только если он изменился.
+   * Возвращает новое название либо `null`, если менять нечего.
+   */
+  async updateTitleIfChanged(sessionId: string, title: string) {
+    const next = stripNullChars(title).trim().slice(0, 80);
+    if (!next) return null;
+    const session = await this.sessions.findOne({ where: { id: sessionId } });
+    if (!session || session.title === next) return null;
+    await this.sessions.update({ id: sessionId }, { title: next });
+    return next;
+  }
 }

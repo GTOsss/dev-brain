@@ -23,8 +23,8 @@ import type {
   ProjectFileContent,
   ProjectSpecFile,
   ProjectSpecSection,
-  ProjectSpecTree,
 } from '@/shared/types';
+import { useSpecStore } from '@/modules/spec/store';
 import { formatSpecDisplayName, formatSpecPath } from '@/shared/specPaths';
 import { getListPageStep, getPageTargetIndex } from '@/shared/ui/listKeyboard';
 import { getTreeFoldAllShortcut } from '@/shared/ui/shortcuts';
@@ -118,9 +118,10 @@ export function SpecPicker({
   onInsertPaths,
   onRemovePaths,
 }: SpecPickerProps) {
-  const [sections, setSections] = useState<ProjectSpecSection[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const sections = useSpecStore((state) => state.sections);
+  const loading = useSpecStore((state) => state.loading);
+  const error = useSpecStore((state) => state.error);
+  const loadSpec = useSpecStore((state) => state.load);
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [cursor, setCursor] = useState<string | null>(null);
   const [listFocused, setListFocused] = useState(false);
@@ -137,42 +138,30 @@ export function SpecPicker({
   const specPickerWidth = useWorkspaceStore((state) => state.specPickerWidth);
 
   useEffect(() => {
-    let cancelled = false;
-    setLoading(true);
-    setError(null);
     setActiveFile(null);
-    api<ProjectSpecTree>(`/projects/${projectId}/spec`)
-      .then((tree) => {
-        if (cancelled) return;
-        setSections(tree.sections);
-        setExpanded({});
-        const firstSectionWithFiles = tree.sections.find(
-          (section) => section.files.length > 0,
-        );
-        const firstFile = firstSectionWithFiles?.files[0];
-        setCursor(
-          firstFile
-            ? fileKey(firstFile.path)
-            : tree.sections[0]
-              ? sectionKey(tree.sections[0].name)
-              : null,
-        );
-        setLoading(false);
-      })
-      .catch((loadError) => {
-        if (cancelled) return;
-        setSections([]);
-        setError(
-          loadError instanceof Error
-            ? loadError.message
-            : 'Не удалось загрузить спецификацию',
-        );
-        setLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [projectId]);
+    setExpanded({});
+    setCursor(null);
+    void loadSpec(projectId, { force: true });
+  }, [loadSpec, projectId]);
+
+  useEffect(() => {
+    if (loading) return;
+    setCursor((previous) => {
+      if (previous) {
+        const stillExists =
+          previous.startsWith('section:')
+            ? sections.some((section) => sectionKey(section.name) === previous)
+            : sections.some((section) =>
+                section.files.some((file) => fileKey(file.path) === previous),
+              );
+        if (stillExists) return previous;
+      }
+      const firstSectionWithFiles = sections.find((section) => section.files.length > 0);
+      const firstFile = firstSectionWithFiles?.files[0];
+      if (firstFile) return fileKey(firstFile.path);
+      return sections[0] ? sectionKey(sections[0].name) : null;
+    });
+  }, [loading, sections]);
 
   useEffect(() => {
     if (loading) return;

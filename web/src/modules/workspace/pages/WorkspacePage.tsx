@@ -27,6 +27,8 @@ import { SessionMessageList } from '@/modules/sessions/components/SessionMessage
 import { SessionPermissionPanel } from '@/modules/sessions/components/SessionPermissionPanel';
 import { SpecPicker } from '@/modules/sessions/components/SpecPicker';
 import { CommitMainView } from '@/modules/git';
+import { TasksMainView } from '@/modules/tasks';
+import { SpecMainView } from '@/modules/spec';
 import { useWorkspaceStore } from '@/modules/workspace/store';
 import type { OpencodeContextUsage } from '@/shared/types';
 import {
@@ -184,7 +186,7 @@ export function WorkspacePage() {
 
   const requestSpecChange = useCallback(
     (change: { insert?: string[]; remove?: string[] }) => {
-      if (!activeSessionId) return;
+      if (!activeSessionId || pending || !connected) return;
       specInsertCounterRef.current += 1;
       setSpecInsertRequest({
         id: specInsertCounterRef.current,
@@ -193,8 +195,20 @@ export function WorkspacePage() {
         remove: change.remove,
       });
     },
-    [activeSessionId],
+    [activeSessionId, pending, connected],
   );
+
+  const handleInsertRequestApplied = useCallback((id: number) => {
+    setSpecInsertRequest((current) =>
+      current && current.id === id ? null : current,
+    );
+  }, []);
+
+  useEffect(() => {
+    setSpecInsertRequest((current) =>
+      current && current.sessionId !== activeSessionId ? null : current,
+    );
+  }, [activeSessionId]);
 
   useEffect(() => {
     const previous = previousSessionRef.current;
@@ -352,6 +366,14 @@ export function WorkspacePage() {
 
   if (commitModeOpen) {
     return <CommitMainView />;
+  }
+
+  if (activePanel === 'tasks') {
+    return <TasksMainView />;
+  }
+
+  if (activePanel === 'spec') {
+    return <SpecMainView />;
   }
 
   // Пока открыт обзор проекта (панель «Проект», Alt+1), чат AI-сессии не показываем.
@@ -688,7 +710,12 @@ export function WorkspacePage() {
             showAltShortcut={altHeld}
             onSend={sendMessage}
             docked={dockFixed}
-            insertRequest={specInsertRequest}
+            insertRequest={
+              specInsertRequest && specInsertRequest.sessionId === activeSession.id
+                ? specInsertRequest
+                : null
+            }
+            onInsertRequestApplied={handleInsertRequestApplied}
             onSpecTokensChange={handleComposerSpecPathsChange}
           />
         )}

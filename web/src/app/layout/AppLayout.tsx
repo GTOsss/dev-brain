@@ -1,6 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Outlet, useNavigate } from 'react-router-dom';
-import { FolderTree, GitCommitHorizontal, Globe2, LogOut, Settings, Sparkles } from 'lucide-react';
+import {
+  BookOpen,
+  FolderTree,
+  GitCommitHorizontal,
+  Globe2,
+  ListTodo,
+  LogOut,
+  Settings,
+  Sparkles,
+} from 'lucide-react';
 import { useAuthStore } from '@/modules/auth';
 import {
   ProjectExplorer,
@@ -9,6 +18,8 @@ import {
 } from '@/modules/projects';
 import { AiSessionsPanel, useSessionsStore } from '@/modules/sessions';
 import { CommitChangesPanel, useGitCommitStore } from '@/modules/git';
+import { TasksPanel, useTasksStore } from '@/modules/tasks';
+import { SpecSidebar } from '@/modules/spec';
 import { PANEL_WIDTH_STEP, useWorkspaceStore } from '@/modules/workspace';
 import {
   EditorWorkspaceBridge,
@@ -187,10 +198,15 @@ export function AppLayout() {
     } else {
       useSessionsStore.getState().reset();
     }
+    void useTasksStore.getState().load(activeProjectId);
   }, [activeProjectId]);
 
   useEffect(() => {
-    if (!activeProjectId && useWorkspaceStore.getState().activePanel === 'commit') {
+    const panel = useWorkspaceStore.getState().activePanel;
+    if (
+      !activeProjectId &&
+      (panel === 'commit' || panel === 'tasks' || panel === 'spec')
+    ) {
       useWorkspaceStore.getState().setPanel('explorer');
     }
   }, [activeProjectId]);
@@ -209,6 +225,31 @@ export function AppLayout() {
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       const isMod = event.ctrlKey || event.metaKey;
+
+      // Shift+Insert в разделе «Задачи»: создать задачу (вне полей ввода/Monaco).
+      if (
+        event.code === 'Insert' &&
+        event.shiftKey &&
+        !isMod &&
+        !event.altKey &&
+        useWorkspaceStore.getState().activePanel === 'tasks'
+      ) {
+        const target = event.target as HTMLElement | null;
+        const editable = Boolean(
+          target?.closest('input, textarea, [contenteditable="true"], .monaco-editor'),
+        );
+        if (!editable) {
+          event.preventDefault();
+          event.stopPropagation();
+          if (event.repeat) return;
+          const hint = useTasksStore.getState().specPathHint;
+          void useTasksStore
+            .getState()
+            .createTask(hint ? { spec: [hint] } : undefined)
+            .catch(() => undefined);
+          return;
+        }
+      }
 
       // Ctrl+Shift+C: копировать относительный путь выбранного файла/папки,
       // перехватывая браузерное сочетание открытия DevTools.
@@ -295,7 +336,7 @@ export function AppLayout() {
           );
           const inSidebarList = Boolean(
             activeElement?.closest(
-              '[data-session-list="true"], [data-commit-file-list="true"], [role="tree"][aria-label="Файлы проекта"]',
+              '[data-session-list="true"], [data-commit-file-list="true"], [role="tree"][aria-label="Файлы проекта"], [data-tasks-list="true"], [data-spec-tree="true"]',
             ),
           );
           const target: 'spec' | 'sidebar' | null = inSpec
@@ -445,6 +486,56 @@ export function AppLayout() {
           focusList();
           window.requestAnimationFrame(focusList);
         });
+      } else if (event.code === 'Digit3') {
+        event.preventDefault();
+        if (event.repeat) return;
+        if (!useProjectsStore.getState().activeProjectId) return;
+        const workspace = useWorkspaceStore.getState();
+        const list = document.querySelector<HTMLElement>('[data-tasks-list="true"]');
+        if (
+          workspace.activePanel === 'tasks' &&
+          workspace.sidebarVisible &&
+          list &&
+          list.contains(document.activeElement)
+        ) {
+          workspace.togglePanel('tasks');
+          return;
+        }
+        workspace.setPanel('tasks');
+        const focusList = () => {
+          document
+            .querySelector<HTMLElement>('[data-tasks-list="true"]')
+            ?.focus({ preventScroll: true });
+        };
+        window.requestAnimationFrame(() => {
+          focusList();
+          window.requestAnimationFrame(focusList);
+        });
+      } else if (event.code === 'Digit4') {
+        event.preventDefault();
+        if (event.repeat) return;
+        if (!useProjectsStore.getState().activeProjectId) return;
+        const workspace = useWorkspaceStore.getState();
+        const tree = document.querySelector<HTMLElement>('[data-spec-tree="true"]');
+        if (
+          workspace.activePanel === 'spec' &&
+          workspace.sidebarVisible &&
+          tree &&
+          tree.contains(document.activeElement)
+        ) {
+          workspace.togglePanel('spec');
+          return;
+        }
+        workspace.setPanel('spec');
+        const focusTree = () => {
+          document
+            .querySelector<HTMLElement>('[data-spec-tree="true"]')
+            ?.focus({ preventScroll: true });
+        };
+        window.requestAnimationFrame(() => {
+          focusTree();
+          window.requestAnimationFrame(focusTree);
+        });
       }
     };
     window.addEventListener('keydown', onKeyDown, true);
@@ -494,6 +585,44 @@ export function AppLayout() {
               {sessionsCount}
             </span>
           )}
+        </button>
+
+        <button
+          type="button"
+          title={
+            activeProjectId
+              ? 'Задачи (Alt+3)'
+              : 'Задачи (Alt+3) — сначала откройте проект'
+          }
+          aria-label="Задачи"
+          aria-pressed={activePanel === 'tasks' && sidebarVisible}
+          disabled={!activeProjectId}
+          onClick={() => togglePanel('tasks')}
+          className={`${panelButtonClass(activePanel === 'tasks' && sidebarVisible)} disabled:cursor-default disabled:opacity-40 disabled:hover:bg-transparent disabled:hover:text-slate-400`}
+        >
+          {activePanel === 'tasks' && sidebarVisible && (
+            <span className="absolute left-[-2px] top-1/2 h-6 w-0.5 -translate-y-1/2 rounded-r bg-blue-400" />
+          )}
+          <ListTodo size={20} />
+        </button>
+
+        <button
+          type="button"
+          title={
+            activeProjectId
+              ? 'Спецификация (Alt+4)'
+              : 'Спецификация (Alt+4) — сначала откройте проект'
+          }
+          aria-label="Спецификация"
+          aria-pressed={activePanel === 'spec' && sidebarVisible}
+          disabled={!activeProjectId}
+          onClick={() => togglePanel('spec')}
+          className={`${panelButtonClass(activePanel === 'spec' && sidebarVisible)} disabled:cursor-default disabled:opacity-40 disabled:hover:bg-transparent disabled:hover:text-slate-400`}
+        >
+          {activePanel === 'spec' && sidebarVisible && (
+            <span className="absolute left-[-2px] top-1/2 h-6 w-0.5 -translate-y-1/2 rounded-r bg-blue-400" />
+          )}
+          <BookOpen size={20} />
         </button>
 
         <button
@@ -585,6 +714,10 @@ export function AppLayout() {
             <ProjectExplorer />
           ) : activePanel === 'ai' ? (
             <AiSessionsPanel />
+          ) : activePanel === 'tasks' ? (
+            <TasksPanel />
+          ) : activePanel === 'spec' ? (
+            <SpecSidebar />
           ) : (
             <CommitChangesPanel />
           )}

@@ -1,8 +1,10 @@
 import { create } from 'zustand';
 
-export type WorkspacePanel = 'explorer' | 'ai' | 'commit';
+export type WorkspacePanel = 'explorer' | 'ai' | 'commit' | 'tasks' | 'spec';
 
-type RegularWorkspacePanel = 'explorer' | 'ai';
+type RegularWorkspacePanel = 'explorer' | 'ai' | 'tasks' | 'spec';
+
+const REGULAR_PANELS: readonly RegularWorkspacePanel[] = ['explorer', 'ai', 'tasks', 'spec'];
 
 const AUTO_SCROLL_KEY = 'ai-ide:auto-scroll';
 const ACTIVE_PANEL_KEY = 'ai-ide:active-panel';
@@ -51,12 +53,14 @@ function readSidebarWidths(): Record<WorkspacePanel, number> {
     explorer: DEFAULT_SIDEBAR_WIDTH,
     ai: DEFAULT_SIDEBAR_WIDTH,
     commit: DEFAULT_SIDEBAR_WIDTH,
+    tasks: DEFAULT_SIDEBAR_WIDTH,
+    spec: DEFAULT_SIDEBAR_WIDTH,
   };
   try {
     const raw = localStorage.getItem(SIDEBAR_WIDTHS_KEY);
     if (!raw) return defaults;
     const parsed = JSON.parse(raw) as Partial<Record<WorkspacePanel, unknown>>;
-    for (const panel of ['explorer', 'ai', 'commit'] as const) {
+    for (const panel of ['explorer', 'ai', 'commit', 'tasks', 'spec'] as const) {
       const value = parsed[panel];
       if (typeof value === 'number' && Number.isFinite(value)) {
         defaults[panel] = clampWidth(value, MIN_SIDEBAR_WIDTH, MAX_SIDEBAR_WIDTH);
@@ -138,10 +142,14 @@ function readAlwaysOpenActions(): boolean {
   return readBoolean(ALWAYS_OPEN_ACTIONS_KEY, false);
 }
 
+function isRegularPanel(panel: unknown): panel is RegularWorkspacePanel {
+  return typeof panel === 'string' && (REGULAR_PANELS as readonly string[]).includes(panel);
+}
+
 function readActivePanel(): WorkspacePanel {
   try {
     const raw = localStorage.getItem(ACTIVE_PANEL_KEY);
-    return raw === 'ai' || raw === 'explorer' ? raw : 'explorer';
+    return isRegularPanel(raw) ? raw : 'explorer';
   } catch {
     return 'explorer';
   }
@@ -149,7 +157,7 @@ function readActivePanel(): WorkspacePanel {
 
 /** Сохраняем только обычные панели, чтобы после F5 открывался тот же экран. */
 function writeActivePanel(panel: WorkspacePanel) {
-  if (panel !== 'ai' && panel !== 'explorer') return;
+  if (!isRegularPanel(panel)) return;
   try {
     localStorage.setItem(ACTIVE_PANEL_KEY, panel);
   } catch {

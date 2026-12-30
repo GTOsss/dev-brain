@@ -1,0 +1,48 @@
+import type { ProjectTask } from '@/shared/types';
+
+export type TaskViewMode = 'list' | 'spec';
+export type TaskSort = 'created' | 'priority';
+export type TaskStatusFilter = 'all' | 'todo' | 'done';
+
+export function filterTasksByStatus(
+  tasks: ProjectTask[],
+  filter: TaskStatusFilter,
+): ProjectTask[] {
+  if (filter === 'all') return tasks;
+  return tasks.filter((task) => task.status === filter);
+}
+
+export function compareTasksByPriority(a: ProjectTask, b: ProjectTask): number {
+  if (b.priority !== a.priority) return b.priority - a.priority;
+  const dateDiff = Date.parse(b.createdAt) - Date.parse(a.createdAt);
+  if (dateDiff !== 0) return dateDiff;
+  return a.id.localeCompare(b.id);
+}
+
+export function sortTasks(tasks: ProjectTask[], sort: TaskSort): ProjectTask[] {
+  const list = [...tasks];
+  if (sort === 'priority') return list.sort(compareTasksByPriority);
+  return list.sort((a, b) => {
+    const dateDiff = Date.parse(b.createdAt) - Date.parse(a.createdAt);
+    if (dateDiff !== 0) return dateDiff;
+    return a.id.localeCompare(b.id);
+  });
+}
+
+export function priorityToneClass(priority: number): string {
+  if (priority >= 8) return 'border-red-500/50 bg-red-950/40 text-red-200';
+  if (priority >= 5) return 'border-amber-500/50 bg-amber-950/30 text-amber-200';
+  return 'border-slate-600 bg-white/5 text-slate-300';
+}
+
+export function formatTaskDate(iso: string): string {
+  const date = new Date(iso);
+  if (!Number.isFinite(date.getTime())) return '';
+  return date.toLocaleString('ru-RU', {
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}

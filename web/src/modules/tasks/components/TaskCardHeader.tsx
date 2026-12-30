@@ -1,0 +1,167 @@
+import { useEffect } from 'react';
+import {
+  Check,
+  Clock,
+  ExternalLink,
+  FileText,
+  Link2,
+  Trash2,
+} from 'lucide-react';
+import type { ProjectTask } from '@/shared/types';
+import { formatSpecPath } from '@/shared/specPaths';
+import { useProjectsStore } from '@/modules/projects/store';
+import { useWorkspaceStore } from '@/modules/workspace/store';
+import {
+  resolveSpecLink,
+  useSpecStore,
+} from '@/modules/spec';
+import { useTasksStore } from '../store';
+import { formatTaskDate, priorityToneClass } from '../taskView';
+
+export function TaskCardHeader({ task }: { task: ProjectTask }) {
+  const activeProjectId = useProjectsStore((state) => state.activeProjectId);
+  const specSections = useSpecStore((state) => state.sections);
+  const loadSpec = useSpecStore((state) => state.load);
+  const changeStatus = useTasksStore((state) => state.changeStatus);
+  const deleteTask = useTasksStore((state) => state.deleteTask);
+
+  useEffect(() => {
+    if (activeProjectId) void loadSpec(activeProjectId);
+  }, [activeProjectId, loadSpec]);
+
+  const done = task.status === 'done';
+  const hasExternalLink = Boolean(task.externalUrl);
+
+  const openSpecPath = (specPath: string) => {
+    const resolved = resolveSpecLink(specSections, specPath);
+    if (!resolved) return;
+    useWorkspaceStore.getState().setPanel('spec');
+    void useSpecStore.getState().openPath(specPath);
+  };
+
+  return (
+    <div
+      data-task-card-header="true"
+      className="flex shrink-0 flex-col gap-2 border-b border-black/40 bg-[#2b2d30] px-4 py-2.5"
+    >
+      <div className="flex flex-wrap items-center gap-2">
+        <button
+          type="button"
+          role="checkbox"
+          aria-checked={done}
+          title={done ? 'Вернуть в todo' : 'Отметить done'}
+          onClick={() => {
+            void changeStatus(task.id).catch(() => undefined);
+          }}
+          className={`flex h-4 w-4 shrink-0 items-center justify-center rounded border transition ${
+            done
+              ? 'border-emerald-400/70 bg-emerald-500/30 text-emerald-200'
+              : 'border-slate-500 text-transparent hover:border-blue-400 hover:bg-blue-500/20'
+          }`}
+        >
+          <Check size={11} />
+        </button>
+        <span
+          className={`min-w-0 flex-1 truncate text-sm font-medium ${
+            done ? 'text-slate-400 line-through' : 'text-slate-100'
+          }`}
+          title={task.title}
+        >
+          {task.title || task.id}
+        </span>
+        <span
+          title={`Приоритет ${task.priority} из 10`}
+          className={`shrink-0 rounded border px-1.5 py-0.5 text-[11px] font-semibold tabular-nums ${priorityToneClass(
+            task.priority,
+          )}`}
+        >
+          Приоритет {task.priority}
+        </span>
+        <span className="shrink-0 rounded border border-slate-700 bg-[#1e1f22] px-1.5 py-0.5 text-[11px] text-slate-300">
+          {done ? 'Done' : 'Todo'}
+        </span>
+        <button
+          type="button"
+          title="Удалить задачу"
+          aria-label="Удалить задачу"
+          onClick={() => {
+            if (!window.confirm(`Удалить задачу «${task.title}»?`)) return;
+            void deleteTask(task.id).catch(() => undefined);
+          }}
+          className="rounded p-1 text-slate-400 transition hover:bg-red-500/15 hover:text-red-300"
+        >
+          <Trash2 size={13} />
+        </button>
+      </div>
+
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-slate-500">
+        <span className="inline-flex items-center gap-1" title={`Создана: ${task.createdAt}`}>
+          <Clock size={11} />
+          Создана: {formatTaskDate(task.createdAt)}
+        </span>
+        <span
+          className="inline-flex items-center gap-1"
+          title={`Изменена: ${task.updatedAt}`}
+        >
+          Обновлена: {formatTaskDate(task.updatedAt)}
+        </span>
+        <span className="inline-flex items-center gap-1">
+          {task.source === 'local' ? (
+            <>Файл: {task.path}</>
+          ) : (
+            <>
+              Источник: {task.source}
+              {hasExternalLink && (
+                <a
+                  href={task.externalUrl ?? '#'}
+                  target="_blank"
+                  rel="noreferrer noopener"
+                  className="inline-flex items-center gap-1 text-blue-400 hover:text-blue-300"
+                  title={task.externalUrl ?? ''}
+                >
+                  {task.externalId || 'ссылка'} <ExternalLink size={10} />
+                </a>
+              )}
+            </>
+          )}
+        </span>
+      </div>
+
+      <div className="flex flex-wrap items-center gap-1.5">
+        <span className="inline-flex shrink-0 items-center gap-1 text-[11px] text-slate-500">
+          <Link2 size={12} />
+          Спецификация:
+        </span>
+        {task.spec.length === 0 ? (
+          <span className="text-[11px] text-slate-500">не привязана</span>
+        ) : (
+          task.spec.map((specPath) => {
+            const resolved = resolveSpecLink(specSections, specPath);
+            const label = formatSpecPath(specPath);
+            return resolved ? (
+              <button
+                key={specPath}
+                type="button"
+                title={`Открыть в разделе «Спецификация»: ${specPath}`}
+                onClick={() => openSpecPath(specPath)}
+                className="inline-flex max-w-full items-center gap-1 rounded border border-blue-500/40 bg-blue-600/15 px-1.5 py-0.5 text-[11px] text-blue-200 transition hover:border-blue-400 hover:bg-blue-600/30 hover:text-white"
+              >
+                <FileText size={11} className="shrink-0" />
+                <span className="truncate">{label}</span>
+              </button>
+            ) : (
+              <span
+                key={specPath}
+                title={`Путь не найден в текущей .spec/: ${specPath}`}
+                className="inline-flex max-w-full items-center gap-1 rounded border border-amber-500/40 bg-amber-950/20 px-1.5 py-0.5 text-[11px] text-amber-200/80"
+              >
+                <FileText size={11} className="shrink-0" />
+                <span className="truncate line-through">{label}</span>
+              </span>
+            );
+          })
+        )}
+      </div>
+    </div>
+  );
+}

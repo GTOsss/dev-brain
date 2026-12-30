@@ -359,6 +359,7 @@ export class ProjectFilesService {
       '.ai-ide',
       '.idea',
       '.spec',
+      '.task-manager',
       '.cache',
     ]);
     const files: Array<{ path: string; name: string }> = [];

@@ -1540,6 +1540,7 @@ export class OpencodeService {
       let resultResolved = false;
       let files: string[] = [];
       let sessionId: string | null = options.sessionId ?? null;
+      let sessionTitle: string | null = null;
       let text = '';
       let errorText: string | undefined;
       let steps = 0;
@@ -1585,6 +1586,13 @@ export class OpencodeService {
       const emit = (event: OpencodeEvent) => {
         lastActivityAt = Date.now();
         options.onEvent(event);
+      };
+
+      const applySessionTitle = (rawTitle: unknown) => {
+        const next = typeof rawTitle === 'string' ? rawTitle.trim() : '';
+        if (!next || next === sessionTitle) return;
+        sessionTitle = next;
+        emit({ type: 'title', content: next, title: next });
       };
 
       const appendText = (chunk: string) => {
@@ -1940,9 +1948,20 @@ export class OpencodeService {
         `${String(data.assistantMessageID ?? '')}:${String(data.ordinal ?? 0)}`;
 
       const handleEvent = (event: OpencodeSseEvent) => {
-        if (completed) return;
         const type = event.type ?? '';
         if (!type) return;
+        // Название сессии OpenCode может прийти уже после завершения ответа —
+        // фиксируем его до проверки completed, чтобы не потерять обновление.
+        if (type === 'session.renamed') {
+          const renamed = (event.data ?? {}) as Record<string, any>;
+          const renamedSessionId =
+            typeof renamed.sessionID === 'string' ? renamed.sessionID : null;
+          if (renamedSessionId && renamedSessionId === sessionId) {
+            applySessionTitle(renamed.title);
+          }
+          return;
+        }
+        if (completed) return;
 
         if (type === 'permission.asked') {
           const data = (event.data ?? {}) as Record<string, any>;
@@ -2617,6 +2636,25 @@ export class OpencodeService {
           } catch {
             // снимок контекста не критичен для сохранения ответа
           }
+          if (sessionId && baseUrl && authHeader) {
+            try {
+              const sessionResponse = await apiRequest(
+                `/api/session/${encodeURIComponent(sessionId)}`,
+                'GET',
+                undefined,
+                5000,
+              );
+              const sessionData =
+                sessionResponse && typeof sessionResponse === 'object'
+                  ? ((sessionResponse as Record<string, any>).data ?? sessionResponse)
+                  : null;
+              if (sessionData && typeof sessionData === 'object') {
+                applySessionTitle((sessionData as Record<string, any>).title);
+              }
+            } catch {
+              // название сессии не критично для сохранения ответа
+            }
+          }
           cleanup();
           if (beforeManifest) {
             try {
@@ -2642,6 +2680,7 @@ export class OpencodeService {
               steps,
               files,
               contextUsage,
+              title: sessionTitle,
               interrupted,
               error: errorText,
             });

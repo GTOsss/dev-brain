@@ -29,6 +29,7 @@ const DEFAULT_IGNORED_DIRS = [
   '.ai-ide',
   '.idea',
   '.spec',
+  '.task-manager',
   '.vscode',
   'target',
   'vendor',

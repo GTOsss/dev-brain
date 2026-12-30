@@ -70,6 +70,31 @@ export interface ProjectFileContent {
   mtimeMs: number;
 }
 
+export type TaskStatus = 'todo' | 'done';
+
+export type TaskSource = 'local' | (string & {});
+
+export interface ProjectTask {
+  id: string;
+  /** Путь от корня проекта: `.task-manager/todo/<id>.md`. */
+  path: string;
+  title: string;
+  status: TaskStatus;
+  /** Числовая шкала 1–10, 10 — наивысший приоритет. */
+  priority: number;
+  /** Пути внутри `.spec/` (`<раздел>/<файл>.md` или `<раздел>`). */
+  spec: string[];
+  createdAt: string;
+  updatedAt: string;
+  source: TaskSource;
+  externalId: string | null;
+  externalUrl: string | null;
+}
+
+export interface ProjectTasksResponse {
+  tasks: ProjectTask[];
+}
+
 export type GitFileStatus =
   | 'modified'
   | 'added'

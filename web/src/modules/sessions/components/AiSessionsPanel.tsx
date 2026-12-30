@@ -4,15 +4,38 @@ import {
   useRef,
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
+  type MouseEvent as ReactMouseEvent,
 } from 'react';
 import { Loader2, MessageSquare, Plus, Search, Trash2, X } from 'lucide-react';
 import { getListPageStep, getPageTargetIndex } from '@/shared/ui/listKeyboard';
+import { splitSpecSegments, type SpecPathChip } from '@/shared/specPaths';
 import { useProjectsStore } from '@/modules/projects';
 import { useSessionsStore } from '@/modules/sessions/store';
+import { SpecChip } from './SpecChips';
 
 interface SpeedSearchState {
   query: string;
   matchIndex: number;
+}
+
+/** Разделяет заголовок сессии на обычный текст и чипы путей `.spec/`. */
+function parseSessionTitle(title: string): { text: string; chips: SpecPathChip[] } {
+  const segments = splitSpecSegments(title);
+  const textParts: string[] = [];
+  const chips: SpecPathChip[] = [];
+  const seen = new Set<string>();
+  for (const segment of segments) {
+    if (segment.type === 'text') {
+      textParts.push(segment.text);
+    } else if (!seen.has(segment.chip.token)) {
+      seen.add(segment.chip.token);
+      chips.push(segment.chip);
+    }
+  }
+  return {
+    text: textParts.join(' ').replace(/\s+/g, ' ').trim(),
+    chips,
+  };
 }
 
 function focusSessionContent() {
@@ -47,6 +70,8 @@ export function AiSessionsPanel() {
   } = useSessionsStore();
 
   const [cursorId, setCursorId] = useState<string | null>(activeSessionId);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
+  const [selectionAnchorId, setSelectionAnchorId] = useState<string | null>(null);
   const [listFocused, setListFocused] = useState(false);
   const [speedSearch, setSpeedSearch] = useState<SpeedSearchState | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
@@ -72,6 +97,21 @@ export function AiSessionsPanel() {
     if (!cursorId) return;
     rowRefs.current.get(cursorId)?.scrollIntoView({ block: 'nearest' });
   }, [cursorId]);
+
+  useEffect(() => {
+    setSelectedIds((previous) => {
+      if (previous.size === 0) return previous;
+      const next = new Set<string>();
+      for (const session of sessions) {
+        if (previous.has(session.id)) next.add(session.id);
+      }
+      return next.size === previous.size ? previous : next;
+    });
+    setSelectionAnchorId((previous) => {
+      if (!previous) return previous;
+      return sessions.some((session) => session.id === previous) ? previous : null;
+    });
+  }, [sessions]);
 
   useEffect(() => {
     if (!speedSearchOpen) return;
@@ -146,8 +186,67 @@ export function AiSessionsPanel() {
   const openSession = (id: string) => {
     setSpeedSearch(null);
     setCursorId(id);
+    setSelectedIds(new Set([id]));
+    setSelectionAnchorId(id);
     void select(id);
     focusSessionContent();
+  };
+
+  const getRangeIds = (fromId: string, toId: string): string[] => {
+    const fromIndex = sessions.findIndex((session) => session.id === fromId);
+    const toIndex = sessions.findIndex((session) => session.id === toId);
+    if (fromIndex < 0 || toIndex < 0) return [];
+    const start = Math.min(fromIndex, toIndex);
+    const end = Math.max(fromIndex, toIndex);
+    return sessions.slice(start, end + 1).map((session) => session.id);
+  };
+
+  const selectRangeTo = (targetId: string, anchorId: string | null) => {
+    const anchor =
+      anchorId && sessions.some((session) => session.id === anchorId)
+        ? anchorId
+        : cursorId && sessions.some((session) => session.id === cursorId)
+          ? cursorId
+          : targetId;
+    setSelectedIds(new Set(getRangeIds(anchor, targetId)));
+    setSelectionAnchorId(anchor);
+  };
+
+  const deleteSessions = (ids: string[]) => {
+    const existing = sessions.filter((session) => ids.includes(session.id)).map((s) => s.id);
+    if (existing.length === 0) return;
+    setSelectedIds(new Set());
+    setSelectionAnchorId(null);
+    void (async () => {
+      for (const id of existing) {
+        await remove(id);
+      }
+    })();
+  };
+
+  const handleRowClick = (
+    event: ReactMouseEvent<HTMLDivElement>,
+    sessionId: string,
+  ) => {
+    if (event.shiftKey) {
+      event.preventDefault();
+      setCursorId(sessionId);
+      selectRangeTo(sessionId, selectionAnchorId);
+      return;
+    }
+    if (event.ctrlKey || event.metaKey) {
+      event.preventDefault();
+      setCursorId(sessionId);
+      setSelectedIds((previous) => {
+        const next = new Set(previous);
+        if (next.has(sessionId)) next.delete(sessionId);
+        else next.add(sessionId);
+        return next;
+      });
+      setSelectionAnchorId(sessionId);
+      return;
+    }
+    openSession(sessionId);
   };
 
   const handleListKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
@@ -155,6 +254,7 @@ export function AiSessionsPanel() {
     if (sessions.length === 0) return;
     const key = event.key;
     const currentIndex = cursorId ? sessions.findIndex((s) => s.id === cursorId) : -1;
+    const modifier = event.ctrlKey || event.metaKey;
 
     if (
       key === 'ArrowDown' ||
@@ -164,6 +264,7 @@ export function AiSessionsPanel() {
       key === 'Home' ||
       key === 'End'
     ) {
+      if (event.altKey) return;
       event.preventDefault();
       let nextIndex = 0;
       if (key === 'Home') nextIndex = 0;
@@ -190,7 +291,79 @@ export function AiSessionsPanel() {
         );
       }
       const target = sessions[nextIndex];
-      if (target) setCursorId(target.id);
+      if (!target) return;
+      setCursorId(target.id);
+      if (event.shiftKey) {
+        selectRangeTo(target.id, selectionAnchorId);
+      } else if (!modifier) {
+        setSelectedIds(new Set([target.id]));
+        setSelectionAnchorId(target.id);
+      }
+      return;
+    }
+
+    if (key === ' ' && !event.altKey && !event.shiftKey) {
+      event.preventDefault();
+      const target = sessions.find((session) => session.id === cursorId) ?? sessions[0];
+      if (!target) return;
+      if (modifier) {
+        setSelectedIds((previous) => {
+          const next = new Set(previous);
+          if (next.has(target.id)) next.delete(target.id);
+          else next.add(target.id);
+          return next;
+        });
+      } else {
+        setSelectedIds((previous) =>
+          previous.size === 1 && previous.has(target.id)
+            ? new Set()
+            : new Set([target.id]),
+        );
+      }
+      setSelectionAnchorId(target.id);
+      const next = sessions[currentIndex + 1];
+      if (next) setCursorId(next.id);
+      return;
+    }
+
+    if (
+      (key === 'Delete' || event.code === 'Delete') &&
+      !event.ctrlKey &&
+      !event.metaKey &&
+      !event.altKey &&
+      !event.shiftKey
+    ) {
+      event.preventDefault();
+      event.stopPropagation();
+      const ids =
+        selectedIds.size > 0
+          ? [...selectedIds]
+          : cursorId
+            ? [cursorId]
+            : [];
+      deleteSessions(ids);
+      return;
+    }
+
+    if (
+      (event.code === 'KeyA' || key.toLowerCase() === 'a' || key.toLowerCase() === 'ф') &&
+      modifier &&
+      !event.shiftKey &&
+      !event.altKey
+    ) {
+      event.preventDefault();
+      setSelectedIds(new Set(sessions.map((session) => session.id)));
+      setSelectionAnchorId(cursorId ?? sessions[0]?.id ?? null);
+      return;
+    }
+
+    if (key === 'Escape' && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey) {
+      if (selectedIds.size > 0) {
+        event.preventDefault();
+        event.stopPropagation();
+        setSelectedIds(new Set());
+        setSelectionAnchorId(null);
+      }
       return;
     }
 
@@ -277,6 +450,7 @@ export function AiSessionsPanel() {
         data-session-list="true"
         role="listbox"
         aria-label="Список AI-сессий"
+        aria-multiselectable="true"
         tabIndex={0}
         onKeyDown={handleListKeyDown}
         onFocus={() => setListFocused(true)}
@@ -300,7 +474,11 @@ export function AiSessionsPanel() {
             {sessions.map((session) => {
               const active = session.id === activeSessionId;
               const isCursor = session.id === cursorId;
+              const isSelected = selectedIds.has(session.id);
               const busy = busySessionIds[session.id] === true || (active && pending);
+              const titleParts = parseSessionTitle(session.title);
+              const displayTitle =
+                titleParts.text || (titleParts.chips.length === 0 ? session.title : '');
               return (
                 <li key={session.id} className="group relative">
                   <div
@@ -309,38 +487,62 @@ export function AiSessionsPanel() {
                       else rowRefs.current.delete(session.id);
                     }}
                     role="option"
-                    aria-selected={isCursor}
-                    onClick={() => openSession(session.id)}
+                    aria-selected={isSelected}
+                    data-session-selected={isSelected ? 'true' : undefined}
+                    data-session-cursor={isCursor ? 'true' : undefined}
+                    onClick={(event) => handleRowClick(event, session.id)}
                     title={session.title}
-                    className={`flex w-full cursor-pointer select-none items-center gap-2 px-3 py-1.5 pr-8 text-left text-sm transition ${
+                    className={`flex w-full cursor-pointer select-none items-start gap-2 px-3 py-1.5 pr-8 text-left text-sm transition ${
                       isCursor
                         ? listFocused || speedSearch
                           ? 'bg-[#2e436e] text-white'
                           : 'bg-[#393b40] text-slate-100'
-                        : active
-                          ? 'bg-blue-600/20 text-slate-100'
-                          : 'text-slate-300 hover:bg-white/5 hover:text-white'
+                        : isSelected
+                          ? 'bg-blue-600/30 text-white'
+                          : active
+                            ? 'bg-blue-600/20 text-slate-100'
+                            : 'text-slate-300 hover:bg-white/5 hover:text-white'
                     }`}
                   >
                     {busy ? (
-                      <Loader2 size={14} className="shrink-0 animate-spin text-blue-400" />
+                      <Loader2
+                        size={14}
+                        className="mt-0.5 shrink-0 animate-spin text-blue-400"
+                      />
                     ) : (
                       <MessageSquare
                         size={14}
-                        className={`shrink-0 ${
+                        className={`mt-0.5 shrink-0 ${
                           active || isCursor ? 'text-blue-400' : 'text-slate-500'
                         }`}
                       />
                     )}
-                    <span className="min-w-0 flex-1 truncate">
-                      {renderSessionTitle(session.title)}
-                    </span>
+                    <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                      {displayTitle && (
+                        <span className="min-w-0 truncate">
+                          {renderSessionTitle(displayTitle)}
+                        </span>
+                      )}
+                      {titleParts.chips.length > 0 && (
+                        <span className="flex min-w-0 flex-wrap items-center gap-1">
+                          {titleParts.chips.map((chip) => (
+                            <SpecChip key={chip.token} chip={chip} />
+                          ))}
+                        </span>
+                      )}
+                    </div>
                   </div>
                   <button
                     type="button"
                     title="Удалить сессию"
                     onClick={(event) => {
                       event.stopPropagation();
+                      setSelectedIds((previous) => {
+                        if (!previous.has(session.id)) return previous;
+                        const next = new Set(previous);
+                        next.delete(session.id);
+                        return next;
+                      });
                       void remove(session.id);
                     }}
                     className="absolute right-1.5 top-1/2 -translate-y-1/2 rounded p-1 text-slate-500 opacity-0 transition hover:bg-white/10 hover:text-red-400 focus:opacity-100 group-hover:opacity-100"

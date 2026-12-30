@@ -31,6 +31,8 @@ interface SessionComposerProps {
   docked?: boolean;
   /** Внешняя вставка/удаление путей `.spec/` (выбор в SpecPicker). */
   insertRequest?: ComposerInsertRequest | null;
+  /** Запрос из `insertRequest` применён — владелец может считать его одноразовым. */
+  onInsertRequestApplied?: (id: number) => void;
   /** Синхронизация отмеченных в дереве спецификации путей с чипами черновика. */
   onSpecTokensChange?: (relativePaths: string[]) => void;
 }
@@ -44,6 +46,7 @@ export function SessionComposer({
   showAltShortcut = false,
   docked = true,
   insertRequest = null,
+  onInsertRequestApplied,
   onSpecTokensChange,
 }: SessionComposerProps) {
   const [input, setInput] = useState(() => readSessionDraft(sessionId));
@@ -64,6 +67,12 @@ export function SessionComposer({
     if (!insertRequest || insertRequest.sessionId !== sessionId) return;
     if (lastInsertIdRef.current === insertRequest.id) return;
     lastInsertIdRef.current = insertRequest.id;
+    if (disabled) {
+      // В заблокированном композере (идёт генерация или нет соединения)
+      // вставка/удаление чипов не применяется к черновику.
+      onInsertRequestApplied?.(insertRequest.id);
+      return;
+    }
     const editor = editorRef.current;
     let next = inputValueRef.current;
     let caret = editor?.getCaretOffset() ?? next.length;
@@ -83,7 +92,8 @@ export function SessionComposer({
     if (next !== inputValueRef.current) {
       applyInput(next);
     }
-  }, [insertRequest, sessionId]);
+    onInsertRequestApplied?.(insertRequest.id);
+  }, [insertRequest, sessionId, disabled, onInsertRequestApplied]);
 
   useEffect(() => {
     onSpecTokensChange?.(extractSpecRelativePaths(input));

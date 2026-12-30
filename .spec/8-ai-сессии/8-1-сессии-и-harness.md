@@ -21,8 +21,9 @@
   хранится в `localStorage['ai-ide:active-session:<projectId>']`.
 - Серверный `PATCH /api/sessions/:id` умеет `title`, `harnessEnabled`, `safeMode`,
   `harnessPresetId`; в UI ручного переименования нет — заголовок автоматически берётся из
-  первого сообщения пользователя (`touchTitle`, до 50 символов + `…`, в БД до 80) с broadcast
-  `session:updated`.
+  короткого названия сессии OpenCode (`session.renamed` / `GET /api/session/:id`, в БД до 80
+  символов) с broadcast `session:updated`, а до его появления используется заглушка из первого
+  сообщения (`buildFallbackSessionTitle`: без сырых токенов `/.spec/...`, до 50 символов + `…`).
 - Создание сессии наследует `harnessEnabled`/`harnessPresetId` пользователя; смена пресета или
   `harnessEnabled` в сессии запоминается в записи пользователя. `harnessEnabled` при запуске
   фактически не проверяется.
@@ -34,7 +35,17 @@
 - Панель «AI-сессии» (`Alt+2`): список чатов, создание (`+` или `Ctrl+Alt+N`/`Ctrl+N` при
   активной панели `ai`), удаление, выбор, Speed Search по заголовку (набор символов, `↑/↓`,
   `Enter`, `Esc`), спиннер у любой сессии, которая сейчас выполняется (синхронизируется в
-  реальном времени независимо от выбранного чата).
+  реальном времени независимо от выбранного чата). Заголовок сессии показывается как имя без
+  токенов `/.spec/...`, а чипы спецификации — отдельным рядом под именем (как в сообщениях чата).
+- **Множественный выбор в списке сессий** (в духе JetBrains): `Shift+клик`/`Shift+↑/↓/PageUp/PageDown/Home/End`
+  — выбор диапазона от якоря, `Ctrl/Cmd+клик` — переключить отдельную сессию, `Space` — выбрать
+  только фокусный пункт (повторный `Space` снимает выбор) и перейти к следующему,
+  `Ctrl/Cmd+Space` — добавить/убрать фокусный пункт, сохранив уже выбранные, и перейти к
+  следующему (удобно выбирать через одну), `Ctrl/Cmd+A` — выбрать все, `Esc` — снять выбор.
+  `Delete` удаляет все выбранные сессии (а если выбор пуст — фокусную); выбранные строки
+  подсвечиваются и помечаются `data-session-selected="true"`. Обычная навигация `↑/↓` без
+  модификаторов схлопывает выбор на фокусной строке; `Ctrl/Cmd+↑/↓` двигает курсор, сохраняя
+  выбор. Кнопка-корзина на строке удаляет только эту сессию.
 - Новый пустой чат вместо заглушки «Сессия готова» показывает обзорщик спецификации
   (`SpecPicker`) — дерево `.spec/` слева и Markdown-превью выбранного файла справа; подробно
   см. `.spec/8-ai-сессии/8-4-обзорщик-спецификации.md`.
@@ -131,12 +142,12 @@
 | Файл | Роль |
 | --- | --- |
 | `server/src/sessions/sessions.controller.ts` | REST сессий/сообщений + endpoint комментария к действию |
-| `server/src/sessions/sessions.service.ts` | CRUD сессий/сообщений, `session_runs`, `setActionComment` под pessimistic-блокировкой, `findOwnedWithProject`, `findSessionContext`, `updateMessage`/`upsertAssistantMessage`, `touchTitle` |
-| `server/src/sessions/sessions.gateway.ts` | Socket.IO: join/leave/send/form/permission, live-состояние, трансляция событий, фиксация результатов/ошибок, восстановление потерянных прогонов (`recoverOrFailRun`), broadcast комментариев |
+| `server/src/sessions/sessions.service.ts` | CRUD сессий/сообщений, `session_runs`, `setActionComment` под pessimistic-блокировкой, `findOwnedWithProject`, `findSessionContext`, `updateMessage`/`upsertAssistantMessage`, `touchTitle`, `updateTitleIfChanged` |
+| `server/src/sessions/sessions.gateway.ts` | Socket.IO: join/leave/send/form/permission, live-состояние, трансляция событий, фиксация результатов/ошибок, восстановление потерянных прогонов (`recoverOrFailRun`), заголовок из OpenCode (`applyOpencodeTitle`, `buildFallbackSessionTitle`), broadcast комментариев |
 | `server/src/sessions/sessions.module.ts` | Модуль |
 | `server/src/sessions/dto/create-session.dto.ts`, `update-session.dto.ts` | DTO (`title`, `harnessEnabled`, `safeMode`, `harnessPresetId`) |
-| `server/src/opencode/opencode.service.ts` | Запуск OpenCode-сервера в проекте, обработка SSE, сборка результата (text/reasoning/timeline/usage/files/contextUsage/interrupted), `interrupt` через `/api/session/:id/interrupt`, чтение `/context/usage` и лимита модели, `recoverSessionAnswer` (экспорт сессии OpenCode), `completeText`, `streamText`, окружение (`_data`/`_temp`/`_system`)/авторизация |
-| `server/src/opencode/opencode.types.ts` | Контракт `OpencodeEvent/Action/Form/Permission/Result/ContextUsage/ActionComment/Assessment/RecoveredAnswer`, `MessageMeta` (`contextUsage`, `interrupted`, `recoveredFrom`, `lost`, `error`) |
+| `server/src/opencode/opencode.service.ts` | Запуск OpenCode-сервера в проекте, обработка SSE, сборка результата (text/reasoning/timeline/usage/files/contextUsage/title/interrupted), `session.renamed` и чтение `title` из `GET /api/session/:id`, `interrupt` через `/api/session/:id/interrupt`, чтение `/context/usage` и лимита модели, `recoverSessionAnswer` (экспорт сессии OpenCode), `completeText`, `streamText`, окружение (`_data`/`_temp`/`_system`)/авторизация |
+| `server/src/opencode/opencode.types.ts` | Контракт `OpencodeEvent/Action/Form/Permission/Result/ContextUsage/ActionComment/Assessment/RecoveredAnswer`, событие `title`, `OpencodeResult.title`, `MessageMeta` (`contextUsage`, `interrupted`, `recoveredFrom`, `lost`, `error`) |
 | `server/src/opencode/harness-runner.service.ts` | Управление detached-прогонами на диске (`_runs/<sessionId>`), архивирование прогонов в `_history`, `followRun`, control-очередь (`stopRun`) |
 | `server/src/opencode/harness-worker.ts` | Detached-воркер одного прогона: `events.jsonl`, `state.json`, `result.json`, `worker.pid`, опрос `control/*.json` (`stop`, `form-*`, `permission-reply`) |
 | `server/src/opencode/harness-launcher.ts`, `harness-runner.types.ts`, `opencode.module.ts` | Запуск воркера-сироты, типы, модуль |
@@ -151,7 +162,7 @@
 | `web/src/modules/sessions/store.ts` | Zustand-стор: сокет, REST, всё live-состояние, обработчики событий, actions |
 | `web/src/modules/sessions/toolDisplay.ts` | Форматирование `input`/metadata инструментов и summary |
 | `web/src/modules/sessions/actionFolding.ts` | Состояние раскрытия действий, раскрыть/свернуть все |
-| `web/src/modules/sessions/components/AiSessionsPanel.tsx` | Список сессий: create/select/delete, Speed Search |
+| `web/src/modules/sessions/components/AiSessionsPanel.tsx` | Список сессий: create/select/delete, множественный выбор (`Shift`/`Ctrl`+клик, `Space`/`Ctrl+Space`, `Ctrl+A`, `Delete`), Speed Search, раздельный рендер имени и чипов `/.spec/...` (`parseSessionTitle` + `SpecChip`) |
 | `web/src/modules/sessions/components/SessionMessageList.tsx` | Лента сообщений, таймлайн, live-сообщение, файлы, ответы форм, чипы `/.spec/...` в сообщениях пользователя, автоскролл, хоткеи сворачивания |
 | `web/src/modules/sessions/components/ActionTimeline.tsx` | Карточка действия: поля, читаемый/raw вид, объяснение LLM |
 | `web/src/modules/sessions/components/ReasoningBlock.tsx` | Сворачиваемый блок рассуждений |
@@ -226,6 +237,25 @@
   actionId, message? }` (см. 8-3).
 
 ## Как реализовано
+
+### Заголовок сессии
+
+- Основной источник — короткое название, которое OpenCode генерирует сам. `opencode.service`
+  ловит SSE `session.renamed { data: { sessionID, title } }` (до проверки `completed`, чтобы не
+  потерять событие после завершения ответа) и дублирующе читает `title` из
+  `GET /api/session/:id` в `finally` перед остановкой сервера; название попадает в
+  `OpencodeResult.title` и событие `title`. Gateway (`applyOpencodeTitle` →
+  `SessionsService.updateTitleIfChanged`) обновляет `sessions.title` (до 80 символов) только при
+  изменении и рассылает `session:updated` владельцу (комната `user:<ownerId>`) либо в комнату
+  сессии.
+- Заглушка до появления названия OpenCode (и если он его не сгенерировал) строится из первого
+  сообщения (`buildFallbackSessionTitle`): токены `/.spec/...` заменяются читаемыми именами
+  файлов/разделов, пробелы схлопываются, результат обрезается до 50 символов + `…`.
+- Старые сессии с сырыми путями в заголовке обновятся при следующем прогоне (GET вернёт уже
+  существующий `title` OpenCode); до этого `AiSessionsPanel` раскладывает заголовок через
+  `splitSpecSegments`/`parseSessionTitle` на имя без токенов (первая строка, `truncate`) и
+  отдельный ряд чипов `SpecChip` (дубли по токену схлопываются). Speed Search ищет по исходному
+  `session.title`.
 
 ### Статусы занятости сессий в списке чатов
 
@@ -325,8 +355,11 @@ reasoning → actions → content.
   следующего прогона (исторический контекст задним числом не запрашивается).
 - `meta.usage`/`meta.steps`/стоимость сохраняются, но отдельно в UI не отображаются (контекстный
   бейдж показывает только токены активного контекста и размер окна).
-- Нет переименования сессии в UI (серверный `PATCH title` есть); `harnessEnabled` в UI не
-  переключается и при запуске не проверяется.
+- Нет ручного переименования сессии в UI (серверный `PATCH title` есть); `harnessEnabled` в UI
+  не переключается и при запуске не проверяется. Заголовок старой сессии с сырым путём
+  обновляется на название OpenCode только после следующего сообщения в этой сессии (или если
+  OpenCode не вернул `title` — остаётся очищенная заглушка/старый заголовок, разложенный на имя и
+  чипы).
 - В списке чатов показывается только бинарный статус «выполняется» (спиннер); различий между
   генерацией, ожиданием формы и подтверждения нет. Нет закладок/пинов/групп/поиска по
   сообщениям.

@@ -88,6 +88,19 @@ function isMarkdownFile(name: string | undefined, languageId: string | undefined
   return Boolean(name && /\.(md|markdown)$/i.test(name));
 }
 
+/** Для превью файлов задач `.task-manager/` скрываем YAML frontmatter (он виден в исходнике). */
+function stripTaskFrontmatter(content: string): string {
+  const normalized = content.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
+  const lines = normalized.split('\n');
+  if (lines[0]?.trim() !== '---') return content;
+  for (let index = 1; index < lines.length; index += 1) {
+    if (lines[index].trim() === '---') {
+      return lines.slice(index + 1).join('\n');
+    }
+  }
+  return content;
+}
+
 function unicodeHighlightOptionsForLanguage(languageId: string | undefined) {
   const isProse = Boolean(languageId && PROSE_LANGUAGE_IDS.has(languageId));
   return {
@@ -211,9 +224,15 @@ export function EditorArea() {
     }
     let cancelled = false;
     let timer: number | null = null;
+    const isTaskFile = Boolean(activeRelativePath?.startsWith('.task-manager/'));
+    const formatPreview = (raw: string) => (isTaskFile ? stripTaskFrontmatter(raw) : raw);
+    const applyContent = (next: string) => {
+      if (cancelled) return;
+      setMarkdownContent((previous) => (previous === next ? previous : next));
+    };
     const sync = () => {
       const model = editorModelService.getModel(activeUri);
-      if (!cancelled) setMarkdownContent(model ? model.getValue() : '');
+      applyContent(model ? formatPreview(model.getValue()) : '');
     };
     sync();
     const off = editorModelService.onDidChangeContent((event) => {
@@ -221,7 +240,7 @@ export function EditorArea() {
       if (timer !== null) window.clearTimeout(timer);
       timer = window.setTimeout(() => {
         timer = null;
-        if (!cancelled) setMarkdownContent(event.model.getValue());
+        applyContent(formatPreview(event.model.getValue()));
       }, 120);
     });
     return () => {
@@ -229,7 +248,7 @@ export function EditorArea() {
       off();
       if (timer !== null) window.clearTimeout(timer);
     };
-  }, [activeUri, activeIsMarkdown, tabs]);
+  }, [activeUri, activeRelativePath, activeIsMarkdown]);
 
   // Пересчитываем раскладку Monaco после смены режима превью или ширины панелей.
   useEffect(() => {
@@ -928,6 +947,12 @@ export function EditorArea() {
     }
     if (editor?.getModel()) {
       pendingFocusRef.current = null;
+      if (focusRequest.line) {
+        editor.setPosition(
+          new monaco.Position(focusRequest.line, focusRequest.column ?? 1),
+        );
+        editor.revealLineInCenterIfOutsideViewport(focusRequest.line);
+      }
       editor.focus();
     } else if (requested) {
       pendingFocusRef.current = requested;

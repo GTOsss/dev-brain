@@ -182,6 +182,8 @@ export interface OpencodeResult {
   files: string[];
   /** Снимок заполненности контекстного окна после прогона. */
   contextUsage?: OpencodeContextUsage | null;
+  /** Короткое название сессии, сгенерированное OpenCode (`session.renamed`/`GET /api/session/:id`). */
+  title?: string | null;
   /** Прогон прерван пользователем (Stop/interrupt). */
   interrupted?: boolean;
   error?: string;
@@ -229,6 +231,7 @@ export type OpencodeEvent =
   | { type: 'context'; content: string; context: OpencodeContextUsage }
   | { type: 'tool'; content: string; action: OpencodeAction }
   | { type: 'step'; content: string }
+  | { type: 'title'; content: string; title: string }
   | { type: 'form'; content: string; form: OpencodeForm }
   | {
       type: 'formSettled';

@@ -159,6 +159,34 @@ function buildFormAnswers(form: OpencodeForm, answer: OpencodeFormAnswer): Messa
   };
 }
 
+const SPEC_TOKEN_RE = /\/\.spec\/(?:[^\s]*?\.md|[^\s]+)/g;
+
+/** Читаемое имя файла/раздела из пути `.spec/` для заголовка-заглушки. */
+function formatSpecTitleName(relativePath: string): string {
+  const segments = relativePath.split('/').filter(Boolean);
+  const last = segments[segments.length - 1] ?? relativePath;
+  return (
+    last
+      .replace(/\.md$/i, '')
+      .replace(/^\s*\d+(?:[._-]\d+)*[._\s-]+/, '')
+      .replace(/[-_]+/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim() || relativePath
+  );
+}
+
+/** Заголовок-заглушка из первого сообщения: без сырых токенов `/.spec/...`. */
+function buildFallbackSessionTitle(content: string): string {
+  const readable = content
+    .replace(SPEC_TOKEN_RE, (token) =>
+      formatSpecTitleName(token.replace(/^\/\.spec\//, '')),
+    )
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!readable) return '';
+  return readable.length > 50 ? `${readable.slice(0, 50)}…` : readable;
+}
+
 function formatFormAnswersText(formAnswers: MessageFormAnswers): string {
   const lines = ['Ответы на вопросы harness:'];
   for (const item of formAnswers.items) {
@@ -573,7 +601,7 @@ export class SessionsGateway implements OnGatewayConnection, OnModuleInit {
 
       const existing = await this.sessions.getMessages(user.id, sessionId);
       if (existing.filter((m) => m.role === MessageRole.USER).length === 1) {
-        const title = content.length > 50 ? `${content.slice(0, 50)}…` : content;
+        const title = buildFallbackSessionTitle(content);
         if (title) {
           const savedTitle = await this.sessions.touchTitle(sessionId, title);
           this.server.to(room).emit('session:updated', { sessionId, title: savedTitle });
@@ -737,6 +765,10 @@ export class SessionsGateway implements OnGatewayConnection, OnModuleInit {
         message,
       );
       return;
+    }
+
+    if (result?.title) {
+      await this.applyOpencodeTitle(sessionId, result.title);
     }
 
     if (live.pendingFormAnswer) {
@@ -941,6 +973,25 @@ export class SessionsGateway implements OnGatewayConnection, OnModuleInit {
       );
       if (strict) throw error;
       return false;
+    }
+  }
+
+  private async applyOpencodeTitle(sessionId: string, rawTitle: unknown): Promise<void> {
+    if (typeof rawTitle !== 'string') return;
+    try {
+      const saved = await this.sessions.updateTitleIfChanged(sessionId, rawTitle);
+      if (!saved) return;
+      const payload = { sessionId, title: saved };
+      const ownerId = this.sessionOwners.get(sessionId);
+      if (ownerId) {
+        this.server?.to(this.userRoom(ownerId)).emit('session:updated', payload);
+      } else {
+        this.emitToRoom(`session:${sessionId}`, 'session:updated', payload);
+      }
+    } catch (error) {
+      this.logger.warn(
+        `Не удалось обновить название сессии ${sessionId} из OpenCode: ${errorMessage(error)}`,
+      );
     }
   }
 
@@ -1379,6 +1430,8 @@ export class SessionsGateway implements OnGatewayConnection, OnModuleInit {
         sessionId,
         contextUsage: event.context,
       });
+    } else if (event.type === 'title') {
+      await this.applyOpencodeTitle(sessionId, event.title);
     } else if (event.type === 'error') {
       this.emitToRoom(room, 'tool:event', {
         sessionId,

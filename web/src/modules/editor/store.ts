@@ -155,7 +155,12 @@ interface EditorState {
   cursor: { line: number; column: number } | null;
   outlineOpen: boolean;
   rapidSwitchMode: 'files' | 'symbols' | 'outline' | null;
-  focusRequest: { id: number; relativePath: string | null } | null;
+  focusRequest: {
+    id: number;
+    relativePath: string | null;
+    line?: number;
+    column?: number;
+  } | null;
 
   setProjectId: (projectId: string | null) => void;
   addTab: (tab: EditorTab, activate?: boolean) => void;
@@ -167,7 +172,10 @@ interface EditorState {
     newName: string,
   ) => void;
   setActive: (uri: string | null) => void;
-  requestFocus: (relativePath?: string | null) => void;
+  requestFocus: (
+    relativePath?: string | null,
+    position?: { line: number; column?: number },
+  ) => void;
   setDirty: (uri: string, dirty: boolean) => void;
   setConflict: (conflict: EditorConflict) => void;
   clearConflict: (uri: string) => void;
@@ -275,11 +283,13 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     persistEditorState(state.currentProjectId, state.tabs, uri);
   },
 
-  requestFocus: (relativePath) => {
+  requestFocus: (relativePath, position) => {
     set((state) => ({
       focusRequest: {
         id: (state.focusRequest?.id ?? 0) + 1,
         relativePath: relativePath ?? null,
+        line: position?.line,
+        column: position?.column,
       },
     }));
   },
