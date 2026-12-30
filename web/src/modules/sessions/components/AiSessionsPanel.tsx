@@ -558,7 +558,7 @@ export function AiSessionsPanel() {
                               ? ' — не вмержена обратно в основную ветку'
                               : presentation.worktreeMissing
                                 ? ' — ветка/worktree не найдены (возможно, удалены вручную)'
-                                : ' — вмержена обратно'
+                                : ' — вмержена обратно squash-коммитом'
                           }`}
                           className={`inline-flex min-w-0 items-center gap-1 text-[10px] leading-tight ${
                             presentation.worktreeActive

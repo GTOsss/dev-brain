@@ -138,7 +138,7 @@ async function main(): Promise<void> {
     const autoCommit = result.merge?.committedChanges
       ? ' Незакоммиченные изменения worktree закоммичены.'
       : '';
-    console.log(`Ветка ${branch} вмержена в основную${commit}.${autoCommit}`);
+    console.log(`Ветка ${branch} вмержена в основную squash-коммитом${commit}.${autoCommit}`);
   }
   console.log('Worktree и ветка удалены; статус сессии обновлён.');
 }

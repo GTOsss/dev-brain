@@ -93,7 +93,7 @@ export function TaskCardHeader({ task }: { task: ProjectTask }) {
           data-task-worktree={task.worktree ? 'true' : 'false'}
           title={
             task.worktree
-              ? 'Задача выполняется в отдельной git-ветке (worktree): сессия с этой задачей получит свою ветку, которую нужно вмержить обратно'
+              ? 'Задача выполняется в отдельной git-ветке (worktree): сессия с этой задачей получит свою ветку, которую нужно влить обратно одним squash-коммитом'
               : 'Выполнять задачу в отдельной git-ветке (worktree), чтобы не было конфликтов с основной веткой'
           }
           onClick={() => {

@@ -475,17 +475,17 @@ export function WorkspacePage() {
               disabled={pending || mergingWorktree}
               title={`${
                 activeSession.worktree.baseBranch
-                  ? `Вмержить ветку ${activeSession.worktree.branch} в основную ветку «${activeSession.worktree.baseBranch}» и удалить worktree`
-                  : `Вмержить ветку ${activeSession.worktree.branch} в основную ветку и удалить worktree`
+                  ? `Влить ветку ${activeSession.worktree.branch} в основную ветку «${activeSession.worktree.baseBranch}» одним squash-коммитом и удалить worktree`
+                  : `Влить ветку ${activeSession.worktree.branch} в основную ветку одним squash-коммитом и удалить worktree`
               }. Незакоммиченные изменения worktree будут автоматически закоммичены.`}
               onClick={() => {
                 if (
                   !window.confirm(
-                    `Вмержить ветку «${activeSession.worktree?.branch}» обратно${
+                    `Влить ветку «${activeSession.worktree?.branch}» обратно${
                       activeSession.worktree?.baseBranch
                         ? ` в ветку «${activeSession.worktree.baseBranch}»`
                         : ''
-                    }?\n\nНезакоммиченные изменения worktree будут автоматически закоммичены, после чего worktree и ветка будут удалены.`,
+                    } одним squash-коммитом?\n\nНезакоммиченные изменения worktree будут автоматически закоммичены, затем все изменения ветки будут объединены в один squash-коммит в основной ветке, после чего worktree и ветка будут удалены.\n\nВ основной папке не должно быть незакоммиченных отслеживаемых изменений.`,
                   )
                 ) {
                   return;
@@ -502,12 +502,12 @@ export function WorkspacePage() {
               <span className="max-w-[180px] truncate font-mono">
                 {activeSession.worktree.branch}
               </span>
-              <span className="whitespace-nowrap">· Вмержить</span>
+              <span className="whitespace-nowrap">· Вмержить (squash)</span>
             </button>
           )}
           {activeSession.worktree?.mergedAt && (
             <span
-              title={`Отдельная ветка ${activeSession.worktree.branch} вмержена в основную.`}
+              title={`Отдельная ветка ${activeSession.worktree.branch} вмержена в основную squash-коммитом.`}
               className="flex shrink-0 items-center gap-1 rounded-md border border-slate-700 bg-[#1e1f22] px-2 py-1 text-xs text-slate-400"
             >
               <GitBranch size={12} />

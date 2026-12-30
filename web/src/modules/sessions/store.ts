@@ -992,7 +992,7 @@ export const useSessionsStore = create<SessionsState>((set, get) => ({
     } catch (error) {
       set({
         mergingWorktree: false,
-        error: error instanceof Error ? error.message : 'Не удалось вмержить ветку worktree',
+        error: error instanceof Error ? error.message : 'Не удалось влить ветку worktree (squash)',
       });
       throw error;
     }
