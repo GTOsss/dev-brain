@@ -34,6 +34,32 @@ export const GIT_STATUS_TEXT_CLASS: Record<GitFileStatus, string> = {
   renamed: 'text-[#c084fc]',
 };
 
+export interface GitStatusVisual {
+  textClass: string;
+  strike: boolean;
+}
+
+/** Цвет/зачёркивание имени файла в деревьях (Project View, спецификация и задачи). */
+export function getGitStatusVisual(status: GitFileStatus | null): GitStatusVisual {
+  switch (status) {
+    case 'ignored':
+      return { textClass: 'text-[#8b7d5c] hover:text-[#b3a178]', strike: false };
+    case 'modified':
+    case 'renamed':
+      return { textClass: 'text-[#6ca4e8] hover:text-[#95c1f5]', strike: false };
+    case 'added':
+      return { textClass: 'text-[#62b55f] hover:text-[#8ad187]', strike: false };
+    case 'untracked':
+      return { textClass: 'text-[#e06c75] hover:text-[#f08a92]', strike: false };
+    case 'deleted':
+      return { textClass: 'text-[#8b9099] hover:text-[#a8adb6]', strike: true };
+    case 'conflict':
+      return { textClass: 'text-[#e06c75] hover:text-[#f08a92]', strike: false };
+    default:
+      return { textClass: 'text-slate-300 hover:text-white', strike: false };
+  }
+}
+
 export function formatGitBranchLabel(status: ProjectGitCommitStatus): string {
   if (status.detached) {
     return status.branch ? `detached @ ${status.branch}` : 'detached HEAD';

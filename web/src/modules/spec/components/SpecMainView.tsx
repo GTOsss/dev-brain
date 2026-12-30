@@ -1,5 +1,6 @@
 import {
   useEffect,
+  useMemo,
   useRef,
   useState,
   type PointerEvent as ReactPointerEvent,
@@ -19,8 +20,10 @@ import { useEditorStore } from '@/modules/editor/store';
 import { MarkdownPreview } from '@/modules/editor/components/MarkdownPreview';
 import { documentService } from '@/modules/editor/documents/documentService';
 import { editorModelService } from '@/modules/editor/monaco/modelService';
+import { useGitDecorations } from '@/modules/editor/git/useGitDecorations';
 import { useProjectsStore } from '@/modules/projects/store';
 import { useFileTreeStore } from '@/modules/projects/fileTreeStore';
+import { buildGitTreeLookup, resolvePathGitStatus } from '@/modules/projects/gitTree';
 import { useWorkspaceStore } from '@/modules/workspace/store';
 import { formatSpecPath } from '@/shared/specPaths';
 import { useSpecStore } from '../store';
@@ -59,6 +62,23 @@ export function SpecMainView() {
   const activeFile =
     sections.flatMap((section) => section.files).find((file) => file.relativePath === selectedPath) ??
     null;
+
+  // Git-изменения считаются для открытой модели (в том числе в режиме «Превью»),
+  // чтобы счётчик в шапке и декорации исходника были готовы при переключении режима.
+  const modelMeta = modelUri ? editorModelService.getMeta(modelUri) : undefined;
+  const modelRelativePath = modelMeta?.relativePath ?? null;
+  const gitEntries = useFileTreeStore((state) => state.gitEntries);
+  const modelIgnored = useMemo(() => {
+    if (!modelRelativePath) return false;
+    const lookup = buildGitTreeLookup(gitEntries);
+    return resolvePathGitStatus(modelRelativePath, lookup, 'file') === 'ignored';
+  }, [gitEntries, modelRelativePath]);
+  const { blocks: gitChanges, navigateChange: navigateGitChange } = useGitDecorations({
+    projectId: modelMeta?.projectId ?? activeProject?.id ?? null,
+    uri: modelUri,
+    relativePath: modelRelativePath,
+    ignored: modelIgnored,
+  });
 
   const editorError = useEditorStore((state) =>
     modelUri ? (state.errors[modelUri] ?? null) : null,
@@ -224,7 +244,11 @@ export function SpecMainView() {
       data-spec-source-pane="true"
       className="h-full min-h-0 overflow-hidden bg-[#1d1d26]"
     >
-      <SpecSourceEditor uri={modelUri} focusRequestId={editorFocusRequestId} />
+      <SpecSourceEditor
+        uri={modelUri}
+        focusRequestId={editorFocusRequestId}
+        navigateGitChange={navigateGitChange}
+      />
     </div>
   ) : (
     <div
@@ -262,6 +286,16 @@ export function SpecMainView() {
         >
           {formatSpecPath(activeFile.relativePath)}
         </span>
+        {modelUri && !contentLoading && !contentError && (
+          <span
+            className={`shrink-0 text-[10px] ${
+              gitChanges.length > 0 ? 'text-[#6ca4e8]' : 'text-slate-500'
+            }`}
+            title="Изменения Git в файле. В исходнике: Ctrl+Shift+Alt+↑/↓ — переход между изменениями, наведение на маркер — превью"
+          >
+            Git: {gitChanges.length > 0 ? `${gitChanges.length} изм.` : 'нет изменений'}
+          </span>
+        )}
         <div
           data-spec-viewer-mode={viewMode}
           className="flex shrink-0 items-center overflow-hidden rounded-md border border-slate-700 bg-[#1e1f22]"

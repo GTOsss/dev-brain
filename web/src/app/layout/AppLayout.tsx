@@ -214,6 +214,13 @@ export function AppLayout() {
     void useTasksStore.getState().load(activeProjectId);
   }, [activeProjectId]);
 
+  // Git-статусы в деревьях спецификации/задач и в бейдже изменений нужны и без
+  // смонтированного ProjectExplorer (панель «Проект» скрыта или не активна).
+  useEffect(() => {
+    if (activePanel === 'explorer' && sidebarVisible) return;
+    useFileTreeStore.getState().init(activeProjectId ?? null);
+  }, [activePanel, sidebarVisible, activeProjectId]);
+
   useEffect(() => {
     const panel = useWorkspaceStore.getState().activePanel;
     if (!activeProjectId && (panel === 'commit' || panel === 'tasks')) {

@@ -3,6 +3,7 @@ import { monaco, applyEditorTheme } from '@/modules/editor/monaco/setup';
 import { editorModelService } from '@/modules/editor/monaco/modelService';
 import { editorViewStates } from '@/modules/editor/monaco/viewStates';
 import { installWebStormMultiCursor } from '@/modules/editor/monaco/webstormMultiCursor';
+import type { GitNavigateChange } from '@/modules/editor/git/useGitDecorations';
 import { useEditorStore } from '@/modules/editor/store';
 import { useSpecStore } from '../store';
 
@@ -10,6 +11,8 @@ interface SpecSourceEditorProps {
   uri: string;
   /** Идентификатор запроса фокуса из дерева задач/спецификации (Enter/Esc). */
   focusRequestId?: number | null;
+  /** Навигация по Git-изменениям (хук `useGitDecorations` живёт в `SpecMainView`). */
+  navigateGitChange: GitNavigateChange;
 }
 
 /**
@@ -20,6 +23,7 @@ interface SpecSourceEditorProps {
 export function SpecSourceEditor({
   uri,
   focusRequestId = null,
+  navigateGitChange,
 }: SpecSourceEditorProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const editorRef = useRef<ReturnType<typeof monaco.editor.create> | null>(null);
@@ -47,6 +51,8 @@ export function SpecSourceEditor({
       smoothScrolling: true,
       renderWhitespace: 'selection',
       renderLineHighlight: 'all',
+      glyphMargin: true,
+      overviewRulerLanes: 3,
       padding: { top: 8, bottom: 8 },
       fixedOverflowWidgets: true,
       multiCursorModifier: 'alt',
@@ -103,6 +109,19 @@ export function SpecSourceEditor({
     editor.focus();
     useSpecStore.getState().consumeEditorFocusRequest(focusRequestId);
   }, [focusRequestId, uri]);
+
+  // Глобальная команда перехода по Git-изменениям (Ctrl+Shift+Alt+стрелки).
+  useEffect(() => {
+    const onGitChange = (event: Event) => {
+      const direction = (event as CustomEvent<{ direction?: 'next' | 'prev' }>).detail
+        ?.direction;
+      if (direction === 'next' || direction === 'prev') {
+        navigateGitChange(editorRef.current, direction);
+      }
+    };
+    window.addEventListener('dev-brain:git-change', onGitChange);
+    return () => window.removeEventListener('dev-brain:git-change', onGitChange);
+  }, [navigateGitChange]);
 
   return (
     <div

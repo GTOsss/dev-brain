@@ -1,5 +1,6 @@
 import {
   useEffect,
+  useMemo,
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
   type MutableRefObject,
@@ -19,6 +20,9 @@ import {
 } from 'lucide-react';
 import type { ProjectTask } from '@/shared/types';
 import { formatSpecDisplayName, formatSpecPath } from '@/shared/specPaths';
+import { useFileTreeStore } from '@/modules/projects/fileTreeStore';
+import { buildGitTreeLookup, resolvePathGitStatus } from '@/modules/projects/gitTree';
+import { GIT_STATUS_LABELS, getGitStatusVisual } from '@/modules/git/status';
 import { priorityToneClass } from '../taskView';
 import type { SpecTreeRow } from '../specTree';
 
@@ -124,6 +128,8 @@ export function SpecTaskTree({
 }: SpecTaskTreeProps) {
   const compact = variant === 'compact';
   const listActive = listFocused || searchOpen;
+  const gitEntries = useFileTreeStore((state) => state.gitEntries);
+  const gitLookup = useMemo(() => buildGitTreeLookup(gitEntries), [gitEntries]);
 
   useEffect(() => {
     if (!cursorKey) return;
@@ -193,6 +199,15 @@ export function SpecTaskTree({
             if (row.kind === 'section') {
               const label = formatSpecDisplayName(row.section.name) || row.section.name;
               const showCursor = isCursor && listActive;
+              const gitStatus = resolvePathGitStatus(
+                `.spec/${row.section.name}`,
+                gitLookup,
+                'directory',
+              );
+              const statusVisual = getGitStatusVisual(gitStatus);
+              const statusTextClass = gitStatus
+                ? `${statusVisual.textClass} hover:bg-white/5`
+                : 'text-slate-200 hover:bg-white/5';
               return (
                 <div
                   key={row.key}
@@ -202,7 +217,9 @@ export function SpecTaskTree({
                   aria-selected={isSelected}
                   {...cursorAttrs}
                   {...selectedAttrs}
-                  title={label}
+                  title={
+                    gitStatus ? `${label} — ${GIT_STATUS_LABELS[gitStatus]}` : label
+                  }
                   onMouseDown={(event) => event.preventDefault()}
                   onClick={(event) => onRowClick(row, event)}
                   className={
@@ -212,7 +229,7 @@ export function SpecTaskTree({
                             ? 'bg-[#314d82] text-white'
                             : showCursor
                               ? 'bg-[#2e436e] text-white'
-                              : 'text-slate-200 hover:bg-white/5'
+                              : statusTextClass
                         } ${showCursor ? 'ring-1 ring-inset ring-blue-400/70' : ''}`
                       : `flex cursor-pointer select-none items-center gap-1.5 rounded px-1.5 py-1 text-[12px] transition ${
                           isSelected
@@ -223,7 +240,7 @@ export function SpecTaskTree({
                               ? 'bg-[#2e436e] text-white ring-1 ring-inset ring-blue-400/70'
                               : isCursor
                                 ? 'bg-[#393b40] text-slate-100'
-                                : 'text-slate-200 hover:bg-white/5'
+                                : statusTextClass
                         }`
                   }
                 >
@@ -268,6 +285,16 @@ export function SpecTaskTree({
 
             if (row.kind === 'file') {
               const showCursor = isCursor && listActive;
+              const filePath = formatSpecPath(row.file.relativePath);
+              const gitStatus = resolvePathGitStatus(
+                `.spec/${row.file.relativePath}`,
+                gitLookup,
+                'file',
+              );
+              const statusVisual = getGitStatusVisual(gitStatus);
+              const statusTextClass = gitStatus
+                ? `${statusVisual.textClass} hover:bg-white/5`
+                : 'text-slate-300 hover:bg-white/5 hover:text-white';
               const fileBg = isSelected
                 ? compact
                   ? 'bg-[#314d82] text-white'
@@ -277,12 +304,12 @@ export function SpecTaskTree({
                 : compact
                   ? showCursor
                     ? 'bg-[#2e436e] text-white'
-                    : 'text-slate-300 hover:bg-white/5 hover:text-white'
+                    : statusTextClass
                   : showCursor
                     ? 'bg-[#2e436e] text-white'
                     : isCursor
                       ? 'bg-[#393b40] text-slate-100'
-                      : 'text-slate-300 hover:bg-white/5 hover:text-white';
+                      : statusTextClass;
               return (
                 <div
                   key={row.key}
@@ -292,7 +319,9 @@ export function SpecTaskTree({
                   aria-selected={isSelected}
                   {...cursorAttrs}
                   {...selectedAttrs}
-                  title={formatSpecPath(row.file.relativePath)}
+                  title={
+                    gitStatus ? `${filePath} — ${GIT_STATUS_LABELS[gitStatus]}` : filePath
+                  }
                   onMouseDown={(event) => event.preventDefault()}
                   onClick={(event) => onRowClick(row, event)}
                   className={`relative flex cursor-pointer select-none items-center gap-1.5 rounded text-left transition ${fileBg} ${
@@ -342,7 +371,11 @@ export function SpecTaskTree({
                   />
                   {compact ? (
                     <span className="min-w-0 flex-1">
-                      <span className="block truncate text-[11px] font-medium leading-4">
+                      <span
+                        className={`block truncate text-[11px] font-medium leading-4 ${
+                          statusVisual.strike ? 'line-through' : ''
+                        }`}
+                      >
                         <HighlightedText text={row.file.title} query={searchQuery} />
                       </span>
                       {row.file.description && (
@@ -355,7 +388,11 @@ export function SpecTaskTree({
                       )}
                     </span>
                   ) : (
-                    <span className="min-w-0 flex-1 truncate font-medium">
+                    <span
+                      className={`min-w-0 flex-1 truncate font-medium ${
+                        statusVisual.strike ? 'line-through' : ''
+                      }`}
+                    >
                       <HighlightedText text={row.file.title} query={searchQuery} />
                     </span>
                   )}
@@ -490,6 +527,12 @@ export function SpecTaskTree({
             const done = row.task.status === 'done';
             const label = row.task.title || row.task.id;
             const showCursor = isCursor && listActive;
+            const gitStatus = resolvePathGitStatus(row.task.path, gitLookup, 'file');
+            const statusVisual = getGitStatusVisual(gitStatus);
+            const showGitStatus =
+              Boolean(gitStatus) && !isSelected && !showCursor && (compact || !isCursor);
+            const labelStatusClass = !done && showGitStatus ? statusVisual.textClass : '';
+            const labelStrike = done || (showGitStatus && statusVisual.strike);
             const indent = compact
               ? row.depth === 0
                 ? 8
@@ -527,7 +570,11 @@ export function SpecTaskTree({
                 data-task-row="true"
                 data-task-id={row.task.id}
                 data-spec-task-id={row.task.id}
-                title={`${label}\n${row.task.path}`}
+                title={
+                  gitStatus
+                    ? `${label}\n${row.task.path} — ${GIT_STATUS_LABELS[gitStatus]}`
+                    : `${label}\n${row.task.path}`
+                }
                 onMouseDown={(event) => event.preventDefault()}
                 onClick={(event) => onRowClick(row, event)}
                 onContextMenu={
@@ -569,8 +616,8 @@ export function SpecTaskTree({
                     <span className="min-w-0 flex-1">
                       <span
                         className={`block truncate text-[11px] font-medium leading-4 ${
-                          done ? 'text-slate-500 line-through' : ''
-                        }`}
+                          done ? 'text-slate-500' : labelStatusClass
+                        } ${labelStrike ? 'line-through' : ''}`}
                       >
                         <HighlightedText text={label} query={searchQuery} />
                       </span>
@@ -599,8 +646,8 @@ export function SpecTaskTree({
                     </span>
                     <span
                       className={`min-w-0 flex-1 truncate ${
-                        done ? 'text-slate-500 line-through' : ''
-                      }`}
+                        done ? 'text-slate-500' : labelStatusClass
+                      } ${labelStrike ? 'line-through' : ''}`}
                     >
                       <HighlightedText text={label} query={searchQuery} />
                     </span>

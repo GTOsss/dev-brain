@@ -25,6 +25,7 @@ import {
 import { scrollPreviewWithShiftKey } from '@/shared/ui/previewScroll';
 import { getTreeFoldAllShortcut } from '@/shared/ui/shortcuts';
 import { useProjectsStore } from '@/modules/projects/store';
+import { useFileTreeStore } from '@/modules/projects/fileTreeStore';
 import { useEditorStore } from '@/modules/editor/store';
 import { useSpecStore } from '@/modules/spec';
 import { useWorkspaceStore } from '@/modules/workspace/store';
@@ -112,12 +113,14 @@ export function TasksPanel() {
 
   useEffect(() => {
     const timer = window.setInterval(() => {
+      void useFileTreeStore.getState().refreshGitStatus();
       const state = useEditorStore.getState();
       const activeTab = state.tabs.find((tab) => tab.uri === state.activeUri);
       if (activeTab && state.dirty[activeTab.uri]) return;
       void refreshTasks();
     }, 5000);
     const onFocus = () => {
+      void useFileTreeStore.getState().refreshGitStatus();
       const state = useEditorStore.getState();
       const activeTab = state.tabs.find((tab) => tab.uri === state.activeUri);
       if (activeTab && state.dirty[activeTab.uri]) return;
@@ -346,6 +349,7 @@ export function TasksPanel() {
     if (key === 'F5') {
       event.preventDefault();
       event.stopPropagation();
+      void useFileTreeStore.getState().refreshGitStatus();
       void refreshTasks();
       if (treeMode) void refreshSpec();
       return;
@@ -497,6 +501,7 @@ export function TasksPanel() {
     if (event.key === 'F5') {
       event.preventDefault();
       event.stopPropagation();
+      void useFileTreeStore.getState().refreshGitStatus();
       void refreshTasks();
       if (treeMode) void refreshSpec();
     }
@@ -598,6 +603,7 @@ export function TasksPanel() {
           title="Обновить (F5)"
           aria-label={sidebarView === 'spec' ? 'Обновить спецификацию' : 'Обновить задачи'}
           onClick={() => {
+            void useFileTreeStore.getState().refreshGitStatus();
             void refreshTasks();
             if (treeMode) void refreshSpec();
           }}

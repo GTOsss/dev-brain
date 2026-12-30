@@ -26,7 +26,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import type { GitFileStatus, Project, ProjectEntry } from '@/shared/types';
+import type { Project, ProjectEntry } from '@/shared/types';
 import {
   getListPageStep,
   getPageTargetIndex,
@@ -39,6 +39,7 @@ import {
   type DirectoryState,
 } from '@/modules/projects/fileTreeStore';
 import { joinProjectPath } from '@/modules/projects/utils';
+import { GIT_STATUS_LABELS, getGitStatusVisual } from '@/modules/git/status';
 import {
   buildDeletedVirtualTree,
   buildGitTreeLookup,
@@ -56,41 +57,6 @@ interface EntryTreeRow {
   depth: number;
   isRoot: boolean;
   isGhost: boolean;
-}
-
-interface GitStatusVisual {
-  textClass: string;
-  strike: boolean;
-}
-
-const GIT_STATUS_LABELS: Record<GitFileStatus, string> = {
-  modified: 'Изменён',
-  added: 'Добавлен',
-  untracked: 'Не отслеживается Git',
-  deleted: 'Удалён',
-  ignored: 'Игнорируется Git',
-  conflict: 'Конфликт',
-  renamed: 'Переименован',
-};
-
-function getGitStatusVisual(status: GitFileStatus | null): GitStatusVisual {
-  switch (status) {
-    case 'ignored':
-      return { textClass: 'text-[#8b7d5c] hover:text-[#b3a178]', strike: false };
-    case 'modified':
-    case 'renamed':
-      return { textClass: 'text-[#6ca4e8] hover:text-[#95c1f5]', strike: false };
-    case 'added':
-      return { textClass: 'text-[#62b55f] hover:text-[#8ad187]', strike: false };
-    case 'untracked':
-      return { textClass: 'text-[#e06c75] hover:text-[#f08a92]', strike: false };
-    case 'deleted':
-      return { textClass: 'text-[#8b9099] hover:text-[#a8adb6]', strike: true };
-    case 'conflict':
-      return { textClass: 'text-[#e06c75] hover:text-[#f08a92]', strike: false };
-    default:
-      return { textClass: 'text-slate-300 hover:text-white', strike: false };
-  }
 }
 
 interface LoadingTreeRow {

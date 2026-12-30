@@ -44,16 +44,15 @@ import { MarkdownPreview } from './MarkdownPreview';
 import { QuickOpen, type QuickOpenItem } from './QuickOpen';
 import { useProjectsStore } from '@/modules/projects/store';
 import { useFileTreeStore } from '@/modules/projects/fileTreeStore';
+import { buildGitTreeLookup, resolvePathGitStatus } from '@/modules/projects/gitTree';
 import { joinProjectPath } from '@/modules/projects/utils';
 import { FileTypeIcon } from '@/modules/projects/components/FileTypeIcon';
 import { formatFileSize } from '@/modules/projects/utils';
 import { api } from '@/shared/api/client';
-import type { ProjectGitHeadContent } from '@/shared/types';
 import { getActiveLspClient, setEditorRevealHandler } from '../lsp/context';
 import { applyWorkspaceEditClient, executeLspCodeAction, openLspUri, uriToRelative } from '../lsp/applyEdit';
 import { fireInlayHintsChanged, fireSemanticTokensChanged } from '../lsp/providers';
-import { computeGitChangeBlocks, type GitChangeBlock } from '../git/gitChanges';
-import { buildGitDecorations } from '../git/gitDecorations';
+import { useGitDecorations } from '../git/useGitDecorations';
 import {
   closeActiveEditorTab,
   rebuildProject,
@@ -177,10 +176,12 @@ export function EditorArea({ hideTabs = false }: { hideTabs?: boolean } = {}) {
 
   const activeTab = tabs.find((tab) => tab.uri === activeUri) ?? null;
   const activeRelativePath = activeTab?.relativePath ?? null;
-  const activeGitStatus = useFileTreeStore((state) => {
+  const gitEntries = useFileTreeStore((state) => state.gitEntries);
+  const activeGitStatus = useMemo(() => {
     if (!activeRelativePath) return null;
-    return state.gitEntries.find((entry) => entry.path === activeRelativePath)?.status ?? null;
-  });
+    const lookup = buildGitTreeLookup(gitEntries);
+    return resolvePathGitStatus(activeRelativePath, lookup, 'file');
+  }, [gitEntries, activeRelativePath]);
   const activeMeta = activeUri ? editorModelService.getMeta(activeUri) : undefined;
   const activeEditorModel = activeUri ? editorModelService.getModel(activeUri) : null;
   const activeLanguageId = activeEditorModel?.getLanguageId() ?? activeMeta?.languageId ?? 'plaintext';
@@ -293,54 +294,19 @@ export function EditorArea({ hideTabs = false }: { hideTabs?: boolean } = {}) {
 
   /* ------------------------------ git-изменения в файле ------------------------------ */
 
-  const [gitChanges, setGitChanges] = useState<GitChangeBlock[]>([]);
-  const gitChangesRef = useRef<GitChangeBlock[]>([]);
-  const gitHeadRef = useRef<{ uri: string; content: string | null } | null>(null);
-  const gitDecorationIdsRef = useRef(new Map<string, string[]>());
-  const [gitHeadRevision, setGitHeadRevision] = useState(0);
+  const { blocks: gitChanges, navigateChange: navigateGitChangeInEditor } = useGitDecorations({
+    projectId,
+    uri: activeUri,
+    relativePath: activeRelativePath,
+    ignored: activeGitStatus === 'ignored',
+  });
 
-  const recomputeGitChanges = useCallback((uri: string, headContent: string | null) => {
-    if (headContent === null) {
-      gitChangesRef.current = [];
-      setGitChanges([]);
-      return;
-    }
-    const model = editorModelService.getModel(uri);
-    if (!model) {
-      gitChangesRef.current = [];
-      setGitChanges([]);
-      return;
-    }
-    try {
-      const blocks = computeGitChangeBlocks(headContent, model.getValue());
-      gitChangesRef.current = blocks;
-      setGitChanges(blocks);
-    } catch {
-      gitChangesRef.current = [];
-      setGitChanges([]);
-    }
-  }, []);
-
-  const navigateGitChange = useCallback((direction: 'next' | 'prev') => {
-    const editor = editorRef.current;
-    if (!editor) return;
-    const blocks = gitChangesRef.current;
-    if (blocks.length === 0) return;
-    const currentLine = editor.getPosition()?.lineNumber ?? 1;
-    let target: GitChangeBlock | undefined;
-    if (direction === 'next') {
-      target = blocks.find((block) => block.startLine > currentLine) ?? blocks[0];
-    } else {
-      target =
-        [...blocks].reverse().find((block) => block.startLine < currentLine) ??
-        blocks[blocks.length - 1];
-    }
-    if (!target) return;
-    const position = new monaco.Position(target.startLine, 1);
-    editor.setPosition(position);
-    editor.revealPositionInCenterIfOutsideViewport(position);
-    editor.focus();
-  }, []);
+  const navigateGitChange = useCallback(
+    (direction: 'next' | 'prev') => {
+      navigateGitChangeInEditor(editorRef.current, direction);
+    },
+    [navigateGitChangeInEditor],
+  );
 
   const toggleWordWrap = useCallback(() => {
     const state = useEditorStore.getState();
@@ -999,48 +965,6 @@ export function EditorArea({ hideTabs = false }: { hideTabs?: boolean } = {}) {
     }
   }, [focusRequest]);
 
-  // Загрузка HEAD-версии активного файла и расчёт git-изменений.
-  useEffect(() => {
-    if (!projectId || !activeUri || !activeRelativePath) {
-      gitHeadRef.current = null;
-      recomputeGitChanges(activeUri ?? '', null);
-      return;
-    }
-    if (activeGitStatus === 'ignored') {
-      gitHeadRef.current = { uri: activeUri, content: null };
-      recomputeGitChanges(activeUri, null);
-      return;
-    }
-    let cancelled = false;
-    gitHeadRef.current = null;
-    recomputeGitChanges(activeUri, null);
-    void (async () => {
-      try {
-        const result = await api<ProjectGitHeadContent>(
-          `/projects/${projectId}/git-head-content?path=${encodeURIComponent(activeRelativePath)}`,
-        );
-        if (cancelled) return;
-        const head = result.isGitRepository && !result.binary ? result.content : null;
-        gitHeadRef.current = { uri: activeUri, content: head };
-        recomputeGitChanges(activeUri, head);
-      } catch {
-        if (cancelled) return;
-        gitHeadRef.current = { uri: activeUri, content: null };
-        recomputeGitChanges(activeUri, null);
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [
-    projectId,
-    activeUri,
-    activeRelativePath,
-    activeGitStatus,
-    gitHeadRevision,
-    recomputeGitChanges,
-  ]);
-
   // Глобальная команда перехода по Git-изменениям (Ctrl+Shift+Alt+стрелки).
   useEffect(() => {
     const onGitChange = (event: Event) => {
@@ -1054,69 +978,8 @@ export function EditorArea({ hideTabs = false }: { hideTabs?: boolean } = {}) {
     return () => window.removeEventListener('dev-brain:git-change', onGitChange);
   }, [navigateGitChange]);
 
-  // Обновляем базовую версию HEAD при возврате фокуса на окно (могли переключить ветку/сделать коммит).
-  useEffect(() => {
-    const onFocus = () => {
-      if (useEditorStore.getState().activeUri) {
-        setGitHeadRevision((value) => value + 1);
-      }
-    };
-    window.addEventListener('focus', onFocus);
-    return () => window.removeEventListener('focus', onFocus);
-  }, []);
-
-  // Пересчитываем git-изменения при наборе текста в активном буфере (с коротким дебаунсом).
-  useEffect(() => {
-    let timer: number | null = null;
-    const off = editorModelService.onDidChangeContent((event) => {
-      if (event.uri !== useEditorStore.getState().activeUri) return;
-      if (timer !== null) window.clearTimeout(timer);
-      timer = window.setTimeout(() => {
-        timer = null;
-        if (useEditorStore.getState().activeUri !== event.uri) return;
-        const head = gitHeadRef.current?.uri === event.uri ? gitHeadRef.current.content : null;
-        recomputeGitChanges(event.uri, head);
-      }, 180);
-    });
-    return () => {
-      off();
-      if (timer !== null) window.clearTimeout(timer);
-    };
-  }, [recomputeGitChanges]);
-
-  // Применяем декорации git-изменений к модели активного файла.
-  useEffect(() => {
-    const decorationMap = gitDecorationIdsRef.current;
-    for (const [uri, ids] of Array.from(decorationMap.entries())) {
-      if (uri === activeUri) continue;
-      const model = editorModelService.getModel(uri);
-      if (model) {
-        try {
-          model.deltaDecorations(ids, []);
-        } catch {
-          // модель могла быть освобождена
-        }
-      }
-      decorationMap.delete(uri);
-    }
-    if (!activeUri) return;
-    // Пока HEAD для нового активного файла не загружен, не применяем чужие изменения.
-    if (!gitHeadRef.current || gitHeadRef.current.uri !== activeUri) return;
-    const model = editorModelService.getModel(activeUri);
-    if (!model) return;
-    const previous = decorationMap.get(activeUri) ?? [];
-    try {
-      const decorations = buildGitDecorations(model, gitChanges);
-      const ids = model.deltaDecorations(previous, decorations);
-      decorationMap.set(activeUri, ids);
-    } catch {
-      // декорации не должны ломать редактор
-    }
-  }, [activeUri, gitChanges, tabs]);
-
   useEffect(() => {
     const off = editorModelService.onDidCloseModel((uri) => {
-      gitDecorationIdsRef.current.delete(uri);
       editorViewStates.delete(uri);
     });
     return off;

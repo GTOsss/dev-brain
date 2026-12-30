@@ -146,20 +146,27 @@ export function isPathIgnored(relativePath: string, ignored: Set<string>): boole
   return false;
 }
 
+export function resolvePathGitStatus(
+  relativePath: string,
+  lookup: GitTreeLookup,
+  type: 'file' | 'directory' = 'file',
+): GitFileStatus | null {
+  const exact = lookup.exact.get(relativePath);
+  if (exact) return exact;
+
+  if (isPathIgnored(relativePath, lookup.ignored)) return 'ignored';
+
+  if (type === 'directory') {
+    return lookup.aggregate.get(relativePath) ?? null;
+  }
+  return null;
+}
+
 export function resolveEntryGitStatus(
   entry: ProjectEntry,
   isGhost: boolean,
   lookup: GitTreeLookup,
 ): GitFileStatus | null {
   if (isGhost) return 'deleted';
-
-  const exact = lookup.exact.get(entry.path);
-  if (exact) return exact;
-
-  if (isPathIgnored(entry.path, lookup.ignored)) return 'ignored';
-
-  if (entry.type === 'directory') {
-    return lookup.aggregate.get(entry.path) ?? null;
-  }
-  return null;
+  return resolvePathGitStatus(entry.path, lookup, entry.type);
 }
