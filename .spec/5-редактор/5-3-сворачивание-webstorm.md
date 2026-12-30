@@ -1,5 +1,9 @@
 # WebStorm: сворачивание и разворачивание (горячие клавиши и поведение)
 
+Общая логика хоткеев, реестр реализованных сочетаний и карта конфликтов —
+`.spec/9-хоткеи/9-1-хоткеи-и-их-поведение.md`. Этот файл — полный справочник целевого поведения
+WebStorm по сворачиванию и статус его реализации в редакторе AI IDE.
+
 ## Статус реализации в AI IDE
 
 Ниже — справочник целевого поведения WebStorm. В текущей реализации AI IDE сворачивание
@@ -22,7 +26,10 @@
   в AI IDE управляет не кодом, а раскрытием/сворачиванием всех вызовов инструментов в чате
   AI-сессии (`web/src/modules/sessions/components/SessionMessageList.tsx`,
   `web/src/modules/workspace/pages/WorkspacePage.tsx` и
-  `web/src/modules/sessions/actionFolding.ts`).
+  `web/src/modules/sessions/actionFolding.ts`);
+- логика деревьев `Ctrl+±` (`getTreeFoldAllShortcut`) реализована для `SpecPicker`
+  (`web/src/modules/sessions/components/SpecPicker.tsx`); остальные деревья AI IDE её пока не
+  используют.
 
 Справочник по поведению WebStorm **2026.3.2** для Windows/Linux со стандартной раскладкой клавиш
 (`Default for XWin` / `$default`). Проверено по ресурсам установленного WebStorm:

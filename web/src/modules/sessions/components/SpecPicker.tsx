@@ -25,6 +25,7 @@ import type {
   ProjectSpecTree,
 } from '@/shared/types';
 import { getListPageStep, getPageTargetIndex } from '@/shared/ui/listKeyboard';
+import { getTreeFoldAllShortcut } from '@/shared/ui/shortcuts';
 import { MarkdownPreview } from '@/modules/editor/components/MarkdownPreview';
 import { useWorkspaceStore } from '@/modules/workspace/store';
 
@@ -32,7 +33,7 @@ interface SpecPickerProps {
   projectId: string;
   projectPath: string;
   fullWidth?: boolean;
-  /** relativePath файла внутри .spec/: `<раздел>/<файл>.md`. */
+  /** Путь внутри .spec/: `<раздел>/<файл>.md` для файла или `<раздел>` для каталога. */
   onSelect: (relativePath: string) => void;
 }
 
@@ -379,6 +380,14 @@ export function SpecPicker({
     window.requestAnimationFrame(() => listRef.current?.focus({ preventScroll: true }));
   };
 
+  /** Подставляет путь каталога `/.spec/<раздел>` в композер (раскрытие — только ←/→). */
+  const chooseSection = (section: ProjectSpecSection) => {
+    setSpeedSearch(null);
+    setCursor(sectionKey(section.name));
+    onSelect(section.name);
+    window.requestAnimationFrame(() => listRef.current?.focus({ preventScroll: true }));
+  };
+
   const moveCursorTo = (target: SpecRow | undefined) => {
     if (!target) return;
     setCursor(target.key);
@@ -516,10 +525,9 @@ export function SpecPicker({
       if (currentRow.kind === 'file') {
         chooseFile(currentRow.file);
       } else {
-        // Enter/Space на разделе только раскрывает/сворачивает его и никогда
-        // не подставляет путь каталога в чат.
-        setCursor(currentRow.key);
-        if (!searchActive) toggleSection(currentRow.section);
+        // Enter/Space на разделе подставляют путь каталога в композер;
+        // раскрытие/сворачивание раздела — стрелками ←/→.
+        chooseSection(currentRow.section);
       }
       return;
     }
@@ -564,20 +572,14 @@ export function SpecPicker({
     if (scrollPreviewWithShiftKey(event)) return;
     const isMod = event.ctrlKey || event.metaKey;
 
-    // Ctrl+Numpad+ / Ctrl+Numpad− — раскрыть/свернуть все разделы дерева.
-    if (isMod && !event.altKey && !event.shiftKey) {
-      if (event.code === 'NumpadAdd' || event.key === '+') {
-        event.preventDefault();
-        event.stopPropagation();
-        expandAllSections();
-        return;
-      }
-      if (event.code === 'NumpadSubtract' || event.key === '-') {
-        event.preventDefault();
-        event.stopPropagation();
-        collapseAllSections();
-        return;
-      }
+    // WebStorm-логика дерева: Ctrl/Cmd+Numpad ± или Ctrl/Cmd+=/- — раскрыть/свернуть все разделы.
+    const treeFold = getTreeFoldAllShortcut(event.nativeEvent);
+    if (treeFold) {
+      event.preventDefault();
+      event.stopPropagation();
+      if (treeFold === 'expand-all') expandAllSections();
+      else collapseAllSections();
+      return;
     }
 
     if (event.key === 'Tab' && !isMod && !event.altKey) {
@@ -615,10 +617,10 @@ export function SpecPicker({
               Спецификация проекта
             </span>
             <span
-              title="Ctrl+Numpad+ — раскрыть все разделы, Ctrl+Numpad− — свернуть; Ctrl+Shift+Alt+←/→ — ширина оглавления"
+              title="Ctrl+Num+ / Ctrl+= — раскрыть все разделы, Ctrl+Num− / Ctrl+- — свернуть; Ctrl+Shift+Alt+←/→ — ширина оглавления"
               className="shrink-0 rounded bg-white/5 px-1 font-mono text-[9px] leading-4 text-slate-500"
             >
-              Ctrl+Num±
+              Ctrl+±
             </span>
           </div>
           <div
@@ -806,10 +808,10 @@ export function SpecPicker({
           )}
 
           <div
-            title="↑↓ — выбор, Enter — открыть раздел / вставить файл, Tab — в чат, Shift+Tab — назад, Shift+стрелки — прокрутка превью, Ctrl+Shift+Alt+←/→ — ширина"
+            title="↑↓ — выбор, Enter — вставить путь, ←/→ — свернуть/развернуть, Tab — в чат, Shift+Tab — назад, Shift+стрелки — прокрутка превью, Ctrl+Shift+Alt+←/→ — ширина"
             className="shrink-0 truncate border-t border-black/20 px-2 py-0.5 text-[9px] text-slate-500"
           >
-            ↑↓ · Enter — открыть/вставить · Shift+стрелки — скролл
+            ↑↓ · Enter — вставить · ←/→ — свернуть/развернуть · Shift+стрелки — скролл
           </div>
         </div>
 
