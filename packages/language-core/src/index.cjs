@@ -265,6 +265,7 @@ const editorSettingsSchema = z
     codeActionsOnSave: z.boolean().optional(),
     largeFileThreshold: z.number().int().positive().optional(),
     markdownPreviewMode: markdownPreviewModeSchema.optional(),
+    markdownScrollSync: z.boolean().optional(),
   })
   .passthrough();
 

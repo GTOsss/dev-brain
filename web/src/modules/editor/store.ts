@@ -24,6 +24,8 @@ export interface EditorSettings {
   autoSave: boolean;
   /** Режим отображения Markdown-файлов: только исходник, рядом с превью или только превью. */
   markdownPreviewMode: MarkdownPreviewMode;
+  /** Синхронизация вертикальной прокрутки редактора и Markdown-превью в split-режиме. */
+  markdownScrollSync: boolean;
 }
 
 export const DEFAULT_EDITOR_SETTINGS: EditorSettings = {
@@ -45,6 +47,7 @@ export const DEFAULT_EDITOR_SETTINGS: EditorSettings = {
   largeFileThreshold: 2 * 1024 * 1024,
   autoSave: true,
   markdownPreviewMode: 'split',
+  markdownScrollSync: true,
 };
 
 function normalizeSettings(
@@ -64,6 +67,10 @@ function normalizeSettings(
     parsed.markdownPreviewMode === 'preview'
       ? parsed.markdownPreviewMode
       : DEFAULT_EDITOR_SETTINGS.markdownPreviewMode;
+  const markdownScrollSync =
+    typeof parsed.markdownScrollSync === 'boolean'
+      ? parsed.markdownScrollSync
+      : DEFAULT_EDITOR_SETTINGS.markdownScrollSync;
   // Автосохранение в стиле WebStorm включено всегда; старое значение из localStorage игнорируем.
   return {
     ...DEFAULT_EDITOR_SETTINGS,
@@ -71,6 +78,7 @@ function normalizeSettings(
     wordWrapByLanguage,
     autoSave: true,
     markdownPreviewMode,
+    markdownScrollSync,
   };
 }
 

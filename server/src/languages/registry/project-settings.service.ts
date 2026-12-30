@@ -41,6 +41,7 @@ const DEFAULT_SETTINGS: ProjectSettings = {
     codeActionsOnSave: false,
     largeFileThreshold: 2 * 1024 * 1024,
     markdownPreviewMode: 'split',
+    markdownScrollSync: true,
   },
   workspace: {
     autoScroll: true,

@@ -248,6 +248,7 @@ export interface EditorProjectSettings {
   codeActionsOnSave?: boolean;
   largeFileThreshold?: number;
   markdownPreviewMode?: MarkdownPreviewMode;
+  markdownScrollSync?: boolean;
   [key: string]: unknown;
 }
 

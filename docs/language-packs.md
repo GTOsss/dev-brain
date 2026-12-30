@@ -172,7 +172,8 @@ foo/
     "inlayHints": true,
     "formatOnSave": false,
     "codeActionsOnSave": false,
-    "markdownPreviewMode": "split"
+    "markdownPreviewMode": "split",
+    "markdownScrollSync": true
   },
   "workspace": {
     "autoScroll": true,

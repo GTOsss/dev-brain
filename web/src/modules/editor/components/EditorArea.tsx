@@ -17,6 +17,7 @@ import {
   FolderOpen,
   Globe2,
   Info,
+  Link2,
   ListTree,
   Loader2,
   PanelBottom,
@@ -227,6 +228,55 @@ export function EditorArea({ hideTabs = false }: { hideTabs?: boolean } = {}) {
   const [markdownContent, setMarkdownContent] = useState('');
   const [splitPercent, setSplitPercent] = useState(50);
   const splitRowRef = useRef<HTMLDivElement | null>(null);
+  const previewScrollRef = useRef<HTMLDivElement | null>(null);
+  const pendingEditorScrollRef = useRef<number | null>(null);
+  const pendingPreviewScrollRef = useRef<number | null>(null);
+  const markdownScrollSyncRef = useRef(false);
+  const markdownScrollSyncActive = markdownSplitVisible && settings.markdownScrollSync;
+  markdownScrollSyncRef.current = markdownScrollSyncActive;
+
+  const syncPreviewFromEditor = useCallback(() => {
+    const editor = editorRef.current;
+    const preview = previewScrollRef.current;
+    if (!editor || !preview) return;
+    const editorMax = Math.max(0, editor.getScrollHeight() - editor.getLayoutInfo().height);
+    const previewMax = Math.max(0, preview.scrollHeight - preview.clientHeight);
+    const ratio = editorMax > 0 ? Math.min(1, Math.max(0, editor.getScrollTop() / editorMax)) : 0;
+    const target = ratio * previewMax;
+    if (Math.abs(preview.scrollTop - target) < 1) return;
+    pendingPreviewScrollRef.current = target;
+    preview.scrollTop = target;
+  }, []);
+
+  const handlePreviewScroll = useCallback(() => {
+    if (!markdownScrollSyncRef.current) return;
+    const editor = editorRef.current;
+    const preview = previewScrollRef.current;
+    if (!editor || !preview) return;
+    const pending = pendingPreviewScrollRef.current;
+    if (pending !== null) {
+      pendingPreviewScrollRef.current = null;
+      if (Math.abs(preview.scrollTop - pending) < 1.5) return;
+    }
+    const editorMax = Math.max(0, editor.getScrollHeight() - editor.getLayoutInfo().height);
+    const previewMax = Math.max(0, preview.scrollHeight - preview.clientHeight);
+    const ratio = previewMax > 0 ? Math.min(1, Math.max(0, preview.scrollTop / previewMax)) : 0;
+    const target = ratio * editorMax;
+    if (Math.abs(editor.getScrollTop() - target) < 1) return;
+    pendingEditorScrollRef.current = target;
+    editor.setScrollTop(target);
+  }, []);
+
+  // При включении синхронизации или смене файла подравниваем превью под позицию редактора.
+  useEffect(() => {
+    pendingEditorScrollRef.current = null;
+    pendingPreviewScrollRef.current = null;
+    if (!markdownScrollSyncActive) return;
+    const frame = window.requestAnimationFrame(() => {
+      syncPreviewFromEditor();
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [markdownScrollSyncActive, activeUri, syncPreviewFromEditor]);
 
   // Живое обновление превью из модели Monaco (с коротким дебаунсом при наборе).
   useEffect(() => {
@@ -520,6 +570,16 @@ export function EditorArea({ hideTabs = false }: { hideTabs?: boolean } = {}) {
     const cursorDisposable = editor.onDidChangeCursorSelection((event) => {
       const position = event.selection.getPosition();
       useEditorStore.getState().setCursor({ line: position.lineNumber, column: position.column });
+    });
+
+    const scrollSyncDisposable = editor.onDidScrollChange((event) => {
+      if (!event.scrollTopChanged || !markdownScrollSyncRef.current) return;
+      const pending = pendingEditorScrollRef.current;
+      if (pending !== null) {
+        pendingEditorScrollRef.current = null;
+        if (Math.abs(editor.getScrollTop() - pending) < 1.5) return;
+      }
+      syncPreviewFromEditor();
     });
 
     const runAction = (id: string) => {
@@ -857,6 +917,7 @@ export function EditorArea({ hideTabs = false }: { hideTabs?: boolean } = {}) {
       multiCursorDisposable.dispose();
       unicodeLanguageDisposable.dispose();
       cursorDisposable.dispose();
+      scrollSyncDisposable.dispose();
       const model = editor.getModel();
       if (model) editorViewStates.set(model.uri.toString(), editor.saveViewState());
       editor.dispose();
@@ -1609,6 +1670,29 @@ export function EditorArea({ hideTabs = false }: { hideTabs?: boolean } = {}) {
                       </button>
                     );
                   })}
+                  {markdownSplitVisible && (
+                    <label
+                      title="Синхронизировать прокрутку редактора и Markdown-превью"
+                      className="ml-0.5 flex cursor-pointer items-center gap-1 rounded px-1 py-0.5 text-[10px] text-slate-400 transition hover:bg-white/10 hover:text-white"
+                    >
+                      <input
+                        type="checkbox"
+                        checked={settings.markdownScrollSync}
+                        onChange={(event) =>
+                          useEditorStore
+                            .getState()
+                            .updateSettings({ markdownScrollSync: event.target.checked })
+                        }
+                        aria-label="Синхронизировать прокрутку редактора и превью"
+                        className="h-3 w-3 cursor-pointer accent-blue-500"
+                      />
+                      <Link2
+                        size={11}
+                        className={settings.markdownScrollSync ? 'text-blue-300' : undefined}
+                      />
+                      <span>скролл</span>
+                    </label>
+                  )}
                 </span>
               )}
               {activeMeta && <span>{formatFileSize(activeMeta.size)}</span>}
@@ -1684,7 +1768,11 @@ export function EditorArea({ hideTabs = false }: { hideTabs?: boolean } = {}) {
               )}
               {markdownPreviewActive && (
                 <div className="min-h-0 min-w-0 flex-1 overflow-hidden border-l border-black/40">
-                  <MarkdownPreview content={markdownContent} />
+                  <MarkdownPreview
+                    content={markdownContent}
+                    scrollContainerRef={previewScrollRef}
+                    onScroll={markdownSplitVisible ? handlePreviewScroll : undefined}
+                  />
                 </div>
               )}
             </div>

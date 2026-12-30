@@ -52,6 +52,7 @@ function localEditorSection(): EditorProjectSettings {
     codeActionsOnSave: settings.codeActionsOnSave,
     largeFileThreshold: settings.largeFileThreshold,
     markdownPreviewMode: settings.markdownPreviewMode,
+    markdownScrollSync: settings.markdownScrollSync,
   };
 }
 

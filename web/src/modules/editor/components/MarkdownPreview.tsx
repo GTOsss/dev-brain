@@ -1,11 +1,13 @@
-import { memo, type RefObject } from 'react';
+import { memo, type RefObject, type UIEventHandler } from 'react';
 import { FileText } from 'lucide-react';
 import { MarkdownContent } from '@/shared/ui/MarkdownContent';
 
 interface MarkdownPreviewProps {
   content: string;
   /** Прокручиваемый контейнер превью (для программной прокрутки, напр. Shift+стрелки в SpecPicker). */
-  scrollContainerRef?: RefObject<HTMLDivElement>;
+  scrollContainerRef?: RefObject<HTMLDivElement | null>;
+  /** Событие прокрутки контейнера превью (используется синхронизацией скролла в редакторе). */
+  onScroll?: UIEventHandler<HTMLDivElement>;
   /** Крупный вариант для спецификации в объединённом разделе `Alt+3`; дефолт не меняет редактор. */
   variant?: 'default' | 'large';
 }
@@ -17,12 +19,14 @@ interface MarkdownPreviewProps {
 export const MarkdownPreview = memo(function MarkdownPreview({
   content,
   scrollContainerRef,
+  onScroll,
   variant = 'default',
 }: MarkdownPreviewProps) {
   const isLarge = variant === 'large';
   return (
     <div
       ref={scrollContainerRef}
+      onScroll={onScroll}
       data-markdown-preview="true"
       data-spec-preview-scroll={isLarge ? 'true' : undefined}
       className={`h-full w-full overflow-auto bg-[#1d1d26] ${
