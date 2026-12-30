@@ -28,6 +28,7 @@ export interface TaskCreateInput {
   spec?: unknown;
   status?: TaskStatus;
   worktree?: boolean;
+  body?: string;
 }
 
 export interface TaskUpdateInput {
@@ -297,6 +298,7 @@ export function serializeNewTaskFile(input: {
   worktree?: boolean;
   type?: string;
   scope?: string | null;
+  body?: string;
 }): string {
   const lines = ['---', `title: ${formatYamlString(input.title)}`];
   if (input.type !== undefined) {
@@ -321,7 +323,13 @@ export function serializeNewTaskFile(input: {
   if (input.worktree === true) {
     lines.push('worktree: true');
   }
-  lines.push('---', '');
+  lines.push('---');
+  if (typeof input.body === 'string' && input.body.trim()) {
+    const body = normalizeLineEndings(input.body).replace(/^\n+/, '').trimEnd();
+    lines.push('', body);
+    return `${lines.join('\n')}\n`;
+  }
+  lines.push('');
   return lines.join('\n');
 }
 

@@ -13,7 +13,7 @@ export class CreateTaskDto {
   /** Scope Conventional Commits; нормализуется провайдером (пусто → не задан). */
   @IsOptional()
   @IsString()
-  scope?: string;
+  scope?: string | null;
 
   /** Нормализуется провайдером (1–10, дефолт 5) — принимаем любое значение. */
   @IsOptional()
@@ -33,4 +33,9 @@ export class CreateTaskDto {
   @IsBoolean()
   @IsOptional()
   worktree?: boolean;
+
+  /** Markdown-тело новой задачи (шаблон описания). */
+  @IsOptional()
+  @IsString()
+  body?: string;
 }

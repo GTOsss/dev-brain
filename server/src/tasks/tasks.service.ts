@@ -1,4 +1,6 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
+import type { TaskDefaultsSettings } from '@dev-brain/language-core';
+import { ProjectSettingsService } from '../languages/registry/project-settings.service';
 import { ProjectsService } from '../projects/projects.service';
 import { LocalTaskProvider } from './local-task.provider';
 import type {
@@ -18,6 +20,7 @@ export class TasksService {
 
   constructor(
     private readonly projects: ProjectsService,
+    private readonly projectSettings: ProjectSettingsService,
     private readonly localProvider: LocalTaskProvider,
   ) {
     this.providers = [this.localProvider];
@@ -41,7 +44,36 @@ export class TasksService {
   ): Promise<ProjectTask> {
     const project = await this.projects.findOne(ownerId, projectId);
     const provider = this.providerForSource('local');
-    return provider.create(project.path, input);
+    const defaults = await this.taskDefaultsFor(project.path);
+    const merged: TaskCreateInput = { ...input };
+    if (merged.priority === undefined && defaults.priority !== undefined) {
+      merged.priority = defaults.priority;
+    }
+    if (merged.worktree === undefined && typeof defaults.worktree === 'boolean') {
+      merged.worktree = defaults.worktree;
+    }
+    if (merged.type === undefined && typeof defaults.type === 'string') {
+      merged.type = defaults.type;
+    }
+    if (
+      merged.scope === undefined &&
+      (typeof defaults.scope === 'string' || defaults.scope === null)
+    ) {
+      merged.scope = defaults.scope;
+    }
+    if (merged.body === undefined && typeof defaults.body === 'string') {
+      merged.body = defaults.body;
+    }
+    return provider.create(project.path, merged);
+  }
+
+  private async taskDefaultsFor(projectPath: string): Promise<TaskDefaultsSettings> {
+    try {
+      const settings = await this.projectSettings.getEffective(projectPath);
+      return settings.tasks?.defaults ?? {};
+    } catch {
+      return {};
+    }
   }
 
   async update(

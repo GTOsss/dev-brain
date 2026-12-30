@@ -270,9 +270,36 @@ export interface WorkspaceProjectSettings {
   [key: string]: unknown;
 }
 
+export type TaskType =
+  | 'feat'
+  | 'fix'
+  | 'docs'
+  | 'chore'
+  | 'refactor'
+  | 'perf'
+  | 'test'
+  | 'style'
+  | 'build'
+  | 'ci'
+  | 'revert';
+
+/** Параметры новой задачи по умолчанию (`tasks.defaults`). */
+export interface TaskDefaultsSettings {
+  /** Целое 1–10. */
+  priority?: number;
+  worktree?: boolean;
+  type?: TaskType;
+  /** Scope Conventional Commits: `[a-z0-9._-]`, макс. 40; null/нет — не задан. */
+  scope?: string | null;
+  /** Шаблон Markdown-тела новой задачи. */
+  body?: string;
+  [key: string]: unknown;
+}
+
 export interface TasksProjectSettings {
   sort?: 'created' | 'priority';
   statusFilter?: 'all' | 'todo' | 'done';
+  defaults?: TaskDefaultsSettings;
   [key: string]: unknown;
 }
 

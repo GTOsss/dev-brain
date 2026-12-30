@@ -291,10 +291,44 @@ const workspaceSettingsSchema = z
   })
   .passthrough();
 
+const taskTypeSchema = z.enum([
+  'feat',
+  'fix',
+  'docs',
+  'chore',
+  'refactor',
+  'perf',
+  'test',
+  'style',
+  'build',
+  'ci',
+  'revert',
+]);
+
+// Невалидные значения настроек новой задачи отбрасываются по одному (.catch),
+// чтобы опечатка в settings.json не ломала валидацию файла и создание задач.
+const taskDefaultsSchema = z
+  .object({
+    priority: z.number().int().min(1).max(10).optional().catch(undefined),
+    worktree: z.boolean().optional().catch(undefined),
+    type: taskTypeSchema.optional().catch(undefined),
+    scope: z
+      .string()
+      .max(40)
+      .regex(/^[a-z0-9._-]+$/)
+      .nullable()
+      .optional()
+      .catch(undefined),
+    body: z.string().max(20000).optional().catch(undefined),
+  })
+  .passthrough()
+  .optional();
+
 const tasksSettingsSchema = z
   .object({
     sort: z.enum(['created', 'priority']).optional(),
     statusFilter: z.enum(['all', 'todo', 'done']).optional(),
+    defaults: taskDefaultsSchema,
   })
   .passthrough();
 

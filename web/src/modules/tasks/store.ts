@@ -7,6 +7,7 @@ import type {
   TaskStatus,
   TaskType,
 } from '@/shared/types';
+import { TASK_TYPES } from '@/shared/types';
 import { documentService } from '@/modules/editor/documents/documentService';
 import { editorModelService } from '@/modules/editor/monaco/modelService';
 import { useEditorStore } from '@/modules/editor/store';
@@ -59,8 +60,46 @@ function getActiveProjectFor(projectId: string | null) {
   return useProjectsStore.getState().projects.find((project) => project.id === projectId) ?? null;
 }
 
+type TaskDefaults = NonNullable<TasksProjectSettings['defaults']>;
+
+/** Защитная фильтрация настроек новой задачи (вторая линия после Zod-валидации сервера). */
+function sanitizeTaskDefaults(raw: unknown): TaskDefaults {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const source = raw as Record<string, unknown>;
+  const result: TaskDefaults = {};
+  if (
+    typeof source.priority === 'number' &&
+    Number.isInteger(source.priority) &&
+    source.priority >= 1 &&
+    source.priority <= 10
+  ) {
+    result.priority = source.priority;
+  }
+  if (typeof source.worktree === 'boolean') result.worktree = source.worktree;
+  if (typeof source.type === 'string' && (TASK_TYPES as readonly string[]).includes(source.type)) {
+    result.type = source.type as TaskType;
+  }
+  if (source.scope === null) {
+    result.scope = null;
+  } else if (
+    typeof source.scope === 'string' &&
+    source.scope.length <= 40 &&
+    /^[a-z0-9._-]+$/.test(source.scope)
+  ) {
+    result.scope = source.scope;
+  }
+  if (typeof source.body === 'string') result.body = source.body;
+  return result;
+}
+
 interface CreateTaskOptions {
+  title?: string;
   spec?: string[];
+  type?: TaskType;
+  scope?: string | null;
+  priority?: number;
+  worktree?: boolean;
+  body?: string;
 }
 
 interface TasksState {
@@ -73,6 +112,8 @@ interface TasksState {
   selectedTaskId: string | null;
   /** Путь узла `.spec/` под курсором в дереве режима «Всё» для создания задачи с привязкой. */
   specPathHint: string | null;
+  /** Дефолтные параметры новой задачи из `tasks.defaults` настроек проекта. */
+  taskDefaults: TaskDefaults;
 
   load: (projectId: string | null) => Promise<void>;
   refresh: () => Promise<void>;
@@ -161,6 +202,7 @@ export const useTasksStore = create<TasksState>((set, get) => ({
   statusFilter: readStatusFilter(),
   selectedTaskId: null,
   specPathHint: null,
+  taskDefaults: {},
 
   load: async (projectId) => {
     if (!projectId) {
@@ -234,11 +276,23 @@ export const useTasksStore = create<TasksState>((set, get) => ({
     if (!projectId) return;
     const project = getActiveProjectFor(projectId);
     if (!project) return;
-    const spec = options?.spec && options.spec.length > 0 ? options.spec : undefined;
+    const defaults = get().taskDefaults;
+    const payload: Record<string, unknown> = {};
+    const put = (key: string, value: unknown) => {
+      if (value !== undefined) payload[key] = value;
+    };
+    // Явно переданные при создании поля имеют приоритет над настройками по умолчанию.
+    put('type', options?.type ?? defaults.type);
+    put('scope', options?.scope !== undefined ? options.scope : defaults.scope);
+    put('priority', options?.priority !== undefined ? options.priority : defaults.priority);
+    put('worktree', options?.worktree !== undefined ? options.worktree : defaults.worktree);
+    put('body', options?.body !== undefined ? options.body : defaults.body);
+    put('title', options?.title);
+    if (options?.spec && options.spec.length > 0) payload.spec = options.spec;
     try {
       const created = await api<ProjectTask>(`/projects/${projectId}/tasks`, {
         method: 'POST',
-        body: JSON.stringify({ spec }),
+        body: JSON.stringify(payload),
       });
       if (get().projectId !== projectId) return;
       const shouldResetFilter = get().statusFilter === 'done';
@@ -437,6 +491,7 @@ export const useTasksStore = create<TasksState>((set, get) => ({
       persistString(FILTER_KEY, settings.statusFilter);
       next.statusFilter = settings.statusFilter;
     }
+    next.taskDefaults = sanitizeTaskDefaults(settings.defaults);
     if (Object.keys(next).length > 0) set(next);
   },
 

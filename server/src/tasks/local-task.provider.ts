@@ -241,6 +241,7 @@ export class LocalTaskProvider implements TaskProvider {
       worktree: input.worktree === true,
       type: input.type,
       scope: input.scope,
+      body: input.body,
     });
     await fs.writeFile(filePath, content, { encoding: 'utf8', flag: 'wx' });
     const stat = await fs.stat(filePath);

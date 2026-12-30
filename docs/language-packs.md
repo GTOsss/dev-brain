@@ -178,7 +178,17 @@ foo/
     "autoScroll": true,
     "sidebarWidths": { "explorer": 288, "ai": 288, "commit": 288, "tasks": 288 }
   },
-  "tasks": { "sort": "created", "statusFilter": "all" },
+  "tasks": {
+    "sort": "created",
+    "statusFilter": "all",
+    "defaults": {
+      "priority": 5,
+      "worktree": false,
+      "type": "feat",
+      "scope": "tasks",
+      "body": "## Цель\n\n## Критерии готовности"
+    }
+  },
   "spec": { "viewMode": "preview" },
   "git": { "commitViewMode": "tree" },
   "files": {

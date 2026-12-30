@@ -57,6 +57,10 @@ const DEFAULT_SETTINGS: ProjectSettings = {
   tasks: {
     sort: 'created',
     statusFilter: 'all',
+    defaults: {
+      priority: 5,
+      worktree: false,
+    },
   },
   spec: {
     viewMode: 'preview',

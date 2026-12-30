@@ -73,7 +73,11 @@ function localWorkspaceSection(): WorkspaceProjectSettings {
 
 function localTasksSection(): TasksProjectSettings {
   const state = useTasksStore.getState();
-  return { sort: state.sort, statusFilter: state.statusFilter };
+  return {
+    sort: state.sort,
+    statusFilter: state.statusFilter,
+    defaults: state.taskDefaults,
+  };
 }
 
 function localSpecSection(): SpecProjectSettings {
