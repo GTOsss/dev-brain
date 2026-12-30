@@ -250,7 +250,8 @@ export type OpencodeEvent =
       decision?: string;
     }
   | { type: 'error'; content: string }
-  | { type: 'done'; content: string };
+  | { type: 'done'; content: string }
+  | { type: 'diagnostic'; content: string; details?: Record<string, unknown> };
 
 /** Управление ожидающими формами OpenCode во время выполнения прогона. */
 export interface OpencodeFormControls {

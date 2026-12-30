@@ -189,6 +189,21 @@ const main = async () => {
   opencodeSessionId = parsed.opencodeSessionId ?? null;
   writeState();
   writeFileSync(pidPath, String(process.pid), 'utf8');
+  writeEvent({
+    type: 'diagnostic',
+    content:
+      `harness-worker: cwd=${process.cwd()}; PWD=${process.env.PWD ?? '—'}; ` +
+      `INIT_CWD=${process.env.INIT_CWD ?? '—'}; job.projectPath=${parsed.projectPath}; ` +
+      `job.opencodeSessionId=${parsed.opencodeSessionId ?? '—'}`,
+    details: {
+      stage: 'worker-start',
+      workerCwd: process.cwd(),
+      envPwd: process.env.PWD ?? null,
+      envInitCwd: process.env.INIT_CWD ?? null,
+      projectPath: parsed.projectPath,
+      opencodeSessionId: parsed.opencodeSessionId,
+    },
+  });
 
   const cfg = parsed.config ?? ({} as HarnessJob['config']);
   if (cfg.dataDir) process.env.DATA_DIR = cfg.dataDir;

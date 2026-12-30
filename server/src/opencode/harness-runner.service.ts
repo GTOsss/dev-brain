@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { spawn } from 'child_process';
 import { randomUUID } from 'crypto';
+import { existsSync } from 'fs';
 import { promises as fs } from 'fs';
 import * as path from 'path';
 import { HarnessPresetsService } from '../harness/harness-presets.service';
@@ -118,14 +119,20 @@ export class HarnessRunnerService {
 
     const launcherPath = path.join(__dirname, 'harness-launcher.js');
     const workerPath = path.join(__dirname, 'harness-worker.js');
+    const spawnCwd =
+      input.projectPath && existsSync(input.projectPath)
+        ? path.resolve(input.projectPath)
+        : process.cwd();
     try {
       const child = spawn(process.execPath, [launcherPath, workerPath, jobPath], {
-        cwd: process.cwd(),
+        cwd: spawnCwd,
         detached: true,
         stdio: 'ignore',
         windowsHide: true,
         env: {
           ...process.env,
+          PWD: spawnCwd,
+          INIT_CWD: spawnCwd,
           ...(input.cliToken ? { DEV_BRAIN_TOKEN: input.cliToken } : {}),
           ...(input.cliApiUrl ? { DEV_BRAIN_API_URL: input.cliApiUrl } : {}),
         },

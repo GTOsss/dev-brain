@@ -95,9 +95,14 @@
 - Результат сохраняется в `sessions.worktree` (jsonb) через
   `SessionsService.setSessionWorktree`, владельцу рассылается
   `session:updated { sessionId, worktree }`.
-- Дальше detached-воркер harness запускается с `projectPath = worktree.path` (OpenCode
-  работает в каталоге worktree). Все последующие сообщения этой же сессии, пока ветка не
-  вмержена (`mergedAt` пуст), тоже идут в `session.worktree.path`.
+- Дальше detached-воркер harness запускается с `projectPath = worktree.path` (cwd процесса
+  воркера и OpenCode-сервера — worktree, `PWD`/`INIT_CWD`/`OPENCODE_WORKDIR` также указывают на
+  worktree). Если OpenCode-сессия была создана на предыдущем прогоне в основном каталоге, она
+  переносится в актуальный `location.directory` (`POST /api/session/:id/move`) до отправки
+  промпта — shell/PTY и файловые инструменты работают в worktree, история диалога сохраняется
+  (детали и диагностика cwd — в `.spec/8-ai-сессии/8-6-взаимодействие-с-harness.md`). Все
+  последующие сообщения этой же сессии, пока ветка не вмержена (`mergedAt` пуст), тоже идут в
+  `session.worktree.path`.
 - После вмерживания (`mergedAt` заполнен) новые сообщения сессии снова выполняются в
   основном `project.path`.
 - Если worktree создать нельзя (проект не Git-репозиторий, detached HEAD, нет коммитов),
@@ -365,6 +370,11 @@ worktree без задачи: `type: chore`, `scope` = slug имени прое�
   `session.worktree` активен (`!mergedAt && !missingAt`), `runProjectPath =
   session.worktree.path`; если `mergedAt` или `missingAt` заполнены — `project.path`.
   При отсутствии каталога worktree (удалили вручную) прогон падает с понятным сообщением.
+  При смене `runProjectPath` (основной проект → worktree или обратно) `OpencodeService.run`
+  сверяет `location.directory` существующей OpenCode-сессии с `cwd` и при расхождении переносит
+  её (`POST /api/session/:id/move`), сохраняя историю; если перенести не удалось — создаёт новую
+  сессию OpenCode без `id`. Так сессия, впервые созданная при причёсывании задачи в основной
+  папке, на втором прогоне в worktree выполняет shell и правки файлов уже в worktree.
 - Перед `startRun` gateway выпускает краткоживущий JWT (`cliToken`, 12 ч) и передаёт
   `cliApiUrl` (`DEV_BRAIN_API_URL` или `http://127.0.0.1:<API_PORT>`); `HarnessRunnerService`
   кладёт их в env detached-процесса, воркер пробрасывает в `opencode.run`, а
@@ -545,6 +555,9 @@ worktree без задачи: `type: chore`, `scope` = slug имени прое�
   основной папки — дальнейшие прогоны просто идут в новом чистом worktree от текущей ветки.
 - При недоступном Git или отсутствии коммитов/ветки/DATA_DIR создание worktree
   завершается ошибкой, сессия остаётся в основном проекте без отдельной ветки.
+- Если OpenCode-сессию не удалось перенести в каталог worktree (ошибка `/api/session/:id/move`
+  или сессия не найдена), создаётся новая OpenCode-сессия в worktree: id обновляется в БД, но
+  внутренняя история OpenCode-диалога не переносится (сообщения остаются в чате Dev Brain).
 
 ## Где менять
 
@@ -572,9 +585,11 @@ worktree без задачи: `type: chore`, `scope` = slug имени прое�
   `server/src/worktrees/dto/merge-worktree.dto.ts` (`POST /worktrees/merge`),
   `server/src/entities/session.entity.ts` (`worktree`).
 - CLI и окружение harness: `server/src/worktrees/dev-brain-cli.ts`,
-  `server/src/opencode/opencode.service.ts` (`ensureCliShim`, проброс env в `run`),
-  `server/src/opencode/harness-runner.service.ts` (`startRun`),
-  `server/src/opencode/harness-worker.ts`, `AGENTS.md` (fast-команда `merge`).
+  `server/src/opencode/opencode.service.ts` (`ensureCliShim`, проброс env в `run`, проверка и
+  перенос `location.directory` сессии OpenCode в каталог прогона),
+  `server/src/opencode/opencode-session-location.ts`, `server/src/opencode/harness-runner.service.ts`
+  (`startRun`: cwd = `projectPath`), `server/src/opencode/harness-worker.ts` (диагностика cwd),
+  `server/test/opencode-session-directory.test.ts`, `AGENTS.md` (fast-команда `merge`).
 - Статус в списке/UI: `web/src/modules/sessions/sessionPresentation.ts` (`getSessionWorktreeOrigin`),
   `AiSessionsPanel.tsx`, `SessionPreview.tsx`, `SessionComposer.tsx` (тумблер ручного
   включения), `web/src/modules/workspace/pages/WorkspacePage.tsx` (бейдж-источник),

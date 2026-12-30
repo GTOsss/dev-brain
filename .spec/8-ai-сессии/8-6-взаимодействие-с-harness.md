@@ -24,16 +24,29 @@
 
 - `session:send { sessionId, content }`: сохраняется сообщение пользователя, создаётся запись
   `session_runs` (`id`, `assistantMessageId`, `opencodeSessionId`, `status`), запускается
-  detached-воркер в `project.path` (или в worktree-каталоге сессии, см. 8-7) с моделью
-  пресета, `safeMode` и `opencodeSessionId`.
+  detached-воркер с `cwd = projectPath` (`project.path` или worktree-каталог сессии, см. 8-7),
+  `PWD`/`INIT_CWD = projectPath`, моделью пресета, `safeMode` и `opencodeSessionId`.
 - Если у сессии ещё нет `opencodeSessionId`, в промпт подмешивается контекст последних 10
   сообщений (каждое обрезается до 2000 символов).
 - OpenCode запускается как локальный сервер `opencode serve --hostname 127.0.0.1 --port 0` с
-  `cwd = project.path`, basic-auth паролем из stdout. Конфиг лежит в
-  `<DATA_DIR>/opencode/_system`, временные TMP/cache/state — в `_temp`, а постоянное хранилище
-  OpenCode (`opencode.db` с сессиями/сообщениями, auth) — в `<DATA_DIR>/opencode/_data` (старый
-  `_temp/data` однократно мигрируется в `_data`). Для моделей `opencode-go/*` выполняется
-  одноразовый импорт глобальной авторизации.
+  `cwd = projectPath`, `OPENCODE_WORKDIR`/`PWD`/`INIT_CWD = projectPath`, basic-auth паролем из
+  stdout. Конфиг лежит в `<DATA_DIR>/opencode/_system`, временные TMP/cache/state — в `_temp`,
+  а постоянное хранилище OpenCode (`opencode.db` с сессиями/сообщениями, auth) — в
+  `<DATA_DIR>/opencode/_data` (старый `_temp/data` однократно мигрируется в `_data`). Для
+  моделей `opencode-go/*` выполняется одноразовый импорт глобальной авторизации.
+- Каталог сессии OpenCode: сессия привязана к `location.directory` навсегда —
+  `POST /api/session` с существующим `id` игнорирует новый `location.directory`. Перед промптом
+  `opencode.service.run` читает `GET /api/session/:id`: при расхождении `location.directory` с
+  каталогом прогона сессия переносится `POST /api/session/:id/move { directory }` (история
+  сохраняется) и каталог перепроверяется. Если сессию не удалось прочитать/перенести, создаётся
+  новая сессия OpenCode без `id` (`onSessionId` сохраняет новый id в БД). После создания
+  `location.directory` сверяется с каталогом прогона; при расхождении прогон останавливается
+  ошибкой, чтобы инструменты не меняли файлы в чужом каталоге.
+- Диагностика cwd: `harness-worker` и `opencode.service.run` пишут в `events.jsonl`
+  (архивируется в `_history/<sessionId>/<runId>/`) события `diagnostic` с `worker.cwd`,
+  `PWD`/`INIT_CWD`, `job.projectPath`, id сессии, фактическим `location.directory` до/после
+  переноса/создания и действием (`created`/`reused`/`moved`/`recreated`). UI такие события
+  игнорирует.
 - Обрабатываемые события SSE `/api/event`: текст (`session.text.*`), рассуждения
   (`session.reasoning.*`), инструменты (`session.tool.input/called/progress/success/failed`),
   формы (`form.created/replied/cancelled`), разрешения (`permission.asked/replied`), шаги/usage
@@ -131,10 +144,11 @@
 | `server/src/sessions/sessions.gateway.ts` | Socket.IO: send/form/permission, live-состояние, трансляция событий, фиксация результатов/ошибок, восстановление потерянных прогонов (`recoverOrFailRun`), broadcast комментариев; заголовок сессии и busy-статусы — в 8-1 |
 | `server/src/sessions/sessions.service.ts` | Сообщения/`session_runs`, `setActionComment` под pessimistic-блокировкой, `findSessionContext`, `updateMessage`/`upsertAssistantMessage` |
 | `server/src/sessions/sessions.controller.ts` | Endpoint комментария к действию (см. 8-3) |
-| `server/src/opencode/opencode.service.ts` | Запуск OpenCode-сервера в проекте, обработка SSE, сборка результата (text/reasoning/timeline/usage/files/contextUsage/title/interrupted), `session.renamed` и чтение `title` из `GET /api/session/:id`, `interrupt` через `/api/session/:id/interrupt`, чтение `/context/usage` и лимита модели, `recoverSessionAnswer` (экспорт сессии OpenCode), `completeText`, `streamText`, окружение (`_data`/`_temp`/`_system`)/авторизация |
-| `server/src/opencode/opencode.types.ts` | Контракт `OpencodeEvent/Action/Form/Permission/Result/ContextUsage/ActionComment/Assessment/RecoveredAnswer`, событие `title`, `OpencodeResult.title`, `MessageMeta` (`contextUsage`, `interrupted`, `recoveredFrom`, `lost`, `error`) |
-| `server/src/opencode/harness-runner.service.ts` | Управление detached-прогонами на диске (`_runs/<sessionId>`), архивирование прогонов в `_history`, `followRun`, control-очередь (`stopRun`) |
-| `server/src/opencode/harness-worker.ts` | Detached-воркер одного прогона: `events.jsonl`, `state.json`, `result.json`, `worker.pid`, опрос `control/*.json` (`stop`, `form-*`, `permission-reply`) |
+| `server/src/opencode/opencode.service.ts` | Запуск OpenCode-сервера в проекте, обработка SSE, сборка результата (text/reasoning/timeline/usage/files/contextUsage/title/interrupted), `session.renamed` и чтение `title` из `GET /api/session/:id`, `interrupt` через `/api/session/:id/interrupt`, чтение `/context/usage` и лимита модели, `recoverSessionAnswer` (экспорт сессии OpenCode), проверка/перенос `location.directory` сессии (`/api/session/:id/move`), диагностика cwd (`diagnostic`), `completeText`, `streamText`, окружение (`_data`/`_temp`/`_system`, `PWD`/`INIT_CWD`/`OPENCODE_WORKDIR`)/авторизация |
+| `server/src/opencode/opencode-session-location.ts` | Нормализация/сравнение каталогов прогона и извлечение `location.directory` из ответа OpenCode (`normalizeSessionDirectory`, `isSameSessionDirectory`, `extractOpencodeSessionDirectory`) |
+| `server/src/opencode/opencode.types.ts` | Контракт `OpencodeEvent/Action/Form/Permission/Result/ContextUsage/ActionComment/Assessment/RecoveredAnswer`, события `title`/`diagnostic`, `OpencodeResult.title`, `MessageMeta` (`contextUsage`, `interrupted`, `recoveredFrom`, `lost`, `error`) |
+| `server/src/opencode/harness-runner.service.ts` | Управление detached-прогонами на диске (`_runs/<sessionId>`), архивирование прогонов в `_history`, `followRun`, control-очередь (`stopRun`), спавн воркера с `cwd = projectPath` и `PWD`/`INIT_CWD = projectPath` |
+| `server/src/opencode/harness-worker.ts` | Detached-воркер одного прогона: `events.jsonl` (включая `diagnostic` с cwd/env), `state.json`, `result.json`, `worker.pid`, опрос `control/*.json` (`stop`, `form-*`, `permission-reply`) |
 | `server/src/opencode/harness-launcher.ts`, `harness-runner.types.ts`, `opencode.module.ts` | Запуск воркера-сироты, типы, модуль |
 | `server/src/harness/harness-presets.service.ts` | Модель пресета для запуска прогона (пресеты и `opencode.json` — см. 8-1) |
 | `server/src/entities/session.entity.ts`, `message.entity.ts`, `session-run.entity.ts` | Сущности БД |
@@ -231,6 +245,34 @@ forms[], permissions[], contextUsage, pendingFormAnswer, lastCommittedMessageId 
 `text` — `MarkdownContent`. Для старых сообщений без `meta.timeline` используется fallback:
 reasoning → actions → content.
 
+### Каталог прогона и сессии OpenCode (cwd)
+
+- `HarnessRunnerService.startRun` спавнит `harness-launcher` detached с `cwd = projectPath`
+  (если каталог существует, иначе `process.cwd()`) и `PWD`/`INIT_CWD = projectPath`; воркер
+  наследует этот cwd. `OpencodeService.prepareEnvironment` дополнительно выставляет
+  `OPENCODE_WORKDIR`, `PWD` и `INIT_CWD` в разрешённый каталог прогона, чтобы шелл и
+  инструменты не зависели от унаследованных переменных основного проекта (на Windows Node не
+  обновляет `PWD` при `spawn(..., { cwd })`).
+- `OpencodeService.run` перед созданием/возобновлением сессии OpenCode проверяет
+  `location.directory`: для существующего `options.sessionId` делается `GET /api/session/:id`;
+  если каталог совпадает с `cwd` (сравнение через `isSameSessionDirectory`, на Windows без учёта
+  регистра/слэшей) — сессия переиспользуется; если отличается — `POST /api/session/:id/move
+  { directory: cwd }`, затем `GET` для подтверждения, что `location.directory` стал `cwd`
+  (история сессии сохраняется). При ошибке чтения/переноса/неподтверждённом переносе запрос
+  `POST /api/session` идёт без `id` — создаётся новая сессия OpenCode, `onSessionId` сохраняет
+  новый id. После ответа `POST /api/session` каталог ещё раз сверяется с `cwd`; при расхождении
+  прогон завершается ошибкой до отправки промпта.
+- Диагностика: `harness-worker` при старте пишет событие `diagnostic` (`worker.cwd`, `PWD`,
+  `INIT_CWD`, `job.projectPath`, `job.opencodeSessionId`), а `run` — событие `diagnostic` после
+  подготовки сессии (`requestedCwd`, `workerCwd`, `envPwd`, `envInitCwd`, `previousSessionDirectory`,
+  `sessionDirectory`, `action`, `reason`). События пишутся в `events.jsonl` и остаются в архиве
+  `_history`; в UI не выводятся.
+- Проверка: `server/test/opencode-session-directory.test.ts` (в `test:language`) проверяет
+  нормализацию/сравнение каталогов, `prepareEnvironment` (`PWD`/`INIT_CWD`/`OPENCODE_WORKDIR`), а
+  с реальным `opencode serve` (если бинарник найден) — сценарий «сессия создана в основном
+  каталоге → move в worktree → shell печатает cwd worktree, файл создаётся в worktree, а не в
+  основном каталоге».
+
 ### Detached-прогон (`harness-runner.service.ts` / `harness-worker.ts`)
 
 - `startRun`: прежний каталог прогона архивируется в `_history`, затем создаётся
@@ -318,6 +360,11 @@ reasoning → actions → content.
   `job.prompt`, иначе (если промпта нет) берётся последний user-промпт сессии.
 - Архив `_history/<sessionId>/<runId>/` и база OpenCode `_data` не ротируются и автоматически не
   чистятся (растут по мере работы).
+- Перенос сессии OpenCode (`/api/session/:id/move`) опирается на API OpenCode 2.x (проверено на
+  v2.6.7). Если сессия недоступна или перенос не удался, создаётся новая сессия OpenCode: id
+  обновляется в БД, но внутренняя история OpenCode-диалога в неё не переносится (история
+  сообщений остаётся в чате Dev Brain; контекст последних сообщений подмешивается только при
+  штатном создании сессии в `onSend`, когда у app-сессии ещё нет `opencodeSessionId`).
 - Удаление сессии не останавливает detached-воркер и не чистит `_runs/<sessionId>` и архив
   `_history/<sessionId>` (см. 8-1).
 - Ограничения сессионного worktree (один worktree на сессию, отсутствие push/разрешения
@@ -339,6 +386,11 @@ reasoning → actions → content.
 - Логика OpenCode/события/таймауты/файлы: `server/src/opencode/opencode.service.ts`
   (`run`, `handleEvent`, `collectProjectManifest`, `completeText`, `streamText`,
   `recoverSessionAnswer`, `prepareEnvironment`/`migrateLegacyDataDir`).
+- Каталог сессии/cwd прогона: `server/src/opencode/opencode-session-location.ts`,
+  проверка и перенос `location.directory` в `OpencodeService.run`
+  (`GET /api/session/:id`, `POST /api/session/:id/move`), `PWD`/`INIT_CWD` в
+  `prepareEnvironment` и `HarnessRunnerService.startRun`, диагностические события
+  `diagnostic` в `harness-worker.ts`; тест — `server/test/opencode-session-directory.test.ts`.
 - Надёжность сохранения/восстановление потерянного прогона: `consumeRun`, `recoverOrFailRun`,
   `failRun` в `sessions.gateway.ts`; `archiveRun`/`cleanupRun`/`followRun` в
   `harness-runner.service.ts`; `upsertAssistantMessage` в `sessions.service.ts`; плашки

@@ -9,6 +9,10 @@ import * as path from 'path';
 import { HarnessPresetsService } from '../harness/harness-presets.service';
 import { buildTitleAgentConfig } from '../harness/session-title-config';
 import { stripNullChars } from '../common/sanitize';
+import {
+  extractOpencodeSessionDirectory,
+  isSameSessionDirectory,
+} from './opencode-session-location';
 import type {
   OpencodeAction,
   OpencodeContextUsage,
@@ -455,9 +459,15 @@ export class OpencodeService {
 
     const tmp = path.join(this.tempDir, 'tmp');
     const cliBinDir = await this.ensureCliShim();
+    const workdir = path.resolve(projectPath);
     const env: NodeJS.ProcessEnv = {
       ...process.env,
-      OPENCODE_WORKDIR: projectPath,
+      OPENCODE_WORKDIR: workdir,
+      // На Windows Node не обновляет PWD/INIT_CWD при spawn(..., { cwd }),
+      // поэтому шелл/инструменты OpenCode не должны видеть унаследованный
+      // каталог сервера (основной проект) вместо каталога прогона (worktree).
+      PWD: workdir,
+      INIT_CWD: workdir,
       OPENCODE_CONFIG: configPath,
       TMP: tmp,
       TEMP: tmp,
@@ -2624,8 +2634,96 @@ export class OpencodeService {
             }
           })();
 
+          // OpenCode навсегда привязывает сессию к каталогу, в котором она создана:
+          // POST /api/session с существующим id игнорирует новый location.directory,
+          // и shell/файловые инструменты остаются в старом каталоге (например, в
+          // основном проекте вместо worktree). Поэтому проверяем фактический
+          // location.directory и при расхождении переносим сессию в cwd прогона
+          // (POST /api/session/:id/move), сохраняя историю диалога. Если перенести
+          // не удалось — создаём новую сессию OpenCode без id.
+          const requestedSessionId = options.sessionId ?? null;
+          let reusableSessionId: string | null = requestedSessionId;
+          let previousSessionDirectory: string | null = null;
+          let sessionAction: 'created' | 'reused' | 'moved' | 'recreated' = requestedSessionId
+            ? 'reused'
+            : 'created';
+          let sessionDiagnosticReason: string | null = null;
+
+          const emitSessionDiagnostic = (
+            stage: string,
+            targetSessionId: string | null,
+            actualDirectory: string | null,
+          ) => {
+            emit({
+              type: 'diagnostic',
+              content:
+                `OpenCode cwd: запрошен ${cwd}; worker.cwd=${process.cwd()}; ` +
+                `PWD=${process.env.PWD ?? '—'}; INIT_CWD=${process.env.INIT_CWD ?? '—'}; ` +
+                `сессия=${targetSessionId ?? '—'}; ` +
+                `location.directory=${actualDirectory ?? '—'}; действие=${sessionAction}` +
+                `${sessionDiagnosticReason ? ` (${sessionDiagnosticReason})` : ''}`,
+              details: {
+                stage,
+                requestedCwd: cwd,
+                workerCwd: process.cwd(),
+                envPwd: process.env.PWD ?? null,
+                envInitCwd: process.env.INIT_CWD ?? null,
+                requestedSessionId,
+                sessionId: targetSessionId,
+                previousSessionDirectory,
+                sessionDirectory: actualDirectory,
+                action: sessionAction,
+                reason: sessionDiagnosticReason,
+              },
+            });
+          };
+
+          if (requestedSessionId) {
+            try {
+              const existingResponse = await apiRequest(
+                `/api/session/${encodeURIComponent(requestedSessionId)}`,
+                'GET',
+                undefined,
+                10000,
+              );
+              previousSessionDirectory = extractOpencodeSessionDirectory(existingResponse);
+              if (!isSameSessionDirectory(previousSessionDirectory, cwd)) {
+                try {
+                  await apiRequest(
+                    `/api/session/${encodeURIComponent(requestedSessionId)}/move`,
+                    'POST',
+                    { directory: cwd },
+                    10000,
+                  );
+                  const movedResponse = await apiRequest(
+                    `/api/session/${encodeURIComponent(requestedSessionId)}`,
+                    'GET',
+                    undefined,
+                    10000,
+                  );
+                  const movedDirectory = extractOpencodeSessionDirectory(movedResponse);
+                  if (isSameSessionDirectory(movedDirectory, cwd)) {
+                    sessionAction = 'moved';
+                  } else {
+                    reusableSessionId = null;
+                    sessionAction = 'recreated';
+                    sessionDiagnosticReason = `перенос сессии не подтверждён: location.directory=${movedDirectory ?? '—'}`;
+                  }
+                } catch (error) {
+                  reusableSessionId = null;
+                  sessionAction = 'recreated';
+                  sessionDiagnosticReason = `не удалось перенести сессию: ${error instanceof Error ? error.message : String(error)}`;
+                }
+              }
+            } catch (error) {
+              reusableSessionId = null;
+              sessionAction = 'recreated';
+              sessionDiagnosticReason = `не удалось прочитать сессию OpenCode: ${error instanceof Error ? error.message : String(error)}`;
+            }
+          }
+
           const sessionBody: Record<string, unknown> = { location: { directory: cwd } };
-          if (options.sessionId) sessionBody.id = options.sessionId;
+          if (reusableSessionId) sessionBody.id = reusableSessionId;
           if (modelRef) sessionBody.model = modelRef;
           if (agent) sessionBody.agent = agent;
           const created = (await apiRequest('/api/session', 'POST', sessionBody)) as Record<
@@ -2636,6 +2734,15 @@ export class OpencodeService {
           const createdSessionId =
             createdData && typeof createdData.id === 'string' ? createdData.id : null;
           if (!createdSessionId) throw new Error('OpenCode не вернул идентификатор сессии');
+          const actualSessionDirectory = extractOpencodeSessionDirectory(created);
+          if (actualSessionDirectory && !isSameSessionDirectory(actualSessionDirectory, cwd)) {
+            sessionDiagnosticReason = `OpenCode открыл сессию в чужом каталоге: ${actualSessionDirectory}`;
+            emitSessionDiagnostic('session-ready', createdSessionId, actualSessionDirectory);
+            throw new Error(
+              `OpenCode открыл сессию в каталоге ${actualSessionDirectory} вместо ${cwd} — прогон остановлен, чтобы не менять файлы не в том каталоге`,
+            );
+          }
+          emitSessionDiagnostic('session-ready', createdSessionId, actualSessionDirectory);
           if (createdSessionId !== sessionId) {
             sessionId = createdSessionId;
             options.onSessionId?.(createdSessionId);
