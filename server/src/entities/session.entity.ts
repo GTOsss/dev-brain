@@ -11,6 +11,7 @@ import { User } from './user.entity';
 import { Project } from './project.entity';
 import { Message } from './message.entity';
 import type { SessionOrigin } from '../sessions/session-origin';
+import type { SessionWorktree } from '../worktrees/worktree.types';
 
 /**
  * AI-сессия (чат) внутри проекта. Соответствует рабочей сессии OpenCode harness.
@@ -57,6 +58,13 @@ export class Session {
    */
   @Column({ type: 'jsonb', nullable: true })
   origin: SessionOrigin | null;
+
+  /**
+   * Сессионный git-worktree (отдельная ветка): создаётся, если первое
+   * сообщение ссылается на задачу с флагом `worktree: true`.
+   */
+  @Column({ type: 'jsonb', nullable: true })
+  worktree: SessionWorktree | null;
 
   @CreateDateColumn({ name: 'created_at' })
   createdAt: Date;

@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, Repository } from 'typeorm';
 import type { QueryDeepPartialEntity } from 'typeorm/query-builder/QueryPartialEntity';
@@ -17,6 +17,8 @@ import type {
 } from '../opencode/opencode.types';
 import { sanitizeForStorage, stripNullChars } from '../common/sanitize';
 import { buildSessionOrigin, type SessionOrigin } from './session-origin';
+import { WorktreesService } from '../worktrees/worktrees.service';
+import type { SessionWorktree, WorktreeMergeResult } from '../worktrees/worktree.types';
 
 @Injectable()
 export class SessionsService {
@@ -27,6 +29,7 @@ export class SessionsService {
     @InjectRepository(Project) private readonly projects: Repository<Project>,
     @InjectRepository(User) private readonly users: Repository<User>,
     private readonly harnessPresets: HarnessPresetsService,
+    private readonly worktrees: WorktreesService,
   ) {}
 
   async findAll(ownerId: string, projectId?: string) {
@@ -76,6 +79,48 @@ export class SessionsService {
 
   async setSessionOrigin(sessionId: string, origin: SessionOrigin): Promise<void> {
     await this.sessions.update({ id: sessionId }, { origin });
+  }
+
+  async setSessionWorktree(sessionId: string, worktree: SessionWorktree): Promise<void> {
+    await this.sessions.update({ id: sessionId }, { worktree });
+  }
+
+  /** Вмерживает сессионную ветку worktree в основную ветку и помечает сессию. */
+  async mergeWorktree(
+    ownerId: string,
+    sessionId: string,
+  ): Promise<{ session: Session; merge: WorktreeMergeResult }> {
+    const session = await this.findOwned(ownerId, sessionId);
+    const worktree = session.worktree;
+    if (!worktree) {
+      throw new BadRequestException('У сессии нет отдельной ветки (worktree)');
+    }
+    if (worktree.mergedAt) {
+      throw new BadRequestException('Ветка сессии уже вмержена');
+    }
+    const activeRun = await this.findActiveRunBySession(sessionId);
+    if (activeRun) {
+      throw new BadRequestException(
+        'Сессия ещё выполняется — дождитесь завершения или остановите генерацию',
+      );
+    }
+    const project = await this.projects.findOne({
+      where: { id: session.projectId, ownerId },
+    });
+    if (!project) throw new NotFoundException('Проект сессии не найден');
+
+    const merge = await this.worktrees.merge({
+      projectPath: project.path,
+      worktree,
+      commitMessage: `Dev Brain: сессия «${session.title}»`,
+    });
+    session.worktree = {
+      ...worktree,
+      path: null,
+      mergedAt: new Date().toISOString(),
+    };
+    const saved = await this.sessions.save(session);
+    return { session: saved, merge };
   }
 
   async findOwned(ownerId: string, id: string) {

@@ -9,6 +9,8 @@ import { AuthModule } from '../auth/auth.module';
 import { HarnessModule } from '../harness/harness.module';
 import { OpencodeModule } from '../opencode/opencode.module';
 import { ActionCommentsModule } from '../action-comments/action-comments.module';
+import { TasksModule } from '../tasks/tasks.module';
+import { WorktreesModule } from '../worktrees/worktrees.module';
 import { SessionsController } from './sessions.controller';
 import { SessionsService } from './sessions.service';
 import { SessionsGateway } from './sessions.gateway';
@@ -20,6 +22,8 @@ import { SessionsGateway } from './sessions.gateway';
     HarnessModule,
     OpencodeModule,
     ActionCommentsModule,
+    TasksModule,
+    WorktreesModule,
   ],
   controllers: [SessionsController],
   providers: [SessionsService, SessionsGateway],

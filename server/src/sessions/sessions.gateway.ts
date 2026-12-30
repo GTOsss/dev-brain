@@ -16,6 +16,10 @@ import { HarnessRunnerService } from '../opencode/harness-runner.service';
 import { OpencodeService } from '../opencode/opencode.service';
 import { HarnessPresetsService } from '../harness/harness-presets.service';
 import { ActionCommentsService, resolveCliAction } from '../action-comments/action-comments.service';
+import { TasksService } from '../tasks/tasks.service';
+import { WorktreesService } from '../worktrees/worktrees.service';
+import type { SessionWorktree } from '../worktrees/worktree.types';
+import { existsSync } from 'fs';
 import { MessageRole } from '../entities/message.entity';
 import { UserRole } from '../entities/user.entity';
 import { SessionRun, SessionRunStatus } from '../entities/session-run.entity';
@@ -241,7 +245,45 @@ export class SessionsGateway implements OnGatewayConnection, OnModuleInit {
     private readonly opencode: OpencodeService,
     private readonly harnessPresets: HarnessPresetsService,
     private readonly actionComments: ActionCommentsService,
+    private readonly tasks: TasksService,
+    private readonly worktrees: WorktreesService,
   ) {}
+
+  /** Рассылает владельцу обновление worktree-статуса сессии. */
+  notifySessionWorktree(
+    ownerId: string,
+    sessionId: string,
+    worktree: SessionWorktree | null,
+  ): void {
+    this.server?.to(this.userRoom(ownerId)).emit('session:updated', {
+      sessionId,
+      worktree,
+    });
+  }
+
+  /** Задача из первого сообщения, для которой включён режим отдельной ветки. */
+  private async findWorktreeTask(
+    ownerId: string,
+    projectId: string,
+    taskTokens: string[],
+  ): Promise<{ id: string } | null> {
+    const ids = taskTokens
+      .map((token) => /\/([^/]+)\.md$/i.exec(token)?.[1] ?? null)
+      .filter((id): id is string => Boolean(id));
+    if (ids.length === 0) return null;
+    try {
+      const { tasks } = await this.tasks.list(ownerId, projectId);
+      for (const id of ids) {
+        const task = tasks.find((item) => item.id === id);
+        if (task?.worktree) return { id: task.id };
+      }
+    } catch (error) {
+      this.logger.warn(
+        `Не удалось проверить флаг worktree задач проекта ${projectId}: ${errorMessage(error)}`,
+      );
+    }
+    return null;
+  }
 
   async onModuleInit() {
     let activeRuns: SessionRun[] = [];
@@ -609,8 +651,10 @@ export class SessionsGateway implements OnGatewayConnection, OnModuleInit {
       this.server.to(room).emit('message:created', userMessage);
 
       const existing = await this.sessions.getMessages(user.id, sessionId);
-      if (existing.filter((m) => m.role === MessageRole.USER).length === 1) {
-        const origin = buildSessionOrigin(content);
+      const isFirstUserMessage =
+        existing.filter((m) => m.role === MessageRole.USER).length === 1;
+      const origin = isFirstUserMessage ? buildSessionOrigin(content) : null;
+      if (origin) {
         await this.sessions.setSessionOrigin(sessionId, origin).catch(() => undefined);
         const title = buildFallbackSessionTitle(content);
         const savedTitle = title
@@ -626,6 +670,37 @@ export class SessionsGateway implements OnGatewayConnection, OnModuleInit {
       }
 
       try {
+        // Отдельная ветка: если первое сообщение ссылается на задачу с
+        // `worktree: true`, сессия выполняется в своём git-worktree; дальше
+        // все прогоны сессии идут в том же каталоге до вмерживания ветки.
+        let runProjectPath = project.path;
+        if (session.worktree && !session.worktree.mergedAt) {
+          if (!session.worktree.path || !existsSync(session.worktree.path)) {
+            throw new Error(
+              `Каталог worktree сессии не найден: ${session.worktree.path ?? '—'}`,
+            );
+          }
+          runProjectPath = session.worktree.path;
+        } else if (!session.worktree && origin) {
+          const worktreeTask = await this.findWorktreeTask(
+            user.id,
+            project.id,
+            origin.tasks,
+          );
+          if (worktreeTask) {
+            const worktree = await this.worktrees.createForSession({
+              sessionId,
+              projectId: project.id,
+              projectPath: project.path,
+              taskId: worktreeTask.id,
+            });
+            await this.sessions.setSessionWorktree(sessionId, worktree);
+            session.worktree = worktree;
+            this.notifySessionWorktree(user.id, sessionId, worktree);
+            runProjectPath = worktree.path ?? project.path;
+          }
+        }
+
         // Если у сессии ещё нет сессии OpenCode, передаём последние сообщения как контекст.
         let opencodePrompt = content;
         if (!session.opencodeSessionId) {
@@ -659,7 +734,7 @@ export class SessionsGateway implements OnGatewayConnection, OnModuleInit {
           runId: runRef.runId,
           sessionId,
           assistantMessageId: runRef.assistantMessageId,
-          projectPath: project.path,
+          projectPath: runProjectPath,
           prompt: opencodePrompt,
           opencodeSessionId: session.opencodeSessionId,
           model: model ?? null,
@@ -1055,7 +1130,11 @@ export class SessionsGateway implements OnGatewayConnection, OnModuleInit {
     const context = await this.sessions.findSessionContext(run.sessionId).catch(() => null);
     const targetOpencodeSessionId =
       opencodeSessionId ?? context?.session?.opencodeSessionId ?? null;
-    const projectPath = options.projectPath ?? context?.project?.path ?? null;
+    const projectPath =
+      options.projectPath ??
+      context?.session?.worktree?.path ??
+      context?.project?.path ??
+      null;
     const recovered = targetOpencodeSessionId
       ? await this.tryRecoverFromOpencode(
           targetOpencodeSessionId,

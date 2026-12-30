@@ -1,4 +1,4 @@
-import { Allow, IsIn, IsOptional, IsString } from 'class-validator';
+import { Allow, IsBoolean, IsIn, IsOptional, IsString } from 'class-validator';
 
 export class CreateTaskDto {
   @IsOptional()
@@ -18,4 +18,9 @@ export class CreateTaskDto {
   @IsOptional()
   @IsIn(['todo', 'done'])
   status?: 'todo' | 'done';
+
+  /** Выполнять задачу в отдельной git-ветке через worktree. */
+  @IsBoolean()
+  @IsOptional()
+  worktree?: boolean;
 }

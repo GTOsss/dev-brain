@@ -9,6 +9,7 @@ export interface ParsedTaskFrontmatter {
   source?: string;
   externalId?: string | null;
   externalUrl?: string | null;
+  worktree?: boolean;
 }
 
 function splitList(raw: string): string[] {
@@ -176,6 +177,7 @@ export function parseTaskFrontmatter(content: string): {
         typeof raw.externalUrl === 'string' && raw.externalUrl.trim()
           ? raw.externalUrl.trim()
           : null,
+      worktree: raw.worktree === true || raw.worktree === 'true',
     },
     body: lines.slice(closingIndex + 1).join('\n'),
     hasFrontmatter: true,
@@ -195,6 +197,7 @@ export function applyTaskContentToMeta(task: ProjectTask, content: string): Proj
     source: parsed.data.source || 'local',
     externalId: parsed.data.externalId ?? null,
     externalUrl: parsed.data.externalUrl ?? null,
+    worktree: parsed.data.worktree === true,
   };
 }
 

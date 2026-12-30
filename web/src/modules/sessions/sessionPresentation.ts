@@ -1,7 +1,7 @@
 import { splitSpecSegments, toSpecPathChip, type SpecPathChip } from '@/shared/specPaths';
-import type { Session } from '@/shared/types';
+import type { Session, SessionWorktree } from '@/shared/types';
 
-export type SessionDotKind = 'text' | 'task' | 'spec' | 'safe';
+export type SessionDotKind = 'text' | 'task' | 'spec' | 'safe' | 'worktree';
 
 export interface SessionDot {
   kind: SessionDotKind;
@@ -24,6 +24,12 @@ export interface SessionPresentation {
   dots: SessionDot[];
   /** Есть ли в первом запросе обычный текст (не только ссылки). */
   hasText: boolean;
+  /** Сессионный worktree (отдельная ветка), если сессия была запущена по задаче с флагом. */
+  worktree: SessionWorktree | null;
+  /** Работает в отдельной ветке и ещё не вмержена — требует внимания пользователя. */
+  worktreeActive: boolean;
+  /** Отдельная ветка уже вмержена обратно в основную. */
+  worktreeMerged: boolean;
 }
 
 const DOT_TEXT: SessionDot = {
@@ -45,6 +51,11 @@ const DOT_SAFE: SessionDot = {
   kind: 'safe',
   colorClass: 'bg-emerald-400',
   label: 'Безопасный режим',
+};
+const DOT_WORKTREE: SessionDot = {
+  kind: 'worktree',
+  colorClass: 'bg-violet-400',
+  label: 'Отдельная ветка (не вмержена)',
 };
 
 function uniqueChips(chips: SpecPathChip[]): SpecPathChip[] {
@@ -110,11 +121,15 @@ export function describeSession(session: Session): SessionPresentation {
   const chips = [...taskChips, ...specChips];
   const hasTask = taskChips.length > 0;
   const hasSpec = specChips.length > 0;
+  const worktree = session.worktree ?? null;
+  const worktreeActive = Boolean(worktree && !worktree.mergedAt);
+  const worktreeMerged = Boolean(worktree?.mergedAt);
   const dots: SessionDot[] = [];
   if (hasText || (!hasTask && !hasSpec)) dots.push(DOT_TEXT);
   if (hasTask) dots.push(DOT_TASK);
   if (hasSpec) dots.push(DOT_SPEC);
   if (session.safeMode) dots.push(DOT_SAFE);
+  if (worktreeActive) dots.push(DOT_WORKTREE);
 
   return {
     title,
@@ -124,5 +139,8 @@ export function describeSession(session: Session): SessionPresentation {
     chips,
     dots,
     hasText,
+    worktree,
+    worktreeActive,
+    worktreeMerged,
   };
 }

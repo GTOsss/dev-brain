@@ -6,7 +6,7 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
 } from 'react';
-import { Loader2, Plus, Search, Trash2, X } from 'lucide-react';
+import { GitBranch, Loader2, Plus, Search, Trash2, X } from 'lucide-react';
 import { getListPageStep, getPageTargetIndex } from '@/shared/ui/listKeyboard';
 import { useProjectsStore } from '@/modules/projects';
 import { useSessionsStore } from '@/modules/sessions/store';
@@ -540,6 +540,35 @@ export function AiSessionsPanel() {
                         </span>
                       )}
                       <SessionChips chips={presentation.chips} />
+                      {presentation.worktree && (
+                        <span
+                          data-session-worktree={
+                            presentation.worktreeActive ? 'active' : 'merged'
+                          }
+                          title={`Отдельная ветка: ${presentation.worktree.branch}${
+                            presentation.worktree.baseBranch
+                              ? ` (от ${presentation.worktree.baseBranch})`
+                              : ''
+                          }${
+                            presentation.worktreeActive
+                              ? ' — не вмержена обратно в основную ветку'
+                              : ' — вмержена обратно'
+                          }`}
+                          className={`inline-flex min-w-0 items-center gap-1 text-[10px] leading-tight ${
+                            presentation.worktreeActive
+                              ? 'text-violet-300'
+                              : 'text-slate-500'
+                          }`}
+                        >
+                          <GitBranch size={10} className="shrink-0" />
+                          <span className="truncate font-mono">
+                            {presentation.worktree.branch}
+                          </span>
+                          <span className="shrink-0">
+                            {presentation.worktreeActive ? '· не вмержена' : '· вмержена'}
+                          </span>
+                        </span>
+                      )}
                     </div>
                     <span
                       className="mt-[7px] flex w-4 shrink-0 items-center justify-center"

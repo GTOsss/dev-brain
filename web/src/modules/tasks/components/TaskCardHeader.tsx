@@ -4,6 +4,7 @@ import {
   Clock,
   ExternalLink,
   FileText,
+  GitBranch,
   Link2,
   Trash2,
 } from 'lucide-react';
@@ -23,6 +24,7 @@ export function TaskCardHeader({ task }: { task: ProjectTask }) {
   const specSections = useSpecStore((state) => state.sections);
   const loadSpec = useSpecStore((state) => state.load);
   const changeStatus = useTasksStore((state) => state.changeStatus);
+  const setTaskWorktree = useTasksStore((state) => state.setTaskWorktree);
   const deleteTask = useTasksStore((state) => state.deleteTask);
 
   useEffect(() => {
@@ -84,6 +86,37 @@ export function TaskCardHeader({ task }: { task: ProjectTask }) {
         <span className="shrink-0 rounded border border-slate-700 bg-[#1e1f22] px-1.5 py-0.5 text-[11px] text-slate-300">
           {done ? 'Done' : 'Todo'}
         </span>
+        <button
+          type="button"
+          role="checkbox"
+          aria-checked={task.worktree}
+          data-task-worktree={task.worktree ? 'true' : 'false'}
+          title={
+            task.worktree
+              ? 'Задача выполняется в отдельной git-ветке (worktree): сессия с этой задачей получит свою ветку, которую нужно вмержить обратно'
+              : 'Выполнять задачу в отдельной git-ветке (worktree), чтобы не было конфликтов с основной веткой'
+          }
+          onClick={() => {
+            void setTaskWorktree(task.id, !task.worktree).catch(() => undefined);
+          }}
+          className={`flex shrink-0 items-center gap-1 rounded border px-1.5 py-0.5 text-[11px] transition ${
+            task.worktree
+              ? 'border-violet-400/70 bg-violet-500/25 text-violet-100 hover:bg-violet-500/35'
+              : 'border-slate-700 bg-[#1e1f22] text-slate-400 hover:border-violet-500/50 hover:text-violet-200'
+          }`}
+        >
+          <span
+            className={`flex h-3 w-3 shrink-0 items-center justify-center rounded border ${
+              task.worktree
+                ? 'border-violet-300 bg-violet-500/50 text-white'
+                : 'border-slate-500 text-transparent'
+            }`}
+          >
+            <Check size={9} />
+          </span>
+          <GitBranch size={11} className="shrink-0" />
+          Отдельная ветка
+        </button>
         <button
           type="button"
           title="Удалить задачу"

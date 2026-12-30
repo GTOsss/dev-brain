@@ -1,7 +1,12 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { ProjectsService } from '../projects/projects.service';
 import { LocalTaskProvider } from './local-task.provider';
-import type { ProjectTask, TaskCreateInput, TaskProvider, TaskStatus } from './task.types';
+import type {
+  ProjectTask,
+  TaskCreateInput,
+  TaskProvider,
+  TaskUpdateInput,
+} from './task.types';
 
 /**
  * Фасад таск-менеджера: агрегирует провайдеров задач (сейчас локальный `.task-manager`).
@@ -39,16 +44,16 @@ export class TasksService {
     return provider.create(project.path, input);
   }
 
-  async changeStatus(
+  async update(
     ownerId: string,
     projectId: string,
     taskId: string,
-    status: TaskStatus,
+    changes: TaskUpdateInput,
   ): Promise<ProjectTask> {
     const project = await this.projects.findOne(ownerId, projectId);
     const task = await this.findTask(project.path, taskId);
     const provider = this.providerForSource(task.source);
-    return provider.changeStatus(project.path, taskId, task, status);
+    return provider.update(project.path, taskId, task, changes);
   }
 
   async remove(ownerId: string, projectId: string, taskId: string): Promise<{ ok: true }> {

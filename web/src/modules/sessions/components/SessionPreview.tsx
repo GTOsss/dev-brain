@@ -1,6 +1,6 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { ShieldCheck } from 'lucide-react';
+import { GitBranch, ShieldCheck } from 'lucide-react';
 import type { Session } from '@/shared/types';
 import { taskIdFromChip, type SpecPathChip } from '@/shared/specPaths';
 import { useTasksStore } from '@/modules/tasks/store';
@@ -110,6 +110,37 @@ export function SessionPreview({ session, presentation, anchorRect }: SessionPre
       </div>
 
       <div className="mt-2 flex max-h-[60vh] flex-col gap-2.5 overflow-hidden">
+        {presentation.worktree && (
+          <section className="flex flex-col gap-1">
+            <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+              Отдельная ветка (worktree)
+            </div>
+            <div className="flex min-w-0 flex-wrap items-center gap-1.5 text-[11px]">
+              <GitBranch size={11} className="shrink-0 text-violet-300" />
+              <span className="min-w-0 break-all font-mono text-slate-200">
+                {presentation.worktree.branch}
+              </span>
+              <span
+                className={`shrink-0 rounded border px-1.5 py-0.5 text-[10px] ${
+                  presentation.worktreeActive
+                    ? 'border-violet-500/50 bg-violet-600/20 text-violet-200'
+                    : 'border-slate-700 bg-white/5 text-slate-400'
+                }`}
+              >
+                {presentation.worktreeActive ? 'не вмержена' : 'вмержена'}
+              </span>
+            </div>
+            <div className="text-[11px] leading-snug text-slate-500">
+              {presentation.worktree.baseBranch
+                ? `Основная ветка: ${presentation.worktree.baseBranch}`
+                : 'Основная ветка не определена'}
+              {presentation.worktree.taskId
+                ? ` · задача ${presentation.worktree.taskId}`
+                : ''}
+            </div>
+          </section>
+        )}
+
         {presentation.taskChips.length > 0 && (
           <section className="flex flex-col gap-1">
             <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">
@@ -134,6 +165,9 @@ export function SessionPreview({ session, presentation, anchorRect }: SessionPre
                             · {task.status === 'done' ? 'выполнена' : 'в работе'} · приоритет{' '}
                             {task.priority}
                           </span>
+                          {task.worktree && (
+                            <span className="text-violet-300"> · отдельная ветка</span>
+                          )}
                           {task.spec.length > 0 && (
                             <span> · спеки: {task.spec.join(', ')}</span>
                           )}

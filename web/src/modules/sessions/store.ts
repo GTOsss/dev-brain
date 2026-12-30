@@ -17,6 +17,8 @@ import type {
   Session,
   SessionOrigin,
   SessionPermission,
+  SessionWorktree,
+  SessionWorktreeMergeResult,
 } from '@/shared/types';
 
 let socket: Socket | null = null;
@@ -213,6 +215,7 @@ interface SessionsState {
   permissions: SessionPermission[];
   liveContextUsage: OpencodeContextUsage | null;
   stopping: boolean;
+  mergingWorktree: boolean;
   actionCommentStreaming: Record<string, string>;
   connected: boolean;
   connect: (token: string) => void;
@@ -232,6 +235,7 @@ interface SessionsState {
     decision: 'once' | 'reject',
     message?: string,
   ) => Promise<void>;
+  mergeWorktree: (sessionId: string) => Promise<void>;
   setHarness: (enabled: boolean) => Promise<void>;
   setHarnessPreset: (presetId: string) => Promise<void>;
   setSafeMode: (enabled: boolean) => Promise<void>;
@@ -260,6 +264,7 @@ export const useSessionsStore = create<SessionsState>((set, get) => ({
   permissions: [],
   liveContextUsage: null,
   stopping: false,
+  mergingWorktree: false,
   actionCommentStreaming: {},
   connected: false,
 
@@ -664,7 +669,12 @@ export const useSessionsStore = create<SessionsState>((set, get) => ({
 
     currentSocket.on(
       'session:updated',
-      (payload: { sessionId: string; title?: string; origin?: SessionOrigin }) => {
+      (payload: {
+        sessionId: string;
+        title?: string;
+        origin?: SessionOrigin;
+        worktree?: SessionWorktree | null;
+      }) => {
         set((state) => ({
           sessions: state.sessions.map((session) =>
             session.id === payload.sessionId
@@ -672,6 +682,7 @@ export const useSessionsStore = create<SessionsState>((set, get) => ({
                   ...session,
                   ...(typeof payload.title === 'string' ? { title: payload.title } : {}),
                   ...(payload.origin !== undefined ? { origin: payload.origin } : {}),
+                  ...(payload.worktree !== undefined ? { worktree: payload.worktree } : {}),
                 }
               : session,
           ),
@@ -963,6 +974,30 @@ export const useSessionsStore = create<SessionsState>((set, get) => ({
     });
   },
 
+  mergeWorktree: async (sessionId) => {
+    if (get().mergingWorktree) return;
+    set({ mergingWorktree: true, error: null });
+    try {
+      const response = await api<{ session: Session; merge: SessionWorktreeMergeResult }>(
+        `/sessions/${sessionId}/worktree/merge`,
+        { method: 'POST' },
+      );
+      set((state) => ({
+        mergingWorktree: false,
+        error: null,
+        sessions: state.sessions.map((session) =>
+          session.id === sessionId ? { ...session, ...response.session } : session,
+        ),
+      }));
+    } catch (error) {
+      set({
+        mergingWorktree: false,
+        error: error instanceof Error ? error.message : 'Не удалось вмержить ветку worktree',
+      });
+      throw error;
+    }
+  },
+
   setHarness: async (enabled) => {
     const sessionId = get().activeSessionId;
     if (!sessionId) return;
@@ -1031,6 +1066,7 @@ export const useSessionsStore = create<SessionsState>((set, get) => ({
       messagesLoading: false,
       error: null,
       pending: false,
+      mergingWorktree: false,
       ...EMPTY_LIVE,
       busySessionIds: {},
       actionCommentStreaming: {},

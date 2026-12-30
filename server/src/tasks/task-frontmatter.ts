@@ -7,6 +7,12 @@ export interface TaskCreateInput {
   priority?: unknown;
   spec?: unknown;
   status?: TaskStatus;
+  worktree?: boolean;
+}
+
+export interface TaskUpdateInput {
+  status?: TaskStatus;
+  worktree?: boolean;
 }
 
 export interface TaskFrontmatterData {
@@ -17,6 +23,7 @@ export interface TaskFrontmatterData {
   source?: string;
   externalId?: string | null;
   externalUrl?: string | null;
+  worktree?: boolean;
 }
 
 export interface ParsedTaskFile {
@@ -207,6 +214,7 @@ export function parseTaskFrontmatter(content: string): ParsedTaskFile {
       typeof raw.externalId === 'string' && raw.externalId.trim() ? raw.externalId.trim() : null,
     externalUrl:
       typeof raw.externalUrl === 'string' && raw.externalUrl.trim() ? raw.externalUrl.trim() : null,
+    worktree: raw.worktree === true || raw.worktree === 'true',
   };
 
   return {
@@ -229,6 +237,7 @@ export function serializeNewTaskFile(input: {
   priority: number;
   createdAt: string;
   spec: string[];
+  worktree?: boolean;
 }): string {
   const lines = [
     '---',
@@ -244,6 +253,51 @@ export function serializeNewTaskFile(input: {
   } else {
     lines.push('spec: []');
   }
+  if (input.worktree === true) {
+    lines.push('worktree: true');
+  }
   lines.push('---', '');
   return lines.join('\n');
+}
+
+/**
+ * Точечно меняет поле `worktree` во frontmatter файла задачи, сохраняя
+ * остальные поля, тело и переводы строк. Если frontmatter отсутствует и
+ * нужно включить флаг — добавляет минимальный frontmatter.
+ */
+export function setTaskWorktreeInContent(content: string, worktree: boolean): string {
+  const eol = content.includes('\r\n') ? '\r\n' : '\n';
+  const normalized = normalizeLineEndings(content);
+  const lines = normalized.split('\n');
+  const value = worktree ? 'true' : 'false';
+  const fieldLine = `worktree: ${value}`;
+
+  if (lines[0]?.trim() !== '---') {
+    if (!worktree) return content;
+    return ['---', fieldLine, '---', '', normalized].join(eol);
+  }
+  let closingIndex = -1;
+  for (let index = 1; index < lines.length; index += 1) {
+    if (lines[index].trim() === '---') {
+      closingIndex = index;
+      break;
+    }
+  }
+  if (closingIndex === -1) {
+    if (!worktree) return content;
+    return ['---', fieldLine, '---', '', normalized].join(eol);
+  }
+
+  let replaced = false;
+  for (let index = 1; index < closingIndex; index += 1) {
+    if (/^worktree\s*:/.test(lines[index])) {
+      lines[index] = fieldLine;
+      replaced = true;
+      break;
+    }
+  }
+  if (!replaced) {
+    lines.splice(closingIndex, 0, fieldLine);
+  }
+  return lines.join(eol);
 }

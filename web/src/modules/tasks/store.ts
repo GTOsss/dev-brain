@@ -78,6 +78,7 @@ interface TasksState {
   createTask: (options?: CreateTaskOptions) => Promise<void>;
   selectTask: (taskId: string | null, options?: { openFile?: boolean }) => Promise<void>;
   changeStatus: (taskId: string, status?: TaskStatus) => Promise<void>;
+  setTaskWorktree: (taskId: string, worktree: boolean) => Promise<void>;
   deleteTask: (taskId: string) => Promise<void>;
   applyLiveTaskContent: (taskId: string, content: string) => void;
   applyProjectSettings: (settings: TasksProjectSettings) => void;
@@ -279,6 +280,50 @@ export const useTasksStore = create<TasksState>((set, get) => ({
     }
   },
 
+  setTaskWorktree: async (taskId, worktree) => {
+    const projectId = get().projectId;
+    if (!projectId) return;
+    const task = get().tasks.find((item) => item.id === taskId);
+    if (!task || task.worktree === worktree) return;
+    const editor = useEditorStore.getState();
+    const tab = editor.tabs.find((item) => item.relativePath === task.path);
+    const hasModel = Boolean(tab && editorModelService.has(tab.uri));
+    try {
+      if (tab && hasModel) {
+        const saved = await documentService.saveUri(projectId, tab.uri);
+        if (!saved.ok) {
+          set({
+            error:
+              saved.conflict
+                ? 'Файл задачи изменён на диске — сохраните или перезагрузите его и повторите'
+                : 'Не удалось сохранить файл задачи перед сменой флага',
+          });
+          return;
+        }
+      }
+      const updated = await api<ProjectTask>(
+        `/projects/${projectId}/tasks/${encodeURIComponent(task.id)}`,
+        {
+          method: 'PATCH',
+          body: JSON.stringify({ worktree }),
+        },
+      );
+      if (get().projectId !== projectId) return;
+      set((state) => ({
+        tasks: state.tasks.map((item) => (item.id === updated.id ? updated : item)),
+        error: null,
+      }));
+      if (tab && hasModel) {
+        await documentService.reloadFromDisk(projectId, tab.uri);
+      }
+      syncTaskTabTitles(get().tasks);
+    } catch (error) {
+      set({
+        error: error instanceof Error ? error.message : 'Не удалось изменить флаг worktree',
+      });
+    }
+  },
+
   deleteTask: async (taskId) => {
     const projectId = get().projectId;
     if (!projectId) return;
@@ -327,6 +372,7 @@ export const useTasksStore = create<TasksState>((set, get) => ({
         next.source !== task.source ||
         next.externalId !== task.externalId ||
         next.externalUrl !== task.externalUrl ||
+        next.worktree !== task.worktree ||
         next.spec.length !== task.spec.length ||
         next.spec.some((item, index) => item !== task.spec[index]);
       if (!changed) return state;

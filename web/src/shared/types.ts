@@ -89,6 +89,8 @@ export interface ProjectTask {
   source: TaskSource;
   externalId: string | null;
   externalUrl: string | null;
+  /** Выполнять задачу в отдельной git-ветке (worktree AI-сессии). */
+  worktree: boolean;
 }
 
 export interface ProjectTasksResponse {
@@ -199,6 +201,27 @@ export interface SessionOrigin {
   specs: string[];
 }
 
+export interface SessionWorktree {
+  /** Имя отдельной ветки сессии. */
+  branch: string;
+  /** Рабочий каталог проекта внутри worktree (null после вмерживания). */
+  path: string | null;
+  /** Основная ветка, от которой создан worktree. */
+  baseBranch: string | null;
+  /** Задача, чей флаг `worktree` включил отдельную ветку. */
+  taskId: string | null;
+  createdAt: string;
+  /** ISO-время успешного вмерживания ветки обратно (null — ещё не вмержена). */
+  mergedAt: string | null;
+}
+
+export interface SessionWorktreeMergeResult {
+  merged: true;
+  branch: string;
+  commitHash: string | null;
+  committedChanges: boolean;
+}
+
 export interface Session {
   id: string;
   title: string;
@@ -210,6 +233,8 @@ export interface Session {
   opencodeSessionId?: string | null;
   /** Происхождение сессии: текст первого запроса и ссылки на задачи/спеки. */
   origin?: SessionOrigin | null;
+  /** Сессионный git-worktree (отдельная ветка), если включён флагом задачи. */
+  worktree?: SessionWorktree | null;
   createdAt: string;
   updatedAt: string;
 }

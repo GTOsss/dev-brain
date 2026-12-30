@@ -3,6 +3,7 @@ import {
   Controller,
   Delete,
   Get,
+  HttpCode,
   NotFoundException,
   Param,
   ParseUUIDPipe,
@@ -68,6 +69,17 @@ export class SessionsController {
   @Get(':id/messages')
   getMessages(@CurrentUser() user: JwtUser, @Param('id', ParseUUIDPipe) id: string) {
     return this.sessions.getMessages(user.id, id);
+  }
+
+  @Post(':id/worktree/merge')
+  @HttpCode(200)
+  async mergeWorktree(
+    @CurrentUser() user: JwtUser,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    const result = await this.sessions.mergeWorktree(user.id, id);
+    this.gateway.notifySessionWorktree(user.id, id, result.session.worktree);
+    return result;
   }
 
   @Post(':id/messages/:messageId/actions/:actionId/comment')

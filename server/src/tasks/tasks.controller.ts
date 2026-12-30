@@ -45,7 +45,10 @@ export class TasksController {
     @Param('taskId') taskId: string,
     @Body() dto: UpdateTaskDto,
   ) {
-    return this.tasks.changeStatus(user.id, id, taskId, dto.status);
+    return this.tasks.update(user.id, id, taskId, {
+      ...(dto.status !== undefined ? { status: dto.status } : {}),
+      ...(dto.worktree !== undefined ? { worktree: dto.worktree } : {}),
+    });
   }
 
   @Delete(':id/tasks/:taskId')

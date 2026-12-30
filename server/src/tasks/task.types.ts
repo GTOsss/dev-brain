@@ -1,6 +1,6 @@
-import type { TaskCreateInput, TaskStatus } from './task-frontmatter';
+import type { TaskCreateInput, TaskStatus, TaskUpdateInput } from './task-frontmatter';
 
-export type { TaskCreateInput, TaskStatus };
+export type { TaskCreateInput, TaskStatus, TaskUpdateInput };
 
 export type TaskSource = 'local' | (string & {});
 
@@ -22,6 +22,8 @@ export interface ProjectTask {
   source: TaskSource;
   externalId: string | null;
   externalUrl: string | null;
+  /** Выполнять задачу в отдельной git-ветке через worktree AI-сессии. */
+  worktree: boolean;
 }
 
 export interface TaskProvider {
@@ -29,11 +31,11 @@ export interface TaskProvider {
   readonly source: TaskSource;
   list(projectPath: string): Promise<ProjectTask[]>;
   create(projectPath: string, input: TaskCreateInput): Promise<ProjectTask>;
-  changeStatus(
+  update(
     projectPath: string,
     taskId: string,
     task: ProjectTask,
-    status: TaskStatus,
+    changes: TaskUpdateInput,
   ): Promise<ProjectTask>;
   remove(projectPath: string, task: ProjectTask): Promise<void>;
 }

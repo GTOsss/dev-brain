@@ -1,10 +1,16 @@
-import { Allow, IsIn, IsOptional, IsString } from 'class-validator';
+import { Allow, IsBoolean, IsIn, IsOptional, IsString } from 'class-validator';
 
 export class UpdateTaskDto {
   @IsIn(['todo', 'done'])
-  status: 'todo' | 'done';
+  @IsOptional()
+  status?: 'todo' | 'done';
 
-  /** Задел под внешние провайдеры/будущие поля; локально игнорируется. */
+  /** Флаг «выполнять в отдельной git-ветке (worktree)». */
+  @IsBoolean()
+  @IsOptional()
+  worktree?: boolean;
+
+  /** Задел для будущих операций переименования/правки метаданных; локально не используются. */
   @IsOptional()
   @IsString()
   title?: string;

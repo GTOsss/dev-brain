@@ -4,6 +4,7 @@ import {
   FileCode2,
   FoldVertical,
   FolderOpen,
+  GitBranch,
   Loader2,
   MessageSquare,
   Settings,
@@ -121,6 +122,7 @@ export function WorkspacePage() {
     permissions,
     liveContextUsage,
     stopping,
+    mergingWorktree,
     connected,
     error: sessionError,
     sendMessage,
@@ -128,6 +130,7 @@ export function WorkspacePage() {
     replyForm,
     cancelForm,
     replyPermission,
+    mergeWorktree,
     setHarnessPreset,
     setSafeMode,
   } = useSessionsStore();
@@ -464,6 +467,55 @@ export function WorkspacePage() {
         </div>
 
         <div className="flex shrink-0 flex-wrap items-center justify-end gap-1.5">
+          {activeSession.worktree && !activeSession.worktree.mergedAt && (
+            <button
+              type="button"
+              disabled={pending || mergingWorktree}
+              title={`${
+                activeSession.worktree.baseBranch
+                  ? `Вмержить ветку ${activeSession.worktree.branch} в основную ветку «${activeSession.worktree.baseBranch}» и удалить worktree`
+                  : `Вмержить ветку ${activeSession.worktree.branch} в основную ветку и удалить worktree`
+              }. Незакоммиченные изменения worktree будут автоматически закоммичены.`}
+              onClick={() => {
+                if (
+                  !window.confirm(
+                    `Вмержить ветку «${activeSession.worktree?.branch}» обратно${
+                      activeSession.worktree?.baseBranch
+                        ? ` в ветку «${activeSession.worktree.baseBranch}»`
+                        : ''
+                    }?\n\nНезакоммиченные изменения worktree будут автоматически закоммичены, после чего worktree и ветка будут удалены.`,
+                  )
+                ) {
+                  return;
+                }
+                void mergeWorktree(activeSession.id).catch(() => undefined);
+              }}
+              className="flex shrink-0 items-center gap-1.5 rounded-md border border-violet-500/50 bg-violet-600/20 px-2 py-1 text-xs font-medium text-violet-200 transition hover:bg-violet-600/35 disabled:cursor-default disabled:opacity-50"
+            >
+              {mergingWorktree ? (
+                <Loader2 size={12} className="animate-spin" />
+              ) : (
+                <GitBranch size={12} />
+              )}
+              <span className="max-w-[180px] truncate font-mono">
+                {activeSession.worktree.branch}
+              </span>
+              <span className="whitespace-nowrap">· Вмержить</span>
+            </button>
+          )}
+          {activeSession.worktree?.mergedAt && (
+            <span
+              title={`Отдельная ветка ${activeSession.worktree.branch} вмержена в основную.`}
+              className="flex shrink-0 items-center gap-1 rounded-md border border-slate-700 bg-[#1e1f22] px-2 py-1 text-xs text-slate-400"
+            >
+              <GitBranch size={12} />
+              <span className="max-w-[160px] truncate font-mono">
+                {activeSession.worktree.branch}
+              </span>
+              <span className="whitespace-nowrap">· вмержена</span>
+            </span>
+          )}
+
           <ContextUsageBadge usage={contextUsage} />
 
           {pending && (

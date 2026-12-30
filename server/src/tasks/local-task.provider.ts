@@ -15,8 +15,10 @@ import {
   normalizeSpecPaths,
   parseTaskFrontmatter,
   serializeNewTaskFile,
+  setTaskWorktreeInContent,
   type TaskCreateInput,
   type TaskStatus,
+  type TaskUpdateInput,
 } from './task-frontmatter';
 import type { ProjectTask, TaskProvider } from './task.types';
 
@@ -75,6 +77,7 @@ function taskFromFile(
     source: parsed.data.source || 'local',
     externalId: parsed.data.externalId ?? null,
     externalUrl: parsed.data.externalUrl ?? null,
+    worktree: parsed.data.worktree === true,
   };
 }
 
@@ -196,6 +199,7 @@ export class LocalTaskProvider implements TaskProvider {
     const rootReal = await realRoot(projectPath);
     const root = this.taskRoot(rootReal);
     const status: TaskStatus = input.status === 'done' ? 'done' : 'todo';
+    // worktree-флаг создаётся вместе с задачей (обычно UI переключает его отдельно).
     const dir = this.statusDir(rootReal, status);
     await fs.mkdir(dir, { recursive: true });
 
@@ -223,17 +227,23 @@ export class LocalTaskProvider implements TaskProvider {
       filePath = this.taskFilePath(rootReal, status, taskId);
     }
 
-    const content = serializeNewTaskFile({ title, priority, createdAt, spec });
+    const content = serializeNewTaskFile({
+      title,
+      priority,
+      createdAt,
+      spec,
+      worktree: input.worktree === true,
+    });
     await fs.writeFile(filePath, content, { encoding: 'utf8', flag: 'wx' });
     const stat = await fs.stat(filePath);
     return taskFromFile(status, `${taskId}.md`, content, stat.mtimeMs);
   }
 
-  async changeStatus(
+  async update(
     projectPath: string,
     taskId: string,
     _task: ProjectTask,
-    status: TaskStatus,
+    changes: TaskUpdateInput,
   ): Promise<ProjectTask> {
     const rootReal = await realRoot(projectPath);
     if (!isSafeTaskId(taskId)) {
@@ -243,23 +253,38 @@ export class LocalTaskProvider implements TaskProvider {
     if (!found || found.task.source !== 'local') {
       throw new NotFoundException('Задача не найдена');
     }
-    if (found.task.status === status) return found.task;
 
-    const targetPath = this.taskFilePath(rootReal, status, taskId);
-    const targetExists = await fs
-      .stat(targetPath)
-      .then(() => true)
-      .catch(() => false);
-    if (targetExists) {
-      throw new ConflictException({
-        message: 'Задача с таким ID уже существует в целевом статусе',
-        code: 'TASK_EXISTS',
-      });
+    let currentStatus = found.task.status;
+    let currentPath = found.filePath;
+
+    if (changes.status !== undefined && changes.status !== currentStatus) {
+      const targetPath = this.taskFilePath(rootReal, changes.status, taskId);
+      const targetExists = await fs
+        .stat(targetPath)
+        .then(() => true)
+        .catch(() => false);
+      if (targetExists) {
+        throw new ConflictException({
+          message: 'Задача с таким ID уже существует в целевом статусе',
+          code: 'TASK_EXISTS',
+        });
+      }
+      await fs.mkdir(path.dirname(targetPath), { recursive: true });
+      await fs.rename(currentPath, targetPath);
+      currentPath = targetPath;
+      currentStatus = changes.status;
     }
-    await fs.mkdir(path.dirname(targetPath), { recursive: true });
-    await fs.rename(found.filePath, targetPath);
-    const updated = await this.readTaskFile(status, targetPath);
-    if (!updated) throw new NotFoundException('Задача не найдена после переноса');
+
+    if (changes.worktree !== undefined && changes.worktree !== found.task.worktree) {
+      const raw = await fs.readFile(currentPath, 'utf8');
+      const next = setTaskWorktreeInContent(raw, changes.worktree);
+      if (next !== raw) {
+        await fs.writeFile(currentPath, next, 'utf8');
+      }
+    }
+
+    const updated = await this.readTaskFile(currentStatus, currentPath);
+    if (!updated) throw new NotFoundException('Задача не найдена после обновления');
     return updated;
   }
 

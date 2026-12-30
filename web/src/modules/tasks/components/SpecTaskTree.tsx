@@ -12,6 +12,7 @@ import {
   FileText,
   Folder,
   FolderOpen,
+  GitBranch,
   Inbox,
   ListTodo,
   Loader2,
@@ -575,6 +576,7 @@ export function SpecTaskTree({
                       </span>
                       <span className="block truncate text-[9px] leading-3 text-slate-500">
                         Задача · приоритет {row.task.priority} · {row.task.status}
+                        {row.task.worktree ? ' · отдельная ветка' : ''}
                       </span>
                     </span>
                     {isSelected && (
@@ -602,6 +604,14 @@ export function SpecTaskTree({
                     >
                       <HighlightedText text={label} query={searchQuery} />
                     </span>
+                    {row.task.worktree && (
+                      <span
+                        title="Выполнять в отдельной ветке (worktree)"
+                        className="shrink-0 text-violet-300"
+                      >
+                        <GitBranch size={11} />
+                      </span>
+                    )}
                     {row.task.spec.length > 0 && (
                       <span
                         title={`Связана со спецификацией: ${row.task.spec
