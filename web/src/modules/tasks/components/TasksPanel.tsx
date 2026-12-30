@@ -183,6 +183,7 @@ export function TasksPanel() {
   const refreshSpec = useSpecStore((state) => state.refresh);
   const selectSpecFile = useSpecStore((state) => state.selectFile);
   const sidebarView = useWorkspaceStore((state) => state.tasksSidebarView);
+  const tasksMainView = useWorkspaceStore((state) => state.tasksMainView);
   const setTasksMainView = useWorkspaceStore((state) => state.setTasksMainView);
   // Режим «Всё» — единое дерево `.spec/` с задачами; «Задачи» — плоский список.
   const treeMode = sidebarView === 'all';
@@ -432,6 +433,8 @@ export function TasksPanel() {
   };
 
   const openSpecFile = (relativePath: string, focusEditor = false) => {
+    // Открыта либо задача, либо спецификация: выбор файла спеки снимает выбор задачи.
+    void selectTask(null);
     setTasksMainView('spec');
     void selectSpecFile(relativePath);
     if (focusEditor) useSpecStore.getState().requestEditorFocus();
@@ -910,7 +913,8 @@ export function TasksPanel() {
               }
 
               if (row.kind === 'file') {
-                const isSelectedSpec = row.file.relativePath === selectedSpecPath;
+                const isSelectedSpec =
+                  tasksMainView === 'spec' && row.file.relativePath === selectedSpecPath;
                 return (
                   <div
                     key={row.key}
@@ -1011,7 +1015,8 @@ export function TasksPanel() {
               }
 
               const done = row.task.status === 'done';
-              const isSelectedTask = selectedTaskId === row.task.id;
+              const isSelectedTask =
+                tasksMainView === 'tasks' && selectedTaskId === row.task.id;
               const indent = row.depth === 0 ? 4 : row.depth === 1 ? 32 : 56;
               return (
                 <div

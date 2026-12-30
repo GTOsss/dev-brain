@@ -11,6 +11,7 @@ import { useEditorStore } from '@/modules/editor/store';
 import { useProjectsStore } from '@/modules/projects/store';
 import { useFileTreeStore } from '@/modules/projects/fileTreeStore';
 import { useWorkspaceStore } from '@/modules/workspace/store';
+import { useSpecStore } from '@/modules/spec/store';
 import {
   applyTaskContentToMeta,
   findTitleLineColumn,
@@ -211,6 +212,7 @@ export const useTasksStore = create<TasksState>((set, get) => ({
         specPathHint: null,
       }));
       useWorkspaceStore.getState().setTasksMainView('tasks');
+      useSpecStore.getState().clearSelection();
       await openTaskFile(created, true);
       syncTaskTabTitles(get().tasks);
     } catch (error) {
@@ -232,6 +234,7 @@ export const useTasksStore = create<TasksState>((set, get) => ({
     }
     set({ selectedTaskId: task.id });
     useWorkspaceStore.getState().setTasksMainView('tasks');
+    useSpecStore.getState().clearSelection();
     if (options.openFile !== false) {
       await openTaskFile(task);
     }
@@ -300,6 +303,7 @@ export const useTasksStore = create<TasksState>((set, get) => ({
       syncTaskTabTitles(remaining);
       if (next) {
         useWorkspaceStore.getState().setTasksMainView('tasks');
+        useSpecStore.getState().clearSelection();
         await openTaskFile(next);
       }
     } catch (error) {

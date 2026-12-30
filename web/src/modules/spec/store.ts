@@ -52,6 +52,7 @@ interface SpecState {
   load: (projectId: string | null, options?: { force?: boolean }) => Promise<void>;
   refresh: () => Promise<void>;
   selectFile: (relativePath: string) => Promise<void>;
+  clearSelection: () => void;
   openPath: (rawPath: string) => Promise<boolean>;
   toggleSection: (sectionName: string) => void;
   setSectionExpanded: (sectionName: string, expanded: boolean) => void;
@@ -203,6 +204,16 @@ export const useSpecStore = create<SpecState>((set, get) => ({
             : 'Не удалось загрузить файл спецификации',
       });
     }
+  },
+
+  clearSelection: () => {
+    contentSeq += 1;
+    set({
+      selectedPath: null,
+      content: '',
+      contentLoading: false,
+      contentError: null,
+    });
   },
 
   openPath: async (rawPath) => {

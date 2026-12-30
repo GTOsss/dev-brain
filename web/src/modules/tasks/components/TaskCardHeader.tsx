@@ -35,6 +35,7 @@ export function TaskCardHeader({ task }: { task: ProjectTask }) {
   const openSpecPath = (specPath: string) => {
     const resolved = resolveSpecLink(specSections, specPath);
     if (!resolved) return;
+    void useTasksStore.getState().selectTask(null);
     const workspace = useWorkspaceStore.getState();
     workspace.setTasksSidebarView('all');
     workspace.setTasksMainView('spec');
