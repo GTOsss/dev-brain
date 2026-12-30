@@ -31,3 +31,51 @@ export function getPageTargetIndex(
   if (direction === 'down') return Math.min(itemCount - 1, currentIndex + step);
   return Math.max(0, currentIndex - step);
 }
+
+export type ListNavigationKey =
+  | 'ArrowDown'
+  | 'ArrowUp'
+  | 'PageDown'
+  | 'PageUp'
+  | 'Home'
+  | 'End';
+
+export function getListNavigationKey(key: string): ListNavigationKey | null {
+  if (
+    key === 'ArrowDown' ||
+    key === 'ArrowUp' ||
+    key === 'PageDown' ||
+    key === 'PageUp' ||
+    key === 'Home' ||
+    key === 'End'
+  ) {
+    return key;
+  }
+  return null;
+}
+
+/** Целевой индекс при навигации стрелками/PageUp/PageDown/Home/End в списке или дереве. */
+export function getListNavigationTargetIndex(options: {
+  key: ListNavigationKey;
+  currentIndex: number;
+  itemCount: number;
+  container: HTMLElement | null;
+  referenceRow: HTMLElement | null | undefined;
+}): number {
+  const { key, currentIndex, itemCount, container, referenceRow } = options;
+  if (itemCount <= 0) return -1;
+  if (key === 'Home') return 0;
+  if (key === 'End') return itemCount - 1;
+  if (key === 'PageDown' || key === 'PageUp') {
+    const pageStep = getListPageStep(container, referenceRow ?? null);
+    return getPageTargetIndex(
+      key === 'PageDown' ? 'down' : 'up',
+      currentIndex,
+      itemCount,
+      pageStep,
+    );
+  }
+  if (currentIndex < 0) return key === 'ArrowDown' ? 0 : itemCount - 1;
+  const delta = key === 'ArrowDown' ? 1 : -1;
+  return Math.min(itemCount - 1, Math.max(0, currentIndex + delta));
+}

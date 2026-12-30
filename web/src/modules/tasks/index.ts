@@ -1,6 +1,7 @@
 export { TasksPanel } from './components/TasksPanel';
 export { TasksMainView } from './components/TasksMainView';
 export { TaskCardHeader } from './components/TaskCardHeader';
+export { SpecViewSwitcher } from './components/SpecViewSwitcher';
 export { useTasksStore } from './store';
 export {
   applyTaskContentToMeta,

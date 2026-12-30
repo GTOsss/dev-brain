@@ -4,7 +4,6 @@ import {
   FolderTree,
   GitCommitHorizontal,
   Globe2,
-  Layers,
   ListTodo,
   LogOut,
   Settings,
@@ -19,7 +18,7 @@ import {
 } from '@/modules/projects';
 import { AiSessionsPanel, useSessionsStore } from '@/modules/sessions';
 import { CommitChangesPanel, useGitCommitStore } from '@/modules/git';
-import { TasksPanel, useTasksStore } from '@/modules/tasks';
+import { SpecViewSwitcher, TasksPanel, useTasksStore } from '@/modules/tasks';
 import { PANEL_WIDTH_STEP, useWorkspaceStore } from '@/modules/workspace';
 import {
   EditorWorkspaceBridge,
@@ -318,8 +317,8 @@ export function AppLayout() {
         return;
       }
 
-      // Alt+←/→ в объединённом сайдбаре «Задачи и спецификация» переключает
-      // режимы «Всё / Задачи» в сайдбаре, в SpecPicker — «Всё / Спека / Задачи».
+      // Alt+←/→ в объединённом сайдбаре «Задачи и спецификация» и в SpecPicker
+      // переключает режимы «Всё / Спека / Задачи».
       if (
         event.altKey &&
         !isMod &&
@@ -728,41 +727,16 @@ export function AppLayout() {
               tabIndex={-1}
               className="flex h-full min-h-0 flex-col outline-none"
             >
-              <div
-                role="group"
-                aria-label="Вид объединённой панели"
-                title="Alt+←/→ — переключить «Всё / Задачи»"
-                className="flex shrink-0 items-center gap-0.5 border-b border-black/30 bg-[#26282c] px-1.5 py-1"
-              >
-                {([
-                  { value: 'all' as const, label: 'Всё', icon: Layers },
-                  { value: 'tasks' as const, label: 'Задачи', icon: ListTodo },
-                ]).map((item) => {
-                  const Icon = item.icon;
-                  const active = tasksSidebarView === item.value;
-                  return (
-                    <button
-                      key={item.value}
-                      type="button"
-                      data-tasks-sidebar-view-mode={item.value}
-                      aria-pressed={active}
-                      title={`${item.label} (Alt+←/→)`}
-                      onClick={() => {
-                        setTasksSidebarView(item.value);
-                        focusTasksSidebarList();
-                      }}
-                      className={`flex min-w-0 flex-1 items-center justify-center gap-1 rounded px-1 py-0.5 text-[10px] transition ${
-                        active
-                          ? 'bg-blue-600/25 text-blue-200'
-                          : 'text-slate-400 hover:bg-white/5 hover:text-slate-200'
-                      }`}
-                    >
-                      <Icon size={11} className="shrink-0" />
-                      <span className="truncate">{item.label}</span>
-                    </button>
-                  );
-                })}
-              </div>
+              <SpecViewSwitcher
+                value={tasksSidebarView}
+                onChange={(view) => {
+                  setTasksSidebarView(view);
+                  focusTasksSidebarList();
+                }}
+                modeAttribute="data-tasks-sidebar-view-mode"
+                ariaLabel="Вид объединённой панели"
+                className="border-b border-black/30 bg-[#26282c] px-1.5 py-1"
+              />
               <div className="min-h-0 flex-1 overflow-hidden">
                 <TasksPanel />
               </div>

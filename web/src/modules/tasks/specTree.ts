@@ -3,10 +3,10 @@ import type {
   ProjectSpecSection,
   ProjectTask,
 } from '@/shared/types';
+import { formatSpecDisplayName } from '@/shared/specPaths';
 import { resolveSpecLink } from '@/modules/spec/links';
+import type { SpecViewMode } from '@/modules/spec/view';
 import { compareTasksByPriority, sortTasks, type TaskSort } from './taskView';
-
-export type SpecTreeView = 'all' | 'spec' | 'tasks';
 
 export const UNBOUND_KEY = 'unbound';
 
@@ -20,6 +20,12 @@ export function fileRowKey(relativePath: string): string {
 
 export function taskRowKey(scope: string, taskId: string): string {
   return `task:${scope}:${taskId}`;
+}
+
+export type TaskListGroup = 'active' | 'done';
+
+export function taskGroupRowKey(group: TaskListGroup): string {
+  return `task-group:${group}`;
 }
 
 export interface SpecTreeSectionRow {
@@ -58,10 +64,21 @@ export interface SpecTreeTaskRow {
   parentKey: string;
 }
 
+export interface SpecTreeTaskGroupRow {
+  kind: 'task-group';
+  key: string;
+  group: TaskListGroup;
+  label: string;
+  expanded: boolean;
+  count: number;
+  parentKey: '';
+}
+
 export type SpecTreeRow =
   | SpecTreeSectionRow
   | SpecTreeFileRow
   | SpecTreeUnboundRow
+  | SpecTreeTaskGroupRow
   | SpecTreeTaskRow;
 
 export interface GroupedTreeTasks {
@@ -108,26 +125,94 @@ export function groupTreeTasks(
   return { sectionTasks, fileTasks, unboundTasks };
 }
 
+/**
+ * Ключи всех узлов дерева/списка для массового сворачивания/раскрытия
+ * (разделы, файлы, «Без привязки» и группы задач).
+ */
+export function collectSpecTreeKeys(sections: ProjectSpecSection[]): string[] {
+  const keys: string[] = [];
+  for (const section of sections) {
+    keys.push(sectionRowKey(section.name));
+    for (const file of section.files) keys.push(fileRowKey(file.relativePath));
+  }
+  keys.push(UNBOUND_KEY, taskGroupRowKey('active'), taskGroupRowKey('done'));
+  return keys;
+}
+
+/** Строка поиска (Speed Search) по разделу/файлу спецификации. */
+export function specFileSearchHaystack(
+  section: ProjectSpecSection,
+  file: ProjectSpecFile,
+): string {
+  return `${section.name} ${formatSpecDisplayName(section.name)} ${file.name} ${formatSpecDisplayName(file.name)} ${file.path} ${file.relativePath} ${file.title} ${file.description}`.toLowerCase();
+}
+
+/** Строка поиска (Speed Search) по задаче. */
+export function taskSearchHaystack(task: ProjectTask): string {
+  return `${task.title} ${task.id} ${task.path} ${task.spec.join(' ')}`.toLowerCase();
+}
+
+export interface SpecSearchFileMatch {
+  section: ProjectSpecSection;
+  file: ProjectSpecFile;
+}
+
+export interface SpecSearchMatches {
+  files: SpecSearchFileMatch[];
+  tasks: ProjectTask[];
+}
+
+/** Совпадения Speed Search с учётом текущего режима «Всё / Спека / Задачи». */
+export function findSpecSearchMatches(
+  sections: ProjectSpecSection[],
+  tasks: ProjectTask[],
+  view: SpecViewMode,
+  query: string,
+): SpecSearchMatches {
+  const needle = query.trim().toLowerCase();
+  const files: SpecSearchFileMatch[] = [];
+  const matchedTasks: ProjectTask[] = [];
+  if (!needle) return { files, tasks: matchedTasks };
+  if (view !== 'tasks') {
+    for (const section of sections) {
+      for (const file of section.files) {
+        if (specFileSearchHaystack(section, file).includes(needle)) {
+          files.push({ section, file });
+        }
+      }
+    }
+  }
+  if (view !== 'spec') {
+    for (const task of tasks) {
+      if (taskSearchHaystack(task).includes(needle)) {
+        matchedTasks.push(task);
+      }
+    }
+  }
+  return { files, tasks: matchedTasks };
+}
+
 export interface BuildSpecTreeRowsOptions {
   sections: ProjectSpecSection[];
   /** Задачи для отображения (уже отфильтрованные по статусу/поиску). */
   tasks?: ProjectTask[];
-  view: SpecTreeView;
+  view: SpecViewMode;
   /** `true`, если узел свёрнут; по умолчанию все узлы раскрыты. */
   isCollapsed?: (key: string) => boolean;
   searchActive?: boolean;
   /** Сортировка плоского списка задач в режиме `tasks`. */
   sort?: TaskSort;
+  /** В режиме `tasks` группировать задачи в «Активные» и «Выполненные». */
+  groupTasksByStatus?: boolean;
   /** Дополнительный фильтр файлов спецификации (например, Speed Search). */
   fileFilter?: (section: ProjectSpecSection, file: ProjectSpecFile) => boolean;
-  /** Скрывать разделы/файлы без задач при активном поиске (панель задач). */
-  hideEmptyOnSearch?: boolean;
 }
 
 /**
  * Единая модель строк дерева/списка спецификации и задач для `SpecPicker` и
  * `TasksPanel`: в режиме `all` — дерево `.spec/` с задачами под узлами и
- * группой «Без привязки», в режиме `tasks` — плоский список задач.
+ * группой «Без привязки», в режиме `spec` — только дерево `.spec/`,
+ * в режиме `tasks` — плоский список задач.
  */
 export function buildSpecTreeRows(options: BuildSpecTreeRowsOptions): SpecTreeRow[] {
   const {
@@ -137,18 +222,63 @@ export function buildSpecTreeRows(options: BuildSpecTreeRowsOptions): SpecTreeRo
     isCollapsed = () => false,
     searchActive = false,
     sort = 'priority',
+    groupTasksByStatus = false,
     fileFilter,
-    hideEmptyOnSearch = false,
   } = options;
 
   if (view === 'tasks') {
-    return sortTasks(tasks, sort).map((task) => ({
-      kind: 'task' as const,
-      key: taskRowKey('list', task.id),
-      task,
-      depth: 0,
-      parentKey: '',
-    }));
+    const sorted = sortTasks(tasks, sort);
+    if (!groupTasksByStatus) {
+      return sorted.map((task) => ({
+        kind: 'task' as const,
+        key: taskRowKey('list', task.id),
+        task,
+        depth: 0,
+        parentKey: '',
+      }));
+    }
+    const rows: SpecTreeRow[] = [];
+    const groups: Array<{
+      group: TaskListGroup;
+      label: string;
+      list: ProjectTask[];
+    }> = [
+      {
+        group: 'active',
+        label: 'Активные',
+        list: sorted.filter((task) => task.status !== 'done'),
+      },
+      {
+        group: 'done',
+        label: 'Выполненные',
+        list: sorted.filter((task) => task.status === 'done'),
+      },
+    ];
+    for (const item of groups) {
+      if (item.list.length === 0) continue;
+      const key = taskGroupRowKey(item.group);
+      const expanded = searchActive || !isCollapsed(key);
+      rows.push({
+        kind: 'task-group',
+        key,
+        group: item.group,
+        label: item.label,
+        expanded,
+        count: item.list.length,
+        parentKey: '',
+      });
+      if (!expanded) continue;
+      for (const task of item.list) {
+        rows.push({
+          kind: 'task',
+          key: taskRowKey(`group:${item.group}`, task.id),
+          task,
+          depth: 1,
+          parentKey: key,
+        });
+      }
+    }
+    return rows;
   }
 
   const rows: SpecTreeRow[] = [];
@@ -194,10 +324,7 @@ export function buildSpecTreeRows(options: BuildSpecTreeRowsOptions): SpecTreeRo
     for (const file of section.files) {
       const list = fileTasks.get(file.relativePath) ?? [];
       const matchesFilter = !fileFilter || fileFilter(section, file);
-      const includeFile =
-        (matchesFilter || list.length > 0) &&
-        (!searchActive || !hideEmptyOnSearch || list.length > 0);
-      if (includeFile) fileEntries.push({ file, list });
+      if (matchesFilter || list.length > 0) fileEntries.push({ file, list });
     }
 
     const subtreeIds = new Set<string>();
@@ -230,7 +357,6 @@ export function buildSpecTreeRows(options: BuildSpecTreeRowsOptions): SpecTreeRo
     }
 
     for (const { file, list } of fileEntries) {
-      if (searchActive && hideEmptyOnSearch && list.length === 0) continue;
       const fKey = fileRowKey(file.relativePath);
       const hasChildren = list.length > 0;
       const fExpanded = hasChildren && (searchActive || !isCollapsed(fKey));

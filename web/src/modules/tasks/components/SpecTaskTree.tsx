@@ -426,6 +426,65 @@ export function SpecTaskTree({
               );
             }
 
+            if (row.kind === 'task-group') {
+              const showCursor = isCursor && listActive;
+              return (
+                <div
+                  key={row.key}
+                  ref={(node) => registerRow(row.key, node)}
+                  role="treeitem"
+                  aria-expanded={row.expanded}
+                  {...cursorAttrs}
+                  data-spec-task-group={row.group}
+                  title={row.label}
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={(event) => onRowClick(row, event)}
+                  className={`mt-1 cursor-pointer select-none ${
+                    compact
+                      ? `flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] transition ${
+                          showCursor
+                            ? 'bg-[#2e436e] text-white ring-1 ring-inset ring-blue-400/70'
+                            : 'text-slate-200 hover:bg-white/5'
+                        }`
+                      : `flex items-center gap-1.5 rounded px-1.5 py-1 text-[12px] transition ${
+                          showCursor
+                            ? 'bg-[#2e436e] text-white ring-1 ring-inset ring-blue-400/70'
+                            : isCursor
+                              ? 'bg-[#393b40] text-slate-100'
+                              : 'text-slate-200 hover:bg-white/5'
+                        }`
+                  }`}
+                >
+                  {row.expanded ? (
+                    <ChevronDown size={12} className="shrink-0 text-slate-400" />
+                  ) : (
+                    <ChevronRight size={12} className="shrink-0 text-slate-400" />
+                  )}
+                  {row.group === 'done' ? (
+                    <Check
+                      size={compact ? 12 : 13}
+                      className={`shrink-0 ${compact ? '' : 'text-emerald-400'}`}
+                    />
+                  ) : (
+                    <ListTodo
+                      size={compact ? 12 : 13}
+                      className={`shrink-0 ${compact ? '' : 'text-amber-400'}`}
+                    />
+                  )}
+                  <span className="min-w-0 flex-1 truncate font-semibold">
+                    {row.label}
+                  </span>
+                  <span
+                    className={`shrink-0 rounded bg-white/5 px-1 tabular-nums text-slate-400 ${
+                      compact ? 'text-[9px]' : 'text-[10px]'
+                    }`}
+                  >
+                    {row.count}
+                  </span>
+                </div>
+              );
+            }
+
             // Задача.
             const done = row.task.status === 'done';
             const label = row.task.title || row.task.id;

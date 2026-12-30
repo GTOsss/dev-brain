@@ -1,8 +1,11 @@
 import { create } from 'zustand';
+import {
+  cycleSpecViewMode,
+  isSpecViewMode,
+  type SpecViewMode,
+} from '@/modules/spec/view';
 
 export type WorkspacePanel = 'explorer' | 'ai' | 'commit' | 'tasks';
-export type TasksSidebarView = 'all' | 'tasks';
-export type SpecPickerView = 'all' | 'spec' | 'tasks';
 export type TasksMainView = 'tasks' | 'spec';
 
 type RegularWorkspacePanel = 'explorer' | 'ai' | 'tasks';
@@ -147,21 +150,10 @@ function readAlwaysOpenActions(): boolean {
   return readBoolean(ALWAYS_OPEN_ACTIONS_KEY, false);
 }
 
-function readTasksSidebarView(key: string): TasksSidebarView {
+function readSpecViewMode(key: string): SpecViewMode {
   try {
     const raw = localStorage.getItem(key);
-    // Старый режим «Спека» объединён с деревом «Всё».
-    if (raw === 'tasks') return 'tasks';
-  } catch {
-    // localStorage может быть недоступен
-  }
-  return 'all';
-}
-
-function readSpecPickerView(key: string): SpecPickerView {
-  try {
-    const raw = localStorage.getItem(key);
-    if (raw === 'all' || raw === 'spec' || raw === 'tasks') return raw;
+    if (isSpecViewMode(raw)) return raw;
   } catch {
     // localStorage может быть недоступен
   }
@@ -218,9 +210,9 @@ interface WorkspaceState {
   activePanel: WorkspacePanel;
   sidebarVisible: boolean;
   commitReturn: CommitReturnState | null;
-  tasksSidebarView: TasksSidebarView;
+  tasksSidebarView: SpecViewMode;
   tasksMainView: TasksMainView;
-  specPickerView: SpecPickerView;
+  specPickerView: SpecViewMode;
   autoScroll: boolean;
   rawTools: boolean;
   fullWidth: boolean;
@@ -232,10 +224,10 @@ interface WorkspaceState {
   togglePanel: (panel: WorkspacePanel) => void;
   openCommitPanel: () => void;
   closeCommitPanel: () => void;
-  setTasksSidebarView: (view: TasksSidebarView) => void;
+  setTasksSidebarView: (view: SpecViewMode) => void;
   cycleTasksSidebarView: (direction: 'prev' | 'next') => void;
   setTasksMainView: (view: TasksMainView) => void;
-  setSpecPickerView: (view: SpecPickerView) => void;
+  setSpecPickerView: (view: SpecViewMode) => void;
   cycleSpecPickerView: (direction: 'prev' | 'next') => void;
   setAutoScroll: (value: boolean) => void;
   toggleAutoScroll: () => void;
@@ -256,12 +248,16 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
   sidebarVisible: true,
   commitReturn: null,
   ...(() => {
-    const sidebarView = readTasksSidebarView(TASKS_SIDEBAR_VIEW_KEY);
+    const sidebarView = readSpecViewMode(TASKS_SIDEBAR_VIEW_KEY);
     return {
       tasksSidebarView: sidebarView,
       tasksMainView:
-        sidebarView === 'tasks' ? ('tasks' as TasksMainView) : readTasksMainView(),
-      specPickerView: readSpecPickerView(SPEC_PICKER_VIEW_KEY),
+        sidebarView === 'tasks'
+          ? ('tasks' as TasksMainView)
+          : sidebarView === 'spec'
+            ? ('spec' as TasksMainView)
+            : readTasksMainView(),
+      specPickerView: readSpecViewMode(SPEC_PICKER_VIEW_KEY),
     };
   })(),
   autoScroll: readAutoScroll(),
@@ -343,15 +339,18 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
       set({ tasksSidebarView: view, tasksMainView: 'tasks' });
       return;
     }
+    if (view === 'spec') {
+      writeString(TASKS_MAIN_VIEW_KEY, 'spec');
+      set({ tasksSidebarView: view, tasksMainView: 'spec' });
+      return;
+    }
     set({ tasksSidebarView: view });
   },
 
   cycleTasksSidebarView: (direction) => {
-    const order: TasksSidebarView[] = ['all', 'tasks'];
-    const current = order.indexOf(get().tasksSidebarView);
-    const step = direction === 'next' ? 1 : -1;
-    const next = order[(current + step + order.length) % order.length];
-    get().setTasksSidebarView(next);
+    get().setTasksSidebarView(
+      cycleSpecViewMode(get().tasksSidebarView, direction),
+    );
   },
 
   setTasksMainView: (view) => {
@@ -366,11 +365,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
   },
 
   cycleSpecPickerView: (direction) => {
-    const order: SpecPickerView[] = ['all', 'spec', 'tasks'];
-    const current = order.indexOf(get().specPickerView);
-    const step = direction === 'next' ? 1 : -1;
-    const next = order[(current + step + order.length) % order.length];
-    get().setSpecPickerView(next);
+    get().setSpecPickerView(cycleSpecViewMode(get().specPickerView, direction));
   },
 
   adjustSpecPickerWidth: (delta) => {

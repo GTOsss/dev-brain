@@ -9,7 +9,6 @@ import {
 import {
   CornerDownLeft,
   FileText,
-  Layers,
   ListTodo,
   Loader2,
   Search,
@@ -20,26 +19,30 @@ import { api } from '@/shared/api/client';
 import type {
   ProjectFileContent,
   ProjectSpecFile,
-  ProjectSpecSection,
   ProjectTask,
 } from '@/shared/types';
 import { useSpecStore } from '@/modules/spec/store';
-import { formatSpecDisplayName, formatSpecPath } from '@/shared/specPaths';
-import { getListPageStep, getPageTargetIndex } from '@/shared/ui/listKeyboard';
+import { formatSpecPath } from '@/shared/specPaths';
+import {
+  getListNavigationKey,
+  getListNavigationTargetIndex,
+} from '@/shared/ui/listKeyboard';
+import { scrollPreviewWithShiftKey } from '@/shared/ui/previewScroll';
 import { getTreeFoldAllShortcut } from '@/shared/ui/shortcuts';
 import { MarkdownPreview } from '@/modules/editor/components/MarkdownPreview';
-import { useWorkspaceStore, type SpecPickerView } from '@/modules/workspace/store';
+import { useWorkspaceStore } from '@/modules/workspace/store';
 import { useTasksStore } from '@/modules/tasks/store';
 import { parseTaskFrontmatter } from '@/modules/tasks/taskMeta';
 import { sortTasks } from '@/modules/tasks/taskView';
 import {
   buildSpecTreeRows,
+  collectSpecTreeKeys,
   fileRowKey,
-  sectionRowKey,
-  UNBOUND_KEY,
+  findSpecSearchMatches,
   type SpecTreeRow,
 } from '@/modules/tasks/specTree';
 import { SpecTaskTree } from '@/modules/tasks/components/SpecTaskTree';
+import { SpecViewSwitcher } from '@/modules/tasks/components/SpecViewSwitcher';
 
 interface SpecPickerProps {
   projectId: string;
@@ -157,16 +160,23 @@ export function SpecPicker({
   );
 
   const sortedTasks = useMemo(() => sortTasks(tasks, 'priority'), [tasks]);
+  /** В режиме «Всё» завершённые задачи скрываются, в «Задачи» — остаются отдельной группой. */
+  const activeTasks = useMemo(
+    () => sortedTasks.filter((task) => task.status !== 'done'),
+    [sortedTasks],
+  );
+  const pickerTasks = pickerView === 'all' ? activeTasks : sortedTasks;
 
   /** Полное дерево/список без поиска и свёрнутых узлов — для проверки курсора и ключей строк. */
   const allTreeRows = useMemo<SpecTreeRow[]>(
     () =>
       buildSpecTreeRows({
         sections,
-        tasks: sortedTasks,
+        tasks: pickerTasks,
         view: pickerView,
+        groupTasksByStatus: pickerView === 'tasks',
       }),
-    [sections, sortedTasks, pickerView],
+    [sections, pickerTasks, pickerView],
   );
 
   useEffect(() => {
@@ -184,38 +194,24 @@ export function SpecPicker({
     });
   }, [loading, allTreeRows, pickerView]);
 
-  const fileHaystack = (section: ProjectSpecSection, file: ProjectSpecFile) =>
-    `${section.name} ${formatSpecDisplayName(section.name)} ${file.name} ${formatSpecDisplayName(file.name)} ${file.path} ${file.relativePath} ${file.title} ${file.description}`.toLowerCase();
-
-  const taskHaystack = (task: ProjectTask) =>
-    `${task.title} ${task.id} ${task.path} ${task.spec.join(' ')}`.toLowerCase();
-
   const findSpeedSearchMatches = (query: string): SpeedSearchMatch[] => {
-    const needle = query.trim().toLowerCase();
-    if (!needle) return [];
-    const matches: SpeedSearchMatch[] = [];
-    if (pickerView !== 'tasks') {
-      for (const { section, file } of allFileRows) {
-        if (fileHaystack(section, file).includes(needle)) {
-          matches.push({ kind: 'file', file });
-        }
-      }
-    }
-    if (pickerView !== 'spec') {
-      for (const task of sortedTasks) {
-        if (taskHaystack(task).includes(needle)) {
-          matches.push({ kind: 'task', task });
-        }
-      }
-    }
-    return matches;
+    const { files, tasks: matchedTasks } = findSpecSearchMatches(
+      sections,
+      pickerTasks,
+      pickerView,
+      query,
+    );
+    return [
+      ...files.map(({ file }) => ({ kind: 'file' as const, file })),
+      ...matchedTasks.map((task) => ({ kind: 'task' as const, task })),
+    ];
   };
 
   const speedSearchMatches = useMemo(() => {
     const query = speedSearch?.query ?? '';
     return findSpeedSearchMatches(query);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [allFileRows, sortedTasks, pickerView, speedSearch?.query]);
+  }, [sections, pickerTasks, pickerView, speedSearch?.query]);
 
   const searchActive = speedSearch !== null && speedSearch.query.trim().length > 0;
 
@@ -223,8 +219,9 @@ export function SpecPicker({
     if (!searchActive) {
       return buildSpecTreeRows({
         sections,
-        tasks: sortedTasks,
+        tasks: pickerTasks,
         view: pickerView,
+        groupTasksByStatus: pickerView === 'tasks',
         isCollapsed: (key) => expanded[key] === false,
       });
     }
@@ -234,9 +231,16 @@ export function SpecPicker({
       if (match.kind === 'file') matchedFiles.add(match.file.relativePath);
       else matchedTaskIds.add(match.task.id);
     }
-    const matchedTasks = sortedTasks.filter((task) => matchedTaskIds.has(task.id));
+    const matchedTasks = pickerTasks.filter((task) => matchedTaskIds.has(task.id));
     if (pickerView === 'tasks') {
-      return buildSpecTreeRows({ sections, tasks: matchedTasks, view: 'tasks' });
+      return buildSpecTreeRows({
+        sections,
+        tasks: matchedTasks,
+        view: 'tasks',
+        groupTasksByStatus: true,
+        isCollapsed: (key) => expanded[key] === false,
+        searchActive: true,
+      });
     }
     if (pickerView === 'spec') {
       return buildSpecTreeRows({
@@ -257,7 +261,7 @@ export function SpecPicker({
     });
   }, [
     sections,
-    sortedTasks,
+    pickerTasks,
     expanded,
     searchActive,
     speedSearchMatches,
@@ -324,13 +328,13 @@ export function SpecPicker({
 
   const orderedSearchKeys = useMemo(
     () => [
-      ...sortedTasks.map((task) =>
+      ...pickerTasks.map((task) =>
         cursorKeyForMatch({ kind: 'task', task }),
       ),
       ...allFileRows.map(({ file }) => fileRowKey(file.relativePath)),
     ],
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [sortedTasks, allFileRows, allTreeRows],
+    [pickerTasks, allFileRows, allTreeRows],
   );
   const activeSpeedSearchIndex =
     speedSearch && speedSearchMatches.length > 0
@@ -396,13 +400,9 @@ export function SpecPicker({
   };
 
   const collapseAllSections = () => {
-    const keys: string[] = [];
-    for (const section of sections) {
-      keys.push(sectionRowKey(section.name));
-      for (const file of section.files) keys.push(fileRowKey(file.relativePath));
-    }
-    keys.push(UNBOUND_KEY);
-    setExpanded(Object.fromEntries(keys.map((key) => [key, false])));
+    setExpanded(
+      Object.fromEntries(collectSpecTreeKeys(sections).map((key) => [key, false])),
+    );
   };
 
   /** Ссылка для вставки в композер для строки дерева (`.spec/` путь или токен задачи). */
@@ -466,7 +466,7 @@ export function SpecPicker({
     listRef.current?.focus({ preventScroll: true });
     setCursor(row.key);
     const modifier = event.ctrlKey || event.metaKey;
-    if (row.kind === 'unbound') {
+    if (row.kind === 'unbound' || row.kind === 'task-group') {
       if (!searchActive) toggleNode(row.key);
       return;
     }
@@ -482,95 +482,27 @@ export function SpecPicker({
       if (row.hasChildren && !searchActive) toggleNode(row.key);
     }
   };
-  /**
-   * Shift+стрелки / Shift+PageUp/PageDown в обзорщике прокручивают Markdown-превью
-   * («саму спеку»), а не перемещают курсор по дереву.
-   */
-  const scrollPreviewWithShiftKey = (event: ReactKeyboardEvent<HTMLElement>): boolean => {
-    if (!event.shiftKey || event.ctrlKey || event.metaKey || event.altKey) return false;
-    const key = event.key;
-    if (
-      key !== 'ArrowUp' &&
-      key !== 'ArrowDown' &&
-      key !== 'ArrowLeft' &&
-      key !== 'ArrowRight' &&
-      key !== 'PageUp' &&
-      key !== 'PageDown'
-    ) {
-      return false;
-    }
-    const target = event.target as HTMLElement | null;
-    if (target?.closest('input, textarea')) return false;
-    const scroller = previewScrollRef.current;
-    if (!scroller) return false;
-    event.preventDefault();
-    event.stopPropagation();
-    const lineStep = 48;
-    const pageStep = Math.max(120, Math.round(scroller.clientHeight * 0.85));
-    switch (key) {
-      case 'ArrowUp':
-        scroller.scrollTop -= lineStep;
-        break;
-      case 'ArrowDown':
-        scroller.scrollTop += lineStep;
-        break;
-      case 'ArrowLeft':
-        scroller.scrollLeft -= lineStep;
-        break;
-      case 'ArrowRight':
-        scroller.scrollLeft += lineStep;
-        break;
-      case 'PageUp':
-        scroller.scrollTop -= pageStep;
-        break;
-      case 'PageDown':
-        scroller.scrollTop += pageStep;
-        break;
-    }
-    return true;
-  };
-
   const handleListKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     if (event.target !== event.currentTarget) return;
-    if (scrollPreviewWithShiftKey(event)) return;
+    if (scrollPreviewWithShiftKey(event, previewScrollRef.current)) return;
     const key = event.key;
     const currentIndex = cursor
       ? visibleRows.findIndex((row) => row.key === cursor)
       : -1;
     const currentRow = currentIndex >= 0 ? visibleRows[currentIndex] : null;
 
-    if (
-      key === 'ArrowDown' ||
-      key === 'ArrowUp' ||
-      key === 'PageDown' ||
-      key === 'PageUp' ||
-      key === 'Home' ||
-      key === 'End'
-    ) {
+    const navigationKey = getListNavigationKey(key);
+    if (navigationKey) {
       event.preventDefault();
       if (visibleRows.length === 0) return;
-      let nextIndex = 0;
-      if (key === 'Home') nextIndex = 0;
-      else if (key === 'End') nextIndex = visibleRows.length - 1;
-      else if (key === 'PageDown' || key === 'PageUp') {
-        const referenceRow = cursor ? rowRefs.current.get(cursor) : null;
-        const pageStep = getListPageStep(listRef.current, referenceRow ?? null);
-        nextIndex = getPageTargetIndex(
-          key === 'PageDown' ? 'down' : 'up',
-          currentIndex,
-          visibleRows.length,
-          pageStep,
-        );
-      } else if (currentIndex < 0) {
-        nextIndex = key === 'ArrowDown' ? 0 : visibleRows.length - 1;
-      } else {
-        const delta = key === 'ArrowDown' ? 1 : -1;
-        nextIndex = Math.min(
-          visibleRows.length - 1,
-          Math.max(0, currentIndex + delta),
-        );
-      }
-      moveCursorTo(visibleRows[nextIndex]);
+      const nextIndex = getListNavigationTargetIndex({
+        key: navigationKey,
+        currentIndex,
+        itemCount: visibleRows.length,
+        container: listRef.current,
+        referenceRow: cursor ? rowRefs.current.get(cursor) : null,
+      });
+      if (nextIndex >= 0) moveCursorTo(visibleRows[nextIndex]);
       return;
     }
 
@@ -580,7 +512,8 @@ export function SpecPicker({
       if (
         currentRow.kind === 'section' ||
         currentRow.kind === 'file' ||
-        currentRow.kind === 'unbound'
+        currentRow.kind === 'unbound' ||
+        currentRow.kind === 'task-group'
       ) {
         const expandable = currentRow.kind !== 'file' || currentRow.hasChildren;
         if (!currentRow.expanded) {
@@ -599,7 +532,8 @@ export function SpecPicker({
       if (
         currentRow.kind === 'section' ||
         currentRow.kind === 'file' ||
-        currentRow.kind === 'unbound'
+        currentRow.kind === 'unbound' ||
+        currentRow.kind === 'task-group'
       ) {
         const expandable = currentRow.kind !== 'file' || currentRow.hasChildren;
         if (currentRow.expanded && expandable && !searchActive) {
@@ -618,7 +552,7 @@ export function SpecPicker({
       if (!currentRow) return;
       event.preventDefault();
       event.stopPropagation();
-      if (currentRow.kind === 'unbound') {
+      if (currentRow.kind === 'unbound' || currentRow.kind === 'task-group') {
         if (!searchActive) toggleNode(currentRow.key);
         return;
       }
@@ -632,7 +566,7 @@ export function SpecPicker({
       if (!currentRow) return;
       event.preventDefault();
       event.stopPropagation();
-      if (currentRow.kind === 'unbound') {
+      if (currentRow.kind === 'unbound' || currentRow.kind === 'task-group') {
         if (!searchActive) toggleNode(currentRow.key);
         return;
       }
@@ -682,7 +616,7 @@ export function SpecPicker({
   };
 
   const handleRootKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
-    if (scrollPreviewWithShiftKey(event)) return;
+    if (scrollPreviewWithShiftKey(event, previewScrollRef.current)) return;
     const isMod = event.ctrlKey || event.metaKey;
 
     // Alt+←/→ — переключить, что показывать в обзорщике: Всё / Спека / Задачи.
@@ -761,39 +695,12 @@ export function SpecPicker({
             {projectPath}
           </div>
 
-          <div
-            role="group"
-            aria-label="Что показать: спецификация и задачи"
-            title="Alt+←/→ — переключить «Всё / Спека / Задачи»"
-            className="flex shrink-0 items-center gap-0.5 border-b border-black/20 px-1 py-0.5"
-          >
-            {([
-              { value: 'all' as SpecPickerView, label: 'Всё', icon: Layers },
-              { value: 'spec' as SpecPickerView, label: 'Спека', icon: FileText },
-              { value: 'tasks' as SpecPickerView, label: 'Задачи', icon: ListTodo },
-            ]).map((item) => {
-              const Icon = item.icon;
-              const active = pickerView === item.value;
-              return (
-                <button
-                  key={item.value}
-                  type="button"
-                  data-spec-picker-view-mode={item.value}
-                  aria-pressed={active}
-                  title={`${item.label} (Alt+←/→)`}
-                  onClick={() => setSpecPickerView(item.value)}
-                  className={`flex min-w-0 flex-1 items-center justify-center gap-1 rounded px-1 py-0.5 text-[10px] transition ${
-                    active
-                      ? 'bg-blue-600/25 text-blue-200'
-                      : 'text-slate-400 hover:bg-white/5 hover:text-slate-200'
-                  }`}
-                >
-                  <Icon size={10} className="shrink-0" />
-                  <span className="truncate">{item.label}</span>
-                </button>
-              );
-            })}
-          </div>
+          <SpecViewSwitcher
+            value={pickerView}
+            onChange={setSpecPickerView}
+            modeAttribute="data-spec-picker-view-mode"
+            className="border-b border-black/20 px-1 py-0.5"
+          />
 
           <SpecTaskTree
             rows={visibleRows}
