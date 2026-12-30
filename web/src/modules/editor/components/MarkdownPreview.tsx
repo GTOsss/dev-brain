@@ -5,7 +5,7 @@ import { MarkdownContent } from '@/shared/ui/MarkdownContent';
 interface MarkdownPreviewProps {
   content: string;
   /** Прокручиваемый контейнер превью (для программной прокрутки, напр. Shift+стрелки в SpecPicker). */
-  scrollContainerRef?: RefObject<HTMLDivElement | null>;
+  scrollContainerRef?: RefObject<HTMLDivElement>;
   /** Событие прокрутки контейнера превью (используется синхронизацией скролла в редакторе). */
   onScroll?: UIEventHandler<HTMLDivElement>;
   /** Крупный вариант для спецификации в объединённом разделе `Alt+3`; дефолт не меняет редактор. */
