@@ -215,6 +215,7 @@ interface SessionsState {
   permissions: SessionPermission[];
   liveContextUsage: OpencodeContextUsage | null;
   stopping: boolean;
+  enablingWorktree: boolean;
   mergingWorktree: boolean;
   actionCommentStreaming: Record<string, string>;
   connected: boolean;
@@ -235,6 +236,7 @@ interface SessionsState {
     decision: 'once' | 'reject',
     message?: string,
   ) => Promise<void>;
+  enableWorktree: (sessionId: string) => Promise<void>;
   mergeWorktree: (sessionId: string) => Promise<void>;
   setHarness: (enabled: boolean) => Promise<void>;
   setHarnessPreset: (presetId: string) => Promise<void>;
@@ -264,6 +266,7 @@ export const useSessionsStore = create<SessionsState>((set, get) => ({
   permissions: [],
   liveContextUsage: null,
   stopping: false,
+  enablingWorktree: false,
   mergingWorktree: false,
   actionCommentStreaming: {},
   connected: false,
@@ -974,6 +977,33 @@ export const useSessionsStore = create<SessionsState>((set, get) => ({
     });
   },
 
+  enableWorktree: async (sessionId) => {
+    if (get().enablingWorktree) return;
+    set({ enablingWorktree: true, error: null });
+    try {
+      const response = await api<{ session: Session; worktree: SessionWorktree }>(
+        `/sessions/${sessionId}/worktree`,
+        { method: 'POST' },
+      );
+      set((state) => ({
+        enablingWorktree: false,
+        error: null,
+        sessions: state.sessions.map((session) =>
+          session.id === sessionId ? { ...session, ...response.session } : session,
+        ),
+      }));
+    } catch (error) {
+      set({
+        enablingWorktree: false,
+        error:
+          error instanceof Error
+            ? error.message
+            : 'Не удалось включить отдельную ветку (worktree)',
+      });
+      throw error;
+    }
+  },
+
   mergeWorktree: async (sessionId) => {
     if (get().mergingWorktree) return;
     set({ mergingWorktree: true, error: null });
@@ -1066,6 +1096,7 @@ export const useSessionsStore = create<SessionsState>((set, get) => ({
       messagesLoading: false,
       error: null,
       pending: false,
+      enablingWorktree: false,
       mergingWorktree: false,
       ...EMPTY_LIVE,
       busySessionIds: {},

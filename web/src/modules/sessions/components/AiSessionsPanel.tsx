@@ -559,6 +559,10 @@ export function AiSessionsPanel() {
                               : presentation.worktreeMissing
                                 ? ' — ветка/worktree не найдены (возможно, удалены вручную)'
                                 : ' — вмержена обратно squash-коммитом'
+                          }. ${
+                            presentation.worktreeOrigin === 'task'
+                              ? `Режим включён задачей ${presentation.worktree.taskId} (флаг «Отдельная ветка»).`
+                              : 'Режим включён вручную в композере.'
                           }`}
                           className={`inline-flex min-w-0 items-center gap-1 text-[10px] leading-tight ${
                             presentation.worktreeActive
@@ -578,6 +582,16 @@ export function AiSessionsPanel() {
                               : presentation.worktreeMissing
                                 ? '· ветка потеряна'
                                 : '· вмержена'}
+                          </span>
+                          <span
+                            data-session-worktree-origin={
+                              presentation.worktreeOrigin ?? undefined
+                            }
+                            className="shrink-0 opacity-80"
+                          >
+                            {presentation.worktreeOrigin === 'task'
+                              ? '· от задачи'
+                              : '· вручную'}
                           </span>
                         </span>
                       )}

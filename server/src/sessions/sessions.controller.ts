@@ -76,6 +76,17 @@ export class SessionsController {
     return this.sessions.getMessages(user.id, id);
   }
 
+  @Post(':id/worktree')
+  @HttpCode(200)
+  async enableWorktree(
+    @CurrentUser() user: JwtUser,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    const result = await this.sessions.enableWorktree(user.id, id);
+    this.gateway.notifySessionWorktree(user.id, id, result.session.worktree);
+    return result;
+  }
+
   @Post(':id/worktree/merge')
   @HttpCode(200)
   async mergeWorktree(

@@ -87,6 +87,44 @@ export class SessionsService {
   }
 
   /**
+   * Включает режим отдельной ветки вручную (кнопка в композере), без привязки
+   * к задаче. Создаёт worktree сразу, чтобы пользователь видел ветку до первого
+   * сообщения. В одной сессии допускается один worktree: если он уже был
+   * (в том числе вмержен или потерян), повторное создание запрещено.
+   */
+  async enableWorktree(
+    ownerId: string,
+    sessionId: string,
+  ): Promise<{ session: Session; worktree: SessionWorktree }> {
+    const { session, project } = await this.findOwnedWithProject(ownerId, sessionId);
+    if (session.worktree) {
+      const active = !session.worktree.mergedAt && !session.worktree.missingAt;
+      if (active) {
+        return { session, worktree: session.worktree };
+      }
+      throw new BadRequestException(
+        'В этой сессии отдельная ветка уже использовалась — создайте новую сессию',
+      );
+    }
+    const activeRun = await this.findActiveRunBySession(sessionId);
+    if (activeRun) {
+      throw new BadRequestException(
+        'Сессия ещё выполняется — дождитесь завершения или остановите генерацию',
+      );
+    }
+
+    const worktree = await this.worktrees.createForSession({
+      sessionId,
+      projectId: project.id,
+      projectPath: project.path,
+      taskId: null,
+    });
+    session.worktree = worktree;
+    const saved = await this.sessions.save(session);
+    return { session: saved, worktree };
+  }
+
+  /**
    * Вмерживает сессионную ветку worktree в основную ветку и помечает сессию.
    * Идемпотентно: для уже вмерженной ветки возвращает успешный результат без
    * повторного мержа. Сначала фиксирует факт мержа в БД, затем best-effort

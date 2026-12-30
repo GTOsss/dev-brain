@@ -136,13 +136,26 @@ export function SessionPreview({ session, presentation, anchorRect }: SessionPre
                     : 'вмержена'}
               </span>
             </div>
+            <div
+              data-session-worktree-origin={presentation.worktreeOrigin ?? undefined}
+              className={`text-[11px] leading-snug ${
+                presentation.worktreeOrigin === 'task' ? 'text-violet-300' : 'text-slate-400'
+              }`}
+            >
+              {presentation.worktreeOrigin === 'task' ? (
+                <>
+                  Включена задачей{' '}
+                  <span className="font-mono">{presentation.worktree.taskId}</span> (флаг
+                  «Отдельная ветка»)
+                </>
+              ) : (
+                'Включена вручную пользователем в композере'
+              )}
+            </div>
             <div className="text-[11px] leading-snug text-slate-500">
               {presentation.worktree.baseBranch
                 ? `Основная ветка: ${presentation.worktree.baseBranch}`
                 : 'Основная ветка не определена'}
-              {presentation.worktree.taskId
-                ? ` · задача ${presentation.worktree.taskId}`
-                : ''}
             </div>
           </section>
         )}

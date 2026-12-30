@@ -1,5 +1,6 @@
 import { FormEvent, useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
-import { Loader2, Send, ShieldCheck } from 'lucide-react';
+import { GitBranch, Loader2, Send, ShieldCheck } from 'lucide-react';
+import type { SessionWorktree } from '@/shared/types';
 import {
   extractSpecRelativePaths,
   extractTaskRelativePaths,
@@ -27,6 +28,10 @@ interface SessionComposerProps {
   disabled?: boolean;
   safeMode?: boolean;
   onToggleSafeMode?: () => void;
+  /** Сессионный worktree: если ещё не создан, тумблер включает отдельную ветку вручную. */
+  worktree?: SessionWorktree | null;
+  onEnableWorktree?: () => void;
+  enablingWorktree?: boolean;
   /** true — показывать подсказку Alt-связки (пользователь удерживает Alt). */
   showAltShortcut?: boolean;
   /** true — композер внутри фиксированного нижнего дока (безопасный режим). */
@@ -47,6 +52,9 @@ export function SessionComposer({
   disabled = false,
   safeMode = false,
   onToggleSafeMode,
+  worktree = null,
+  onEnableWorktree,
+  enablingWorktree = false,
   showAltShortcut = false,
   docked = true,
   insertRequest = null,
@@ -106,6 +114,27 @@ export function SessionComposer({
   }, [input, onSpecTokensChange, onTaskTokensChange]);
 
   const busy = disabled || sending;
+  const worktreeActive = Boolean(worktree && !worktree.mergedAt && !worktree.missingAt);
+  const worktreeState = worktreeActive
+    ? 'active'
+    : worktree?.mergedAt
+      ? 'merged'
+      : worktree
+        ? 'missing'
+        : 'off';
+  const canEnableWorktree =
+    Boolean(onEnableWorktree) && !worktree && !busy && !enablingWorktree;
+  const worktreeTitle = worktreeActive
+    ? worktree?.taskId
+      ? `Отдельная ветка включена задачей ${worktree.taskId} (флаг «Отдельная ветка»): ветка ${worktree?.branch} ещё не вмержена. Вмерживание — кнопкой в тулбаре.`
+      : `Отдельная ветка включена вручную: ветка ${worktree?.branch} ещё не вмержена. Вмерживание — кнопкой в тулбаре.`
+    : worktree?.mergedAt
+      ? `Отдельная ветка ${worktree.branch} уже вмержена. В одной сессии создаётся только один worktree — для новой ветки создайте новую сессию.`
+      : worktree?.missingAt
+        ? `Ветка ${worktree.branch} потеряна. В одной сессии создаётся только один worktree — для новой ветки создайте новую сессию.`
+        : enablingWorktree
+          ? 'Создаём отдельную ветку (worktree)…'
+          : 'Включить отдельную ветку (worktree): сессия будет выполняться в отдельной git-ветке от текущей ветки проекта. После работы ветку нужно вмержить обратно кнопкой в тулбаре.';
 
   const submit = async (e?: FormEvent) => {
     e?.preventDefault();
@@ -224,6 +253,41 @@ export function SessionComposer({
             >
               {SESSION_SAFE_MODE_SHORTCUT}
             </kbd>
+          </button>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={worktreeActive}
+            aria-label="Отдельная ветка (worktree)"
+            data-session-worktree-toggle={worktreeState}
+            title={worktreeTitle}
+            onClick={onEnableWorktree}
+            disabled={!canEnableWorktree}
+            className={`relative mb-0.5 flex h-10 shrink-0 items-center gap-2 rounded-xl border px-2.5 transition disabled:cursor-default disabled:opacity-60 ${
+              worktreeActive
+                ? 'border-violet-500/50 bg-violet-600/20 text-violet-200'
+                : worktree
+                  ? 'border-slate-700 bg-[#1e1f22] text-slate-500'
+                  : 'border-slate-700 bg-[#1e1f22] text-slate-400 hover:border-violet-500/50 hover:text-violet-200'
+            }`}
+          >
+            {enablingWorktree ? (
+              <Loader2 size={15} className="shrink-0 animate-spin" />
+            ) : (
+              <GitBranch size={15} className="shrink-0" />
+            )}
+            <span
+              className={`relative inline-flex h-3.5 w-6 shrink-0 items-center rounded-full transition-colors ${
+                worktreeActive ? 'bg-violet-500' : 'bg-slate-600'
+              }`}
+            >
+              <span
+                className={`absolute h-2.5 w-2.5 rounded-full bg-white shadow transition-transform ${
+                  worktreeActive ? 'translate-x-[13px]' : 'translate-x-[3px]'
+                }`}
+              />
+            </span>
+            <span className="whitespace-nowrap text-[11px] font-medium">Ветка</span>
           </button>
           <button
             type="submit"

@@ -3,6 +3,16 @@ import type { Session, SessionWorktree } from '@/shared/types';
 
 export type SessionDotKind = 'text' | 'task' | 'spec' | 'safe' | 'worktree';
 
+/** Кто включил режим отдельной ветки: задача с флагом `worktree` или пользователь вручную. */
+export type SessionWorktreeOrigin = 'task' | 'manual';
+
+export function getSessionWorktreeOrigin(
+  worktree: SessionWorktree | null | undefined,
+): SessionWorktreeOrigin | null {
+  if (!worktree) return null;
+  return worktree.taskId ? 'task' : 'manual';
+}
+
 export interface SessionDot {
   kind: SessionDotKind;
   /** Класс цвета точки (Tailwind). */
@@ -26,6 +36,8 @@ export interface SessionPresentation {
   hasText: boolean;
   /** Сессионный worktree (отдельная ветка), если сессия была запущена по задаче с флагом. */
   worktree: SessionWorktree | null;
+  /** Источник режима worktree: задача с флагом `worktree` или ручное включение. */
+  worktreeOrigin: SessionWorktreeOrigin | null;
   /** Работает в отдельной ветке и ещё не вмержена — требует внимания пользователя. */
   worktreeActive: boolean;
   /** Отдельная ветка уже вмержена обратно в основную. */
@@ -129,6 +141,7 @@ export function describeSession(session: Session): SessionPresentation {
   const hasTask = taskChips.length > 0;
   const hasSpec = specChips.length > 0;
   const worktree = session.worktree ?? null;
+  const worktreeOrigin = getSessionWorktreeOrigin(worktree);
   const worktreeMerged = Boolean(worktree?.mergedAt);
   const worktreeMissing = Boolean(worktree && !worktreeMerged && worktree.missingAt);
   const worktreeActive = Boolean(worktree && !worktreeMerged && !worktreeMissing);
@@ -149,6 +162,7 @@ export function describeSession(session: Session): SessionPresentation {
     dots,
     hasText,
     worktree,
+    worktreeOrigin,
     worktreeActive,
     worktreeMerged,
     worktreeMissing,

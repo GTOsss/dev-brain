@@ -122,6 +122,7 @@ export function WorkspacePage() {
     permissions,
     liveContextUsage,
     stopping,
+    enablingWorktree,
     mergingWorktree,
     connected,
     error: sessionError,
@@ -130,6 +131,7 @@ export function WorkspacePage() {
     replyForm,
     cancelForm,
     replyPermission,
+    enableWorktree,
     mergeWorktree,
     setHarnessPreset,
     setSafeMode,
@@ -467,6 +469,36 @@ export function WorkspacePage() {
         </div>
 
         <div className="flex shrink-0 flex-wrap items-center justify-end gap-1.5">
+          {activeSession.worktree && (
+            <span
+              data-session-worktree-origin={
+                activeSessionPresentation.worktreeOrigin ?? undefined
+              }
+              title={
+                activeSessionPresentation.worktreeOrigin === 'task'
+                  ? `Режим отдельной ветки включён задачей ${activeSession.worktree.taskId}: у задачи в файле стоит флаг «Отдельная ветка» (worktree: true).`
+                  : 'Режим отдельной ветки включён вручную кнопкой «Ветка» в композере.'
+              }
+              className={`flex shrink-0 items-center gap-1 rounded-md border px-2 py-1 text-[11px] ${
+                activeSessionPresentation.worktreeOrigin === 'task'
+                  ? 'border-violet-500/40 bg-violet-600/10 text-violet-200'
+                  : 'border-slate-700 bg-[#1e1f22] text-slate-300'
+              }`}
+            >
+              <GitBranch size={11} className="shrink-0" />
+              {activeSessionPresentation.worktreeOrigin === 'task' ? (
+                <span className="whitespace-nowrap">
+                  Задача{' '}
+                  <span className="font-mono">{activeSession.worktree.taskId}</span>{' '}
+                  включила отдельную ветку
+                </span>
+              ) : (
+                <span className="whitespace-nowrap">
+                  Отдельная ветка включена вручную
+                </span>
+              )}
+            </span>
+          )}
           {activeSession.worktree &&
             !activeSession.worktree.mergedAt &&
             !activeSession.worktree.missingAt && (
@@ -800,6 +832,11 @@ export function WorkspacePage() {
             disabled={pending || !connected}
             safeMode={Boolean(activeSession.safeMode)}
             onToggleSafeMode={() => void setSafeMode(!activeSession.safeMode)}
+            worktree={activeSession.worktree ?? null}
+            onEnableWorktree={() => {
+              void enableWorktree(activeSession.id).catch(() => undefined);
+            }}
+            enablingWorktree={enablingWorktree}
             showAltShortcut={altHeld}
             onSend={sendMessage}
             docked={dockFixed}
