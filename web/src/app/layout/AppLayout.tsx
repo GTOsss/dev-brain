@@ -13,6 +13,7 @@ import {
 import { useAuthStore } from '@/modules/auth';
 import {
   ProjectExplorer,
+  SystemFilesDialog,
   useFileTreeStore,
   useProjectsStore,
 } from '@/modules/projects';
@@ -577,6 +578,7 @@ export function AppLayout() {
     <div className="flex h-full overflow-hidden bg-[#1e1f22] text-slate-200">
       <EditorWorkspaceBridge />
       <LanguageSettingsDialog />
+      <SystemFilesDialog />
       <nav className="flex w-12 shrink-0 flex-col items-center gap-1 border-r border-black/40 bg-[#2b2d30] py-2">
         <button
           type="button"

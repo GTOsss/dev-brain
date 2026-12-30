@@ -1,14 +1,23 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { existsSync, statSync } from 'fs';
 import * as path from 'path';
 import { Project } from '../entities/project.entity';
 import { CreateProjectDto } from './dto/create-project.dto';
+import { ProjectSystemFilesService } from './project-system-files.service';
 
 @Injectable()
 export class ProjectsService {
-  constructor(@InjectRepository(Project) private readonly projects: Repository<Project>) {}
+  constructor(
+    @InjectRepository(Project) private readonly projects: Repository<Project>,
+    private readonly systemFiles: ProjectSystemFilesService,
+  ) {}
 
   findAll(ownerId: string) {
     return this.projects.find({ where: { ownerId }, order: { updatedAt: 'DESC' } });
@@ -30,6 +39,17 @@ export class ProjectsService {
     }
     if (!statSync(absolute).isDirectory()) {
       throw new BadRequestException(`Указанный путь не является директорией: ${absolute}`);
+    }
+
+    const systemFilesResult = await this.systemFiles.prepare(absolute, dto.systemFilesMode);
+    if (systemFilesResult.action === 'confirm') {
+      throw new ConflictException({
+        code: 'SYSTEM_FILES_EXIST',
+        message: 'В папке проекта уже есть системные директории или файлы dev-brain',
+        path: absolute,
+        existing: systemFilesResult.existing,
+        missing: systemFilesResult.missing,
+      });
     }
 
     const existing = await this.projects.findOne({ where: { ownerId, path: absolute } });

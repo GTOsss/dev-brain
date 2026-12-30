@@ -1,6 +1,17 @@
 import { create } from 'zustand';
-import { api } from '@/shared/api/client';
+import { ApiError, api } from '@/shared/api/client';
 import type { Project } from '@/shared/types';
+
+export type ProjectSystemFilesMode = 'create-missing' | 'overwrite';
+
+export interface ProjectSystemFilesPrompt {
+  /** Путь, выбранный пользователем для открытия. */
+  path: string;
+  /** Абсолютный путь проекта, который вернул сервер. */
+  projectPath: string;
+  existing: string[];
+  missing: string[];
+}
 
 const ACTIVE_PROJECT_KEY = 'ai-ide-active-project';
 
@@ -18,8 +29,11 @@ interface ProjectsState {
   activeProjectId: string | null;
   loading: boolean;
   error: string | null;
+  systemFilesPrompt: ProjectSystemFilesPrompt | null;
   load: () => Promise<void>;
-  openProject: (path: string) => Promise<boolean>;
+  openProject: (path: string, systemFilesMode?: ProjectSystemFilesMode) => Promise<boolean>;
+  resolveSystemFilesPrompt: (mode: ProjectSystemFilesMode) => Promise<boolean>;
+  cancelSystemFilesPrompt: () => void;
   removeProject: (id: string) => Promise<void>;
   setActiveProject: (id: string | null) => void;
   reset: () => void;
@@ -30,6 +44,7 @@ export const useProjectsStore = create<ProjectsState>((set, get) => ({
   activeProjectId: readStoredProjectId(),
   loading: false,
   error: null,
+  systemFilesPrompt: null,
 
   load: async () => {
     set({ loading: true, error: null });
@@ -49,7 +64,7 @@ export const useProjectsStore = create<ProjectsState>((set, get) => ({
     }
   },
 
-  openProject: async (rawPath) => {
+  openProject: async (rawPath, systemFilesMode) => {
     const path = rawPath.trim();
     if (!path) {
       set({ error: 'Укажите путь к папке проекта' });
@@ -60,22 +75,53 @@ export const useProjectsStore = create<ProjectsState>((set, get) => ({
     try {
       const project = await api<Project>('/projects', {
         method: 'POST',
-        body: JSON.stringify({ path }),
+        body: JSON.stringify({
+          path,
+          ...(systemFilesMode ? { systemFilesMode } : {}),
+        }),
       });
       const projects = get().projects;
       const nextProjects = projects.some((p) => p.id === project.id)
         ? projects.map((p) => (p.id === project.id ? project : p))
         : [project, ...projects];
       persistProjectId(project.id);
-      set({ projects: nextProjects, activeProjectId: project.id, loading: false });
+      set({
+        projects: nextProjects,
+        activeProjectId: project.id,
+        loading: false,
+        systemFilesPrompt: null,
+      });
       return true;
     } catch (error) {
+      if (error instanceof ApiError && error.data?.code === 'SYSTEM_FILES_EXIST') {
+        set({
+          loading: false,
+          error: null,
+          systemFilesPrompt: {
+            path,
+            projectPath: typeof error.data.path === 'string' ? error.data.path : path,
+            existing: Array.isArray(error.data.existing) ? error.data.existing : [],
+            missing: Array.isArray(error.data.missing) ? error.data.missing : [],
+          },
+        });
+        return false;
+      }
       set({
         loading: false,
         error: error instanceof Error ? error.message : 'Не удалось открыть проект',
       });
       return false;
     }
+  },
+
+  resolveSystemFilesPrompt: async (mode) => {
+    const prompt = get().systemFilesPrompt;
+    if (!prompt) return false;
+    return get().openProject(prompt.path, mode);
+  },
+
+  cancelSystemFilesPrompt: () => {
+    set({ systemFilesPrompt: null, error: null });
   },
 
   removeProject: async (id) => {
@@ -100,6 +146,12 @@ export const useProjectsStore = create<ProjectsState>((set, get) => ({
 
   reset: () => {
     persistProjectId(null);
-    set({ projects: [], activeProjectId: null, loading: false, error: null });
+    set({
+      projects: [],
+      activeProjectId: null,
+      loading: false,
+      error: null,
+      systemFilesPrompt: null,
+    });
   },
 }));

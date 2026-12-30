@@ -7,11 +7,18 @@ import { ProjectsService } from './projects.service';
 import { FolderBrowserService } from './folder-browser.service';
 import { ProjectFilesService } from './project-files.service';
 import { ProjectGitService } from './project-git.service';
+import { ProjectSystemFilesService } from './project-system-files.service';
 
 @Module({
   imports: [TypeOrmModule.forFeature([Project]), AuthModule],
   controllers: [ProjectsController],
-  providers: [ProjectsService, FolderBrowserService, ProjectFilesService, ProjectGitService],
+  providers: [
+    ProjectsService,
+    ProjectSystemFilesService,
+    FolderBrowserService,
+    ProjectFilesService,
+    ProjectGitService,
+  ],
   exports: [ProjectsService],
 })
 export class ProjectsModule {}
