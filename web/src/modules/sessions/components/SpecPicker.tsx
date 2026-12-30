@@ -4,15 +4,11 @@ import {
   useRef,
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
+  type MouseEvent as ReactMouseEvent,
 } from 'react';
 import {
-  Check,
-  ChevronDown,
-  ChevronRight,
   CornerDownLeft,
   FileText,
-  Folder,
-  FolderOpen,
   Layers,
   ListTodo,
   Loader2,
@@ -36,6 +32,14 @@ import { useWorkspaceStore, type SpecPickerView } from '@/modules/workspace/stor
 import { useTasksStore } from '@/modules/tasks/store';
 import { parseTaskFrontmatter } from '@/modules/tasks/taskMeta';
 import { sortTasks } from '@/modules/tasks/taskView';
+import {
+  buildSpecTreeRows,
+  fileRowKey,
+  sectionRowKey,
+  UNBOUND_KEY,
+  type SpecTreeRow,
+} from '@/modules/tasks/specTree';
+import { SpecTaskTree } from '@/modules/tasks/components/SpecTaskTree';
 
 interface SpecPickerProps {
   projectId: string;
@@ -55,52 +59,15 @@ interface SpecPickerProps {
 }
 
 const EMPTY_PATHS: string[] = [];
-const TASKS_SECTION_KEY = 'tasks-section';
 
 interface SpeedSearchState {
   query: string;
   matchIndex: number;
 }
 
-interface SectionRow {
-  kind: 'section';
-  key: string;
-  section: ProjectSpecSection;
-}
-
-interface FileRow {
-  kind: 'file';
-  key: string;
-  section: ProjectSpecSection;
-  file: ProjectSpecFile;
-}
-
-interface TasksSectionRow {
-  kind: 'tasks-section';
-  key: string;
-  count: number;
-}
-
-interface TaskRow {
-  kind: 'task';
-  key: string;
-  task: ProjectTask;
-}
-
-type SpecRow = SectionRow | FileRow | TasksSectionRow | TaskRow;
-type SearchMatch = FileRow | TaskRow;
-
-function sectionKey(sectionName: string): string {
-  return `section:${sectionName}`;
-}
-
-function fileKey(filePath: string): string {
-  return `file:${filePath}`;
-}
-
-function taskKey(taskId: string): string {
-  return `task:${taskId}`;
-}
+type SpeedSearchMatch =
+  | { kind: 'file'; file: ProjectSpecFile }
+  | { kind: 'task'; task: ProjectTask };
 
 function focusComposerAtEnd() {
   const focus = () => {
@@ -120,22 +87,6 @@ function focusComposerAtEnd() {
     focus();
     window.requestAnimationFrame(focus);
   });
-}
-
-function HighlightedText({ text, query }: { text: string; query: string }) {
-  const needle = query.trim();
-  if (!needle) return <>{text}</>;
-  const index = text.toLowerCase().indexOf(needle.toLowerCase());
-  if (index === -1) return <>{text}</>;
-  return (
-    <>
-      {text.slice(0, index)}
-      <span className="rounded-sm bg-blue-500/50 text-white">
-        {text.slice(index, index + needle.length)}
-      </span>
-      {text.slice(index + needle.length)}
-    </>
-  );
 }
 
 export function SpecPicker({
@@ -183,43 +134,6 @@ export function SpecPicker({
 
   useEffect(() => {
     if (loading) return;
-    setCursor((previous) => {
-      if (previous) {
-        if (previous === TASKS_SECTION_KEY && pickerView !== 'spec') return previous;
-        if (previous.startsWith('section:')) {
-          if (pickerView !== 'tasks' && sections.some((section) => sectionKey(section.name) === previous)) {
-            return previous;
-          }
-        } else if (previous.startsWith('file:')) {
-          if (
-            pickerView !== 'tasks' &&
-            sections.some((section) => section.files.some((file) => fileKey(file.path) === previous))
-          ) {
-            return previous;
-          }
-        } else if (previous.startsWith('task:')) {
-          const taskId = previous.slice('task:'.length);
-          if (pickerView !== 'spec' && tasks.some((task) => task.id === taskId)) {
-            return previous;
-          }
-        }
-      }
-      if (pickerView !== 'spec') {
-        const sorted = sortTasks(tasks, 'priority');
-        if (sorted[0]) return taskKey(sorted[0].id);
-        if (pickerView === 'tasks') return TASKS_SECTION_KEY;
-      }
-      const firstSectionWithFiles = sections.find((section) => section.files.length > 0);
-      const firstFile = firstSectionWithFiles?.files[0];
-      if (firstFile) return fileKey(firstFile.path);
-      if (pickerView !== 'tasks' && sections[0]) return sectionKey(sections[0].name);
-      if (pickerView !== 'spec') return TASKS_SECTION_KEY;
-      return null;
-    });
-  }, [loading, sections, tasks, pickerView]);
-
-  useEffect(() => {
-    if (loading) return;
     window.requestAnimationFrame(() => {
       listRef.current?.focus({ preventScroll: true });
     });
@@ -234,82 +148,134 @@ export function SpecPicker({
     input.setSelectionRange(length, length);
   }, [speedSearchOpen]);
 
-  const allFileRows = useMemo<FileRow[]>(
+  const allFileRows = useMemo(
     () =>
       sections.flatMap((section) =>
-        section.files.map((file) => ({
-          kind: 'file' as const,
-          key: fileKey(file.path),
-          section,
-          file,
-        })),
+        section.files.map((file) => ({ section, file })),
       ),
     [sections],
   );
 
   const sortedTasks = useMemo(() => sortTasks(tasks, 'priority'), [tasks]);
 
-  const allTaskRows = useMemo<TaskRow[]>(
+  /** Полное дерево/список без поиска и свёрнутых узлов — для проверки курсора и ключей строк. */
+  const allTreeRows = useMemo<SpecTreeRow[]>(
     () =>
-      sortedTasks.map((task) => ({
-        kind: 'task' as const,
-        key: taskKey(task.id),
-        task,
-      })),
-    [sortedTasks],
+      buildSpecTreeRows({
+        sections,
+        tasks: sortedTasks,
+        view: pickerView,
+      }),
+    [sections, sortedTasks, pickerView],
   );
 
-  /** Ключ строки дерева → ссылка для вставки в композер (`.spec/` путь или токен задачи). */
-  const refByKey = useMemo(() => {
-    const map = new Map<string, string>();
-    for (const section of sections) {
-      map.set(sectionKey(section.name), section.name);
-      for (const file of section.files) {
-        map.set(fileKey(file.path), file.relativePath);
+  useEffect(() => {
+    if (loading) return;
+    setCursor((previous) => {
+      if (previous && allTreeRows.some((row) => row.key === previous)) return previous;
+      if (pickerView === 'tasks') {
+        return allTreeRows.find((row) => row.kind === 'task')?.key ?? null;
       }
-    }
-    for (const task of sortedTasks) {
-      map.set(taskKey(task.id), `/${task.path}`);
-    }
-    return map;
-  }, [sections, sortedTasks]);
+      const firstTask = allTreeRows.find((row) => row.kind === 'task');
+      if (firstTask) return firstTask.key;
+      const firstFile = allTreeRows.find((row) => row.kind === 'file');
+      if (firstFile) return firstFile.key;
+      return allTreeRows[0]?.key ?? null;
+    });
+  }, [loading, allTreeRows, pickerView]);
 
-  /** Отмеченные в дереве пункты определяются чипами, реально присутствующими в черновике. */
-  const selectedKeySet = useMemo(() => {
-    const set = new Set<string>();
-    const specSet = new Set(selectedPaths);
-    for (const section of sections) {
-      if (specSet.has(section.name)) set.add(sectionKey(section.name));
-      for (const file of section.files) {
-        if (specSet.has(file.relativePath)) set.add(fileKey(file.path));
+  const fileHaystack = (section: ProjectSpecSection, file: ProjectSpecFile) =>
+    `${section.name} ${formatSpecDisplayName(section.name)} ${file.name} ${formatSpecDisplayName(file.name)} ${file.path} ${file.relativePath} ${file.title} ${file.description}`.toLowerCase();
+
+  const taskHaystack = (task: ProjectTask) =>
+    `${task.title} ${task.id} ${task.path} ${task.spec.join(' ')}`.toLowerCase();
+
+  const findSpeedSearchMatches = (query: string): SpeedSearchMatch[] => {
+    const needle = query.trim().toLowerCase();
+    if (!needle) return [];
+    const matches: SpeedSearchMatch[] = [];
+    if (pickerView !== 'tasks') {
+      for (const { section, file } of allFileRows) {
+        if (fileHaystack(section, file).includes(needle)) {
+          matches.push({ kind: 'file', file });
+        }
       }
     }
-    const taskSet = new Set(selectedTaskPaths);
-    for (const task of tasks) {
-      if (taskSet.has(task.path)) set.add(taskKey(task.id));
+    if (pickerView !== 'spec') {
+      for (const task of sortedTasks) {
+        if (taskHaystack(task).includes(needle)) {
+          matches.push({ kind: 'task', task });
+        }
+      }
     }
-    return set;
-  }, [selectedPaths, selectedTaskPaths, sections, tasks]);
+    return matches;
+  };
+
+  const speedSearchMatches = useMemo(() => {
+    const query = speedSearch?.query ?? '';
+    return findSpeedSearchMatches(query);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [allFileRows, sortedTasks, pickerView, speedSearch?.query]);
+
+  const searchActive = speedSearch !== null && speedSearch.query.trim().length > 0;
+
+  const visibleRows = useMemo<SpecTreeRow[]>(() => {
+    if (!searchActive) {
+      return buildSpecTreeRows({
+        sections,
+        tasks: sortedTasks,
+        view: pickerView,
+        isCollapsed: (key) => expanded[key] === false,
+      });
+    }
+    const matchedFiles = new Set<string>();
+    const matchedTaskIds = new Set<string>();
+    for (const match of speedSearchMatches) {
+      if (match.kind === 'file') matchedFiles.add(match.file.relativePath);
+      else matchedTaskIds.add(match.task.id);
+    }
+    const matchedTasks = sortedTasks.filter((task) => matchedTaskIds.has(task.id));
+    if (pickerView === 'tasks') {
+      return buildSpecTreeRows({ sections, tasks: matchedTasks, view: 'tasks' });
+    }
+    if (pickerView === 'spec') {
+      return buildSpecTreeRows({
+        sections,
+        view: 'spec',
+        isCollapsed: (key) => expanded[key] === false,
+        searchActive: true,
+        fileFilter: (_section, file) => matchedFiles.has(file.relativePath),
+      });
+    }
+    return buildSpecTreeRows({
+      sections,
+      tasks: matchedTasks,
+      view: 'all',
+      isCollapsed: (key) => expanded[key] === false,
+      searchActive: true,
+      fileFilter: (_section, file) => matchedFiles.has(file.relativePath),
+    });
+  }, [
+    sections,
+    sortedTasks,
+    expanded,
+    searchActive,
+    speedSearchMatches,
+    pickerView,
+  ]);
 
   // Курсор на файле спецификации или задаче — справа показываем его Markdown-превью.
   useEffect(() => {
     if (!cursor) return;
-    if (cursor.startsWith('file:')) {
-      const row = allFileRows.find((item) => item.key === cursor);
-      if (row) {
-        setActiveFile(row.file);
-        setActiveTask(null);
-      }
-      return;
+    const row = visibleRows.find((item) => item.key === cursor);
+    if (row?.kind === 'file') {
+      setActiveFile(row.file);
+      setActiveTask(null);
+    } else if (row?.kind === 'task') {
+      setActiveTask(row.task);
+      setActiveFile(null);
     }
-    if (cursor.startsWith('task:')) {
-      const row = allTaskRows.find((item) => item.key === cursor);
-      if (row) {
-        setActiveTask(row.task);
-        setActiveFile(null);
-      }
-    }
-  }, [cursor, allFileRows, allTaskRows]);
+  }, [cursor, visibleRows]);
 
   const previewPath = activeFile ? activeFile.path : activeTask ? activeTask.path : null;
   const previewKind: 'spec' | 'task' | null = activeFile ? 'spec' : activeTask ? 'task' : null;
@@ -348,101 +314,24 @@ export function SpecPicker({
     };
   }, [projectId, previewPath, previewKind]);
 
-  const fileHaystack = (section: ProjectSpecSection, file: ProjectSpecFile) =>
-    `${section.name} ${formatSpecDisplayName(section.name)} ${file.name} ${formatSpecDisplayName(file.name)} ${file.path} ${file.relativePath} ${file.title} ${file.description}`.toLowerCase();
-
-  const taskHaystack = (task: ProjectTask) =>
-    `${task.title} ${task.id} ${task.path} ${task.spec.join(' ')}`.toLowerCase();
-
-  const findSpeedSearchMatches = (query: string): SearchMatch[] => {
-    const needle = query.trim().toLowerCase();
-    if (!needle) return [];
-    const matches: SearchMatch[] = [];
-    if (pickerView !== 'tasks') {
-      matches.push(
-        ...allFileRows.filter((row) =>
-          fileHaystack(row.section, row.file).includes(needle),
-        ),
-      );
-    }
-    if (pickerView !== 'spec') {
-      matches.push(
-        ...allTaskRows.filter((row) => taskHaystack(row.task).includes(needle)),
-      );
-    }
-    return matches;
+  const cursorKeyForMatch = (match: SpeedSearchMatch): string => {
+    if (match.kind === 'file') return fileRowKey(match.file.relativePath);
+    return (
+      allTreeRows.find((row) => row.kind === 'task' && row.task.id === match.task.id)?.key ??
+      `task:unbound:${match.task.id}`
+    );
   };
 
-  const speedSearchMatches = useMemo(() => {
-    const query = speedSearch?.query ?? '';
-    return findSpeedSearchMatches(query);
+  const orderedSearchKeys = useMemo(
+    () => [
+      ...sortedTasks.map((task) =>
+        cursorKeyForMatch({ kind: 'task', task }),
+      ),
+      ...allFileRows.map(({ file }) => fileRowKey(file.relativePath)),
+    ],
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [allFileRows, allTaskRows, pickerView, speedSearch?.query]);
-
-  const searchActive = speedSearch !== null && speedSearch.query.trim().length > 0;
-
-  const visibleRows = useMemo<SpecRow[]>(() => {
-    const rows: SpecRow[] = [];
-    if (searchActive) {
-      const matchedTasks = speedSearchMatches.filter(
-        (row): row is TaskRow => row.kind === 'task',
-      );
-      if (matchedTasks.length > 0) {
-        rows.push({
-          kind: 'tasks-section',
-          key: TASKS_SECTION_KEY,
-          count: matchedTasks.length,
-        });
-        rows.push(...matchedTasks);
-      }
-      const matchedBySection = new Map<string, FileRow[]>();
-      for (const row of speedSearchMatches) {
-        if (row.kind !== 'file') continue;
-        const list = matchedBySection.get(row.section.name) ?? [];
-        list.push(row);
-        matchedBySection.set(row.section.name, list);
-      }
-      for (const section of sections) {
-        const files = matchedBySection.get(section.name);
-        if (!files || files.length === 0) continue;
-        rows.push({ kind: 'section', key: sectionKey(section.name), section });
-        rows.push(...files);
-      }
-      return rows;
-    }
-
-    if (pickerView !== 'spec') {
-      rows.push({
-        kind: 'tasks-section',
-        key: TASKS_SECTION_KEY,
-        count: allTaskRows.length,
-      });
-      if (expanded[TASKS_SECTION_KEY] !== false) {
-        rows.push(...allTaskRows);
-      }
-    }
-    if (pickerView !== 'tasks') {
-      for (const section of sections) {
-        rows.push({ kind: 'section', key: sectionKey(section.name), section });
-        if (expanded[section.name] === false) continue;
-        for (const file of section.files) {
-          rows.push({
-            kind: 'file',
-            key: fileKey(file.path),
-            section,
-            file,
-          });
-        }
-      }
-    }
-    return rows;
-  }, [sections, expanded, searchActive, speedSearchMatches, pickerView, allTaskRows]);
-
-  useEffect(() => {
-    if (!cursor) return;
-    rowRefs.current.get(cursor)?.scrollIntoView({ block: 'nearest' });
-  }, [cursor, visibleRows]);
-
+    [sortedTasks, allFileRows, allTreeRows],
+  );
   const activeSpeedSearchIndex =
     speedSearch && speedSearchMatches.length > 0
       ? Math.min(Math.max(0, speedSearch.matchIndex), speedSearchMatches.length - 1)
@@ -450,41 +339,42 @@ export function SpecPicker({
 
   const startSpeedSearch = (initialKey: string) => {
     const matches = findSpeedSearchMatches(initialKey);
+    const matchKeys = matches.map(cursorKeyForMatch);
     let matchIndex = 0;
-    const ordered = [...allTaskRows, ...allFileRows];
-    const currentIndex = ordered.findIndex((row) => row.key === cursor);
+    const currentIndex = cursor ? orderedSearchKeys.indexOf(cursor) : -1;
     if (currentIndex >= 0) {
-      const currentMatch = matches.findIndex((row) => row.key === cursor);
+      const currentMatch = cursor ? matchKeys.indexOf(cursor) : -1;
       if (currentMatch >= 0) {
         matchIndex = currentMatch;
       } else {
-        const after = matches.findIndex(
-          (row) => ordered.findIndex((item) => item.key === row.key) > currentIndex,
+        const after = matchKeys.findIndex(
+          (key) => orderedSearchKeys.indexOf(key) > currentIndex,
         );
         matchIndex = after >= 0 ? after : 0;
       }
     }
     setSpeedSearch({ query: initialKey, matchIndex });
-    const match = matches[matchIndex];
-    if (match) setCursor(match.key);
+    if (matchKeys[matchIndex]) setCursor(matchKeys[matchIndex]);
   };
 
   const updateSpeedSearchQuery = (value: string) => {
     const matches = findSpeedSearchMatches(value);
-    const currentMatch = matches.findIndex((row) => row.key === cursor);
+    const matchKeys = matches.map(cursorKeyForMatch);
+    const currentMatch = cursor ? matchKeys.indexOf(cursor) : -1;
     const matchIndex = currentMatch >= 0 ? currentMatch : 0;
     setSpeedSearch({ query: value, matchIndex });
-    if (matches[matchIndex]) setCursor(matches[matchIndex].key);
+    if (matchKeys[matchIndex]) setCursor(matchKeys[matchIndex]);
   };
 
   const moveSpeedSearch = (delta: number) => {
     if (!speedSearch) return;
     const matches = findSpeedSearchMatches(speedSearch.query);
     if (matches.length === 0) return;
+    const matchKeys = matches.map(cursorKeyForMatch);
     const base = Math.min(Math.max(0, speedSearch.matchIndex), matches.length - 1);
     const matchIndex = (base + delta + matches.length) % matches.length;
     setSpeedSearch({ ...speedSearch, matchIndex });
-    setCursor(matches[matchIndex].key);
+    setCursor(matchKeys[matchIndex]);
   };
 
   const closeSpeedSearch = (refocusList = true) => {
@@ -494,10 +384,10 @@ export function SpecPicker({
     }
   };
 
-  const toggleSection = (section: ProjectSpecSection) => {
+  const toggleNode = (key: string) => {
     setExpanded((previous) => ({
       ...previous,
-      [section.name]: previous[section.name] === false,
+      [key]: previous[key] === false,
     }));
   };
 
@@ -506,49 +396,92 @@ export function SpecPicker({
   };
 
   const collapseAllSections = () => {
-    setExpanded({
-      ...Object.fromEntries(sections.map((section) => [section.name, false])),
-      [TASKS_SECTION_KEY]: false,
-    });
+    const keys: string[] = [];
+    for (const section of sections) {
+      keys.push(sectionRowKey(section.name));
+      for (const file of section.files) keys.push(fileRowKey(file.relativePath));
+    }
+    keys.push(UNBOUND_KEY);
+    setExpanded(Object.fromEntries(keys.map((key) => [key, false])));
+  };
+
+  /** Ссылка для вставки в композер для строки дерева (`.spec/` путь или токен задачи). */
+  const refForRow = (row: SpecTreeRow): string | null => {
+    if (row.kind === 'section') return row.section.name;
+    if (row.kind === 'file') return row.file.relativePath;
+    if (row.kind === 'task') return `/${row.task.path}`;
+    return null;
+  };
+
+  /** Отмеченные пункты определяются чипами, реально присутствующими в черновике. */
+  const isRowSelected = (row: SpecTreeRow): boolean => {
+    if (row.kind === 'section') return selectedPaths.includes(row.section.name);
+    if (row.kind === 'file') return selectedPaths.includes(row.file.relativePath);
+    if (row.kind === 'task') return selectedTaskPaths.includes(row.task.path);
+    return false;
   };
 
   /** Space / Ctrl+клик: вставить чип в позицию курсора или убрать его из черновика. */
-  const toggleRowSelection = (row: SpecRow) => {
-    const ref = refByKey.get(row.key);
+  const toggleRowSelection = (row: SpecTreeRow) => {
+    const ref = refForRow(row);
     if (!ref) return;
-    if (selectedKeySet.has(row.key)) onRemovePaths([ref]);
+    if (isRowSelected(row)) onRemovePaths([ref]);
     else onInsertPaths([ref]);
   };
 
-  /** Enter / кнопка «Вставить» / Speed Search: вставить путь в позицию последнего курсора. */
-  const insertRowKey = (key: string) => {
-    const ref = refByKey.get(key);
-    if (ref) onInsertPaths([ref]);
+  const insertTokenAtCursor = (ref: string, rowKey: string | null) => {
+    onInsertPaths([ref]);
     setSpeedSearch(null);
-    setCursor(key);
+    if (rowKey) setCursor(rowKey);
     window.requestAnimationFrame(() => listRef.current?.focus({ preventScroll: true }));
+  };
+
+  /** Enter / кнопка «Вставить» / Speed Search: вставить путь в позицию последнего курсора. */
+  const insertRow = (row: SpecTreeRow) => {
+    const ref = refForRow(row);
+    if (!ref) return;
+    insertTokenAtCursor(ref, row.key);
   };
 
   /** Подставляет путь `/.spec/...` в композер в позицию курсора (превью остаётся открытым). */
   const chooseFile = (file: ProjectSpecFile) => {
-    insertRowKey(fileKey(file.path));
+    insertTokenAtCursor(file.relativePath, fileRowKey(file.relativePath));
   };
 
-  /** Подставляет путь каталога `/.spec/<раздел>` в композер (раскрытие — только ←/→). */
-  const chooseSection = (section: ProjectSpecSection) => {
-    insertRowKey(sectionKey(section.name));
-  };
-
-  /** Подставляет токен файла задачи `/.task-manager/...` в композер. */
   const chooseTask = (task: ProjectTask) => {
-    insertRowKey(taskKey(task.id));
+    const rowKey =
+      allTreeRows.find((row) => row.kind === 'task' && row.task.id === task.id)?.key ?? null;
+    insertTokenAtCursor(`/${task.path}`, rowKey);
   };
 
-  const moveCursorTo = (target: SpecRow | undefined) => {
+  const moveCursorTo = (target: SpecTreeRow | undefined) => {
     if (!target) return;
     setCursor(target.key);
   };
 
+  const handleRowClick = (
+    row: SpecTreeRow,
+    event: ReactMouseEvent<HTMLDivElement>,
+  ) => {
+    listRef.current?.focus({ preventScroll: true });
+    setCursor(row.key);
+    const modifier = event.ctrlKey || event.metaKey;
+    if (row.kind === 'unbound') {
+      if (!searchActive) toggleNode(row.key);
+      return;
+    }
+    if (modifier) {
+      toggleRowSelection(row);
+      return;
+    }
+    if (row.kind === 'section') {
+      if (!searchActive) toggleNode(row.key);
+      return;
+    }
+    if (row.kind === 'file') {
+      if (row.hasChildren && !searchActive) toggleNode(row.key);
+    }
+  };
   /**
    * Shift+стрелки / Shift+PageUp/PageDown в обзорщике прокручивают Markdown-превью
    * («саму спеку»), а не перемещают курсор по дереву.
@@ -644,24 +577,18 @@ export function SpecPicker({
     if (key === 'ArrowRight') {
       if (!currentRow) return;
       event.preventDefault();
-      if (currentRow.kind === 'tasks-section') {
-        if (expanded[TASKS_SECTION_KEY] === false) {
-          setExpanded((previous) => ({ ...previous, [TASKS_SECTION_KEY]: true }));
+      if (
+        currentRow.kind === 'section' ||
+        currentRow.kind === 'file' ||
+        currentRow.kind === 'unbound'
+      ) {
+        const expandable = currentRow.kind !== 'file' || currentRow.hasChildren;
+        if (!currentRow.expanded) {
+          if (expandable && !searchActive) toggleNode(currentRow.key);
           return;
         }
         const nextRow = visibleRows[currentIndex + 1];
-        if (nextRow?.kind === 'task') moveCursorTo(nextRow);
-        return;
-      }
-      if (currentRow.kind === 'section') {
-        if (expanded[currentRow.section.name] === false) {
-          toggleSection(currentRow.section);
-          return;
-        }
-        const nextRow = visibleRows[currentIndex + 1];
-        if (nextRow?.kind === 'file' && nextRow.section.name === currentRow.section.name) {
-          moveCursorTo(nextRow);
-        }
+        if (nextRow && nextRow.parentKey === currentRow.key) moveCursorTo(nextRow);
       }
       return;
     }
@@ -669,28 +596,21 @@ export function SpecPicker({
     if (key === 'ArrowLeft') {
       if (!currentRow) return;
       event.preventDefault();
-      if (currentRow.kind === 'tasks-section') {
-        if (expanded[TASKS_SECTION_KEY] !== false) {
-          setExpanded((previous) => ({ ...previous, [TASKS_SECTION_KEY]: false }));
+      if (
+        currentRow.kind === 'section' ||
+        currentRow.kind === 'file' ||
+        currentRow.kind === 'unbound'
+      ) {
+        const expandable = currentRow.kind !== 'file' || currentRow.hasChildren;
+        if (currentRow.expanded && expandable && !searchActive) {
+          toggleNode(currentRow.key);
+          return;
         }
-        return;
       }
-      if (currentRow.kind === 'section') {
-        if (expanded[currentRow.section.name] !== false) {
-          toggleSection(currentRow.section);
-        }
-        return;
-      }
-      if (currentRow.kind === 'task') {
-        const parentRow = visibleRows.find((row) => row.kind === 'tasks-section');
+      if (currentRow.parentKey) {
+        const parentRow = visibleRows.find((row) => row.key === currentRow.parentKey);
         if (parentRow) moveCursorTo(parentRow);
-        return;
       }
-      const parentRow = visibleRows.find(
-        (row) =>
-          row.kind === 'section' && row.section.name === currentRow.section.name,
-      );
-      if (parentRow) moveCursorTo(parentRow);
       return;
     }
 
@@ -698,11 +618,8 @@ export function SpecPicker({
       if (!currentRow) return;
       event.preventDefault();
       event.stopPropagation();
-      if (currentRow.kind === 'tasks-section') {
-        setExpanded((previous) => ({
-          ...previous,
-          [TASKS_SECTION_KEY]: previous[TASKS_SECTION_KEY] === false,
-        }));
+      if (currentRow.kind === 'unbound') {
+        if (!searchActive) toggleNode(currentRow.key);
         return;
       }
       // WebStorm-логика множественного выбора: Space отмечает/снимает фокусный
@@ -715,20 +632,13 @@ export function SpecPicker({
       if (!currentRow) return;
       event.preventDefault();
       event.stopPropagation();
-      if (currentRow.kind === 'file') {
-        chooseFile(currentRow.file);
-      } else if (currentRow.kind === 'task') {
-        chooseTask(currentRow.task);
-      } else if (currentRow.kind === 'section') {
-        // Enter на разделе подставляет путь каталога в композер (одиночный выбор);
-        // раскрытие/сворачивание раздела — стрелками ←/→ или кликом.
-        chooseSection(currentRow.section);
-      } else {
-        setExpanded((previous) => ({
-          ...previous,
-          [TASKS_SECTION_KEY]: previous[TASKS_SECTION_KEY] === false,
-        }));
+      if (currentRow.kind === 'unbound') {
+        if (!searchActive) toggleNode(currentRow.key);
+        return;
       }
+      // Enter на файле/разделе/задаче подставляет путь в композер (одиночный
+      // выбор); раскрытие/сворачивание — стрелками ←/→ или кликом.
+      insertRow(currentRow);
       return;
     }
 
@@ -816,9 +726,6 @@ export function SpecPicker({
     }
   };
 
-  const query = speedSearch?.query ?? '';
-  const searchQuery = searchActive ? query : '';
-
   return (
     <div
       data-spec-picker-root="true"
@@ -888,289 +795,34 @@ export function SpecPicker({
             })}
           </div>
 
-          <div
-            ref={listRef}
-            data-spec-picker="true"
-            role="tree"
-            aria-label="Спецификация проекта"
-            aria-multiselectable="true"
-            tabIndex={0}
+          <SpecTaskTree
+            rows={visibleRows}
+            variant="compact"
+            listRef={listRef}
+            rowRefs={rowRefs}
+            cursorKey={cursor}
+            listFocused={listFocused}
+            searchOpen={speedSearchOpen}
+            searchQuery={searchActive ? speedSearch?.query ?? '' : ''}
+            isRowSelected={isRowSelected}
+            onRowClick={handleRowClick}
             onFocus={() => setListFocused(true)}
             onBlur={() => setListFocused(false)}
             onKeyDown={handleListKeyDown}
-            className={`min-h-0 flex-1 overflow-y-auto p-1 outline-none ${
-              listFocused ? 'ring-1 ring-inset ring-blue-500/40' : ''
-            }`}
-          >
-            {loading ? (
-              <div className="flex items-center gap-1.5 px-2 py-3 text-[11px] text-slate-400">
-                <Loader2 size={12} className="animate-spin" />
-                Загрузка…
-              </div>
-            ) : error ? (
-              <div className="px-2 py-3 text-[11px] text-red-300">{error}</div>
-            ) : visibleRows.length === 0 ? (
-              <div className="px-2 py-3 text-[11px] leading-relaxed text-slate-400">
-                {searchActive
-                  ? 'Ничего не найдено'
-                  : pickerView === 'tasks'
-                    ? 'Задач пока нет'
-                    : sections.length === 0
-                      ? 'В проекте нет папки spec со спецификацией.'
-                      : 'Спецификация пуста'}
-              </div>
-            ) : (
-              <div className="flex flex-col">
-                {visibleRows.map((row) => {
-                  if (row.kind === 'tasks-section') {
-                    const isExpanded =
-                      searchActive || expanded[TASKS_SECTION_KEY] !== false;
-                    const isCursor = row.key === cursor;
-                    const showCursor = isCursor && listFocused;
-                    return (
-                      <div
-                        key={row.key}
-                        ref={(node) => {
-                          if (node) rowRefs.current.set(row.key, node);
-                          else rowRefs.current.delete(row.key);
-                        }}
-                        role="treeitem"
-                        aria-expanded={isExpanded}
-                        data-spec-cursor={isCursor ? 'true' : undefined}
-                        data-spec-tasks-section="true"
-                        title="Задачи"
-                        onMouseDown={(event) => event.preventDefault()}
-                        onClick={() => {
-                          listRef.current?.focus({ preventScroll: true });
-                          setCursor(row.key);
-                          if (!searchActive) {
-                            setExpanded((previous) => ({
-                              ...previous,
-                              [TASKS_SECTION_KEY]: previous[TASKS_SECTION_KEY] === false,
-                            }));
-                          }
-                        }}
-                        className={`flex cursor-pointer select-none items-center gap-1 rounded px-1.5 py-0.5 text-[11px] transition ${
-                          showCursor
-                            ? 'bg-[#2e436e] text-white'
-                            : 'text-slate-200 hover:bg-white/5'
-                        } ${showCursor ? 'ring-1 ring-inset ring-blue-400/70' : ''}`}
-                      >
-                        {isExpanded ? (
-                          <ChevronDown size={12} className="shrink-0 text-slate-400" />
-                        ) : (
-                          <ChevronRight size={12} className="shrink-0 text-slate-400" />
-                        )}
-                        <ListTodo size={12} className="shrink-0 text-amber-400" />
-                        <span className="min-w-0 flex-1 truncate font-semibold">
-                          Задачи
-                        </span>
-                        <span className="shrink-0 rounded bg-white/5 px-1 text-[9px] tabular-nums text-slate-400">
-                          {row.count}
-                        </span>
-                      </div>
-                    );
-                  }
-
-                  if (row.kind === 'task') {
-                    const isCursor = row.key === cursor;
-                    const isSelected = selectedKeySet.has(row.key);
-                    const showCursor = isCursor && (listFocused || speedSearchOpen);
-                    const done = row.task.status === 'done';
-                    const label = row.task.title || row.task.id;
-                    return (
-                      <div
-                        key={row.key}
-                        ref={(node) => {
-                          if (node) rowRefs.current.set(row.key, node);
-                          else rowRefs.current.delete(row.key);
-                        }}
-                        role="treeitem"
-                        aria-selected={isSelected}
-                        data-spec-cursor={isCursor ? 'true' : undefined}
-                        data-spec-selected={isSelected ? 'true' : undefined}
-                        data-spec-task-id={row.task.id}
-                        title={`${label}\n${row.task.path}`}
-                        onMouseDown={(event) => event.preventDefault()}
-                        onClick={(event) => {
-                          listRef.current?.focus({ preventScroll: true });
-                          setCursor(row.key);
-                          if (event.ctrlKey || event.metaKey) {
-                            toggleRowSelection(row);
-                          }
-                        }}
-                        className={`relative ml-3 flex cursor-pointer select-none items-center gap-1.5 rounded py-0.5 pl-4 pr-1.5 text-left transition ${
-                          isSelected
-                            ? 'bg-[#5b4720] text-white'
-                            : showCursor
-                              ? 'bg-[#2e436e] text-white'
-                              : 'text-slate-300 hover:bg-white/5 hover:text-white'
-                        } ${showCursor ? 'ring-1 ring-inset ring-blue-400/70' : ''}`}
-                      >
-                        <span
-                          aria-hidden="true"
-                          className="pointer-events-none absolute left-0 top-0 h-full w-px bg-slate-700/70"
-                        />
-                        <span
-                          aria-hidden="true"
-                          className="pointer-events-none absolute left-0 top-1/2 h-px w-3 bg-slate-700/70"
-                        />
-                        <ListTodo
-                          size={12}
-                          className={`shrink-0 ${
-                            isSelected ? 'text-amber-200' : 'text-amber-400/90'
-                          }`}
-                        />
-                        <span className="min-w-0 flex-1">
-                          <span
-                            className={`block truncate text-[11px] font-medium leading-4 ${
-                              done ? 'text-slate-500 line-through' : ''
-                            }`}
-                          >
-                            <HighlightedText text={label} query={searchQuery} />
-                          </span>
-                          <span className="block truncate text-[9px] leading-3 text-slate-500">
-                            Задача · приоритет {row.task.priority} · {row.task.status}
-                          </span>
-                        </span>
-                        {isSelected && (
-                          <Check size={11} className="shrink-0 text-emerald-300" />
-                        )}
-                      </div>
-                    );
-                  }
-
-                  if (row.kind === 'section') {
-                    const isExpanded =
-                      searchActive || expanded[row.section.name] !== false;
-                    const isCursor = row.key === cursor;
-                    const isSelected = selectedKeySet.has(row.key);
-                    const showCursor = isCursor && listFocused;
-                    const sectionLabel =
-                      formatSpecDisplayName(row.section.name) || row.section.name;
-                    return (
-                      <div
-                        key={row.key}
-                        ref={(node) => {
-                          if (node) rowRefs.current.set(row.key, node);
-                          else rowRefs.current.delete(row.key);
-                        }}
-                        role="treeitem"
-                        aria-expanded={isExpanded}
-                        aria-selected={isSelected}
-                        data-spec-cursor={isCursor ? 'true' : undefined}
-                        data-spec-selected={isSelected ? 'true' : undefined}
-                        title={sectionLabel}
-                        onMouseDown={(event) => event.preventDefault()}
-                        onClick={(event) => {
-                          listRef.current?.focus({ preventScroll: true });
-                          setCursor(row.key);
-                          if (event.ctrlKey || event.metaKey) {
-                            // Ctrl/Cmd+клик — добавить/убрать раздел из выбора без раскрытия.
-                            toggleRowSelection(row);
-                            return;
-                          }
-                          if (!searchActive) toggleSection(row.section);
-                        }}
-                        className={`flex cursor-pointer select-none items-center gap-1 rounded px-1.5 py-0.5 text-[11px] transition ${
-                          isSelected
-                            ? 'bg-[#314d82] text-white'
-                            : showCursor
-                              ? 'bg-[#2e436e] text-white'
-                              : 'text-slate-200 hover:bg-white/5'
-                        } ${showCursor ? 'ring-1 ring-inset ring-blue-400/70' : ''}`}
-                      >
-                        {isExpanded ? (
-                          <ChevronDown size={12} className="shrink-0 text-slate-400" />
-                        ) : (
-                          <ChevronRight size={12} className="shrink-0 text-slate-400" />
-                        )}
-                        {isExpanded ? (
-                          <FolderOpen size={12} className="shrink-0 text-blue-400" />
-                        ) : (
-                          <Folder size={12} className="shrink-0 text-blue-400" />
-                        )}
-                        <span className="min-w-0 flex-1 truncate font-semibold">
-                          {sectionLabel}
-                        </span>
-                        {isSelected && (
-                          <Check size={11} className="shrink-0 text-emerald-300" />
-                        )}
-                        <span className="shrink-0 rounded bg-white/5 px-1 text-[9px] tabular-nums text-slate-400">
-                          {row.section.files.length}
-                        </span>
-                      </div>
-                    );
-                  }
-
-                  const isCursor = row.key === cursor;
-                  const isSelected = selectedKeySet.has(row.key);
-                  const showCursor = isCursor && (listFocused || speedSearchOpen);
-                  return (
-                    <div
-                      key={row.key}
-                      ref={(node) => {
-                        if (node) rowRefs.current.set(row.key, node);
-                        else rowRefs.current.delete(row.key);
-                      }}
-                      role="treeitem"
-                      aria-selected={isSelected}
-                      data-spec-cursor={isCursor ? 'true' : undefined}
-                      data-spec-selected={isSelected ? 'true' : undefined}
-                      title={formatSpecPath(row.file.relativePath)}
-                      onMouseDown={(event) => event.preventDefault()}
-                      onClick={(event) => {
-                        listRef.current?.focus({ preventScroll: true });
-                        setCursor(row.key);
-                        if (event.ctrlKey || event.metaKey) {
-                          // Ctrl/Cmd+клик — добавить/убрать файл из выбора.
-                          toggleRowSelection(row);
-                        }
-                      }}
-                      className={`relative ml-3 flex cursor-pointer select-none items-center gap-1.5 rounded py-0.5 pl-4 pr-1.5 text-left transition ${
-                        isSelected
-                          ? 'bg-[#314d82] text-white'
-                          : showCursor
-                            ? 'bg-[#2e436e] text-white'
-                            : 'text-slate-300 hover:bg-white/5 hover:text-white'
-                      } ${showCursor ? 'ring-1 ring-inset ring-blue-400/70' : ''}`}
-                    >
-                      <span
-                        aria-hidden="true"
-                        className="pointer-events-none absolute left-0 top-0 h-full w-px bg-slate-700/70"
-                      />
-                      <span
-                        aria-hidden="true"
-                        className="pointer-events-none absolute left-0 top-1/2 h-px w-3 bg-slate-700/70"
-                      />
-                      <FileText
-                        size={12}
-                        className={`shrink-0 ${
-                          isCursor || isSelected ? 'text-blue-300' : 'text-blue-400/80'
-                        }`}
-                      />
-                      <span className="min-w-0 flex-1">
-                        <span className="block truncate text-[11px] font-medium leading-4">
-                          <HighlightedText text={row.file.title} query={searchQuery} />
-                        </span>
-                        {row.file.description && (
-                          <span className="block truncate text-[10px] leading-4 text-slate-500">
-                            <HighlightedText
-                              text={row.file.description}
-                              query={searchQuery}
-                            />
-                          </span>
-                        )}
-                      </span>
-                      {isSelected && (
-                        <Check size={11} className="shrink-0 text-emerald-300" />
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </div>
+            listDataProps={{ 'data-spec-picker': 'true' }}
+            ariaLabel="Спецификация проекта"
+            loading={loading}
+            error={error}
+            emptyMessage={
+              searchActive
+                ? 'Ничего не найдено'
+                : pickerView === 'tasks'
+                  ? 'Задач пока нет'
+                  : sections.length === 0
+                    ? 'В проекте нет папки spec со спецификацией.'
+                    : 'Спецификация пуста'
+            }
+          />
 
           {speedSearchOpen && (
             <div

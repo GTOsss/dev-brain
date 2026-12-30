@@ -1,0 +1,565 @@
+import {
+  useEffect,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type MouseEvent as ReactMouseEvent,
+  type MutableRefObject,
+  type RefObject,
+} from 'react';
+import {
+  Check,
+  ChevronDown,
+  ChevronRight,
+  FileText,
+  Folder,
+  FolderOpen,
+  Inbox,
+  ListTodo,
+  Loader2,
+} from 'lucide-react';
+import type { ProjectTask } from '@/shared/types';
+import { formatSpecDisplayName, formatSpecPath } from '@/shared/specPaths';
+import { priorityToneClass } from '../taskView';
+import type { SpecTreeRow } from '../specTree';
+
+export type SpecTaskTreeVariant = 'compact' | 'full';
+
+export interface SpecTaskTreeProps {
+  rows: SpecTreeRow[];
+  variant: SpecTaskTreeVariant;
+  listRef: RefObject<HTMLDivElement | null>;
+  rowRefs: MutableRefObject<Map<string, HTMLDivElement>>;
+  cursorKey: string | null;
+  listFocused: boolean;
+  searchOpen: boolean;
+  searchQuery: string;
+  isRowSelected: (row: SpecTreeRow) => boolean;
+  onRowClick: (row: SpecTreeRow, event: ReactMouseEvent<HTMLDivElement>) => void;
+  onRowContextMenu?: (row: SpecTreeRow, event: ReactMouseEvent<HTMLDivElement>) => void;
+  onTaskToggleStatus?: (task: ProjectTask) => void;
+  onFocus: () => void;
+  onBlur: () => void;
+  onKeyDown: (event: ReactKeyboardEvent<HTMLDivElement>) => void;
+  listDataProps: Record<string, string | boolean>;
+  ariaLabel: string;
+  loading?: boolean;
+  loadingMessage?: string;
+  error?: string | null;
+  emptyMessage?: string | null;
+}
+
+export function HighlightedText({ text, query }: { text: string; query: string }) {
+  const needle = query.trim();
+  if (!needle) return <>{text}</>;
+  const index = text.toLowerCase().indexOf(needle.toLowerCase());
+  if (index === -1) return <>{text}</>;
+  return (
+    <>
+      {text.slice(0, index)}
+      <span className="rounded-sm bg-blue-500/50 text-white">
+        {text.slice(index, index + needle.length)}
+      </span>
+      {text.slice(index + needle.length)}
+    </>
+  );
+}
+
+function TaskCheckbox({
+  status,
+  onToggle,
+}: {
+  status: ProjectTask['status'];
+  onToggle: () => void;
+}) {
+  const done = status === 'done';
+  return (
+    <button
+      type="button"
+      role="checkbox"
+      aria-checked={done}
+      title={done ? 'Вернуть в todo (Space)' : 'Отметить done (Space)'}
+      onMouseDown={(event) => event.preventDefault()}
+      onClick={(event) => {
+        event.stopPropagation();
+        onToggle();
+      }}
+      className={`flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded border transition ${
+        done
+          ? 'border-emerald-400/70 bg-emerald-500/30 text-emerald-200'
+          : 'border-slate-500 text-transparent hover:border-blue-400 hover:bg-blue-500/20'
+      }`}
+    >
+      <Check size={10} />
+    </button>
+  );
+}
+
+/**
+ * Общее дерево/список спецификации и задач для `TasksPanel` (режим `full`) и
+ * `SpecPicker` (режим `compact`): разметка строк, индикаторы курсора/выбора,
+ * бейджи и пустые состояния. Навигация и действия остаются у потребителей.
+ */
+export function SpecTaskTree({
+  rows,
+  variant,
+  listRef,
+  rowRefs,
+  cursorKey,
+  listFocused,
+  searchOpen,
+  searchQuery,
+  isRowSelected,
+  onRowClick,
+  onRowContextMenu,
+  onTaskToggleStatus,
+  onFocus,
+  onBlur,
+  onKeyDown,
+  listDataProps,
+  ariaLabel,
+  loading = false,
+  loadingMessage = 'Загрузка…',
+  error = null,
+  emptyMessage = null,
+}: SpecTaskTreeProps) {
+  const compact = variant === 'compact';
+  const listActive = listFocused || searchOpen;
+
+  useEffect(() => {
+    if (!cursorKey) return;
+    rowRefs.current.get(cursorKey)?.scrollIntoView({ block: 'nearest' });
+  }, [cursorKey, rows, rowRefs]);
+
+  const registerRow = (key: string, node: HTMLDivElement | null) => {
+    if (node) rowRefs.current.set(key, node);
+    else rowRefs.current.delete(key);
+  };
+
+  return (
+    <div
+      ref={listRef}
+      {...listDataProps}
+      role="tree"
+      aria-label={ariaLabel}
+      aria-multiselectable={compact ? true : undefined}
+      tabIndex={0}
+      onFocus={onFocus}
+      onBlur={onBlur}
+      onKeyDown={onKeyDown}
+      className={`min-h-0 flex-1 overflow-y-auto outline-none ${
+        compact ? 'p-1' : 'p-1.5'
+      } ${listFocused ? 'ring-1 ring-inset ring-blue-500/40' : ''}`}
+    >
+      {loading ? (
+        <div
+          className={`flex items-center px-2 py-3 text-slate-400 ${
+            compact ? 'gap-1.5 text-[11px]' : 'gap-2 text-xs'
+          }`}
+        >
+          <Loader2 size={compact ? 12 : 13} className="animate-spin" />
+          {loadingMessage}
+        </div>
+      ) : error ? (
+        <div
+          className={`px-2 py-3 ${
+            compact ? 'text-[11px] text-red-300' : 'text-xs text-red-300'
+          }`}
+        >
+          {error}
+        </div>
+      ) : rows.length === 0 ? (
+        <div
+          className={`px-2 py-3 leading-relaxed text-slate-400 ${
+            compact ? 'text-[11px]' : 'text-xs'
+          }`}
+        >
+          {emptyMessage}
+        </div>
+      ) : (
+        <div className={`flex flex-col ${compact ? '' : 'gap-0.5'}`}>
+          {rows.map((row) => {
+            const isCursor = row.key === cursorKey;
+            const isSelected = isRowSelected(row);
+            const cursorAttrs = {
+              'data-spec-cursor': isCursor ? 'true' : undefined,
+              'data-tasks-cursor': isCursor ? 'true' : undefined,
+            };
+            const selectedAttrs = {
+              'data-spec-selected': isSelected ? 'true' : undefined,
+              'data-task-selected':
+                row.kind === 'task' && isSelected ? 'true' : undefined,
+            };
+
+            if (row.kind === 'section') {
+              const label = formatSpecDisplayName(row.section.name) || row.section.name;
+              const showCursor = isCursor && listActive;
+              return (
+                <div
+                  key={row.key}
+                  ref={(node) => registerRow(row.key, node)}
+                  role="treeitem"
+                  aria-expanded={row.expanded}
+                  aria-selected={isSelected}
+                  {...cursorAttrs}
+                  {...selectedAttrs}
+                  title={label}
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={(event) => onRowClick(row, event)}
+                  className={
+                    compact
+                      ? `flex cursor-pointer select-none items-center gap-1 rounded px-1.5 py-0.5 text-[11px] transition ${
+                          isSelected
+                            ? 'bg-[#314d82] text-white'
+                            : showCursor
+                              ? 'bg-[#2e436e] text-white'
+                              : 'text-slate-200 hover:bg-white/5'
+                        } ${showCursor ? 'ring-1 ring-inset ring-blue-400/70' : ''}`
+                      : `flex cursor-pointer select-none items-center gap-1.5 rounded px-1.5 py-1 text-[12px] transition ${
+                          isSelected
+                            ? listActive
+                              ? 'bg-[#314d82] text-white'
+                              : 'bg-[#393b40] text-slate-100'
+                            : showCursor
+                              ? 'bg-[#2e436e] text-white ring-1 ring-inset ring-blue-400/70'
+                              : isCursor
+                                ? 'bg-[#393b40] text-slate-100'
+                                : 'text-slate-200 hover:bg-white/5'
+                        }`
+                  }
+                >
+                  {row.expanded ? (
+                    <ChevronDown size={12} className="shrink-0 text-slate-400" />
+                  ) : (
+                    <ChevronRight size={12} className="shrink-0 text-slate-400" />
+                  )}
+                  {row.expanded ? (
+                    <FolderOpen
+                      size={compact ? 12 : 13}
+                      className="shrink-0 text-blue-400"
+                    />
+                  ) : (
+                    <Folder
+                      size={compact ? 12 : 13}
+                      className="shrink-0 text-blue-400"
+                    />
+                  )}
+                  <span
+                    className={`min-w-0 flex-1 truncate font-semibold ${
+                      compact ? 'text-[11px]' : 'text-[12px]'
+                    }`}
+                  >
+                    {label}
+                  </span>
+                  {isSelected && compact && (
+                    <Check size={11} className="shrink-0 text-emerald-300" />
+                  )}
+                  {row.count > 0 && (
+                    <span
+                      className={`shrink-0 rounded bg-white/5 px-1 tabular-nums text-slate-400 ${
+                        compact ? 'text-[9px]' : 'text-[10px]'
+                      }`}
+                    >
+                      {row.count}
+                    </span>
+                  )}
+                </div>
+              );
+            }
+
+            if (row.kind === 'file') {
+              const showCursor = isCursor && listActive;
+              const fileBg = isSelected
+                ? compact
+                  ? 'bg-[#314d82] text-white'
+                  : listActive
+                    ? 'bg-[#314d82] text-white'
+                    : 'bg-[#393b40] text-slate-100'
+                : compact
+                  ? showCursor
+                    ? 'bg-[#2e436e] text-white'
+                    : 'text-slate-300 hover:bg-white/5 hover:text-white'
+                  : showCursor
+                    ? 'bg-[#2e436e] text-white'
+                    : isCursor
+                      ? 'bg-[#393b40] text-slate-100'
+                      : 'text-slate-300 hover:bg-white/5 hover:text-white';
+              return (
+                <div
+                  key={row.key}
+                  ref={(node) => registerRow(row.key, node)}
+                  role="treeitem"
+                  aria-expanded={row.hasChildren ? row.expanded : undefined}
+                  aria-selected={isSelected}
+                  {...cursorAttrs}
+                  {...selectedAttrs}
+                  title={formatSpecPath(row.file.relativePath)}
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={(event) => onRowClick(row, event)}
+                  className={`relative flex cursor-pointer select-none items-center gap-1.5 rounded text-left transition ${fileBg} ${
+                    compact
+                      ? 'ml-3 py-0.5 pl-4 pr-1.5'
+                      : 'py-1 pl-8 pr-2 text-[12px]'
+                  } ${showCursor ? 'ring-1 ring-inset ring-blue-400/70' : ''}`}
+                >
+                  <span
+                    aria-hidden="true"
+                    className={`pointer-events-none absolute top-0 h-full w-px bg-slate-700/70 ${
+                      compact ? 'left-0' : 'left-3'
+                    }`}
+                  />
+                  <span
+                    aria-hidden="true"
+                    className={`pointer-events-none absolute top-1/2 h-px w-3 bg-slate-700/70 ${
+                      compact ? 'left-0' : 'left-3'
+                    }`}
+                  />
+                  {compact ? (
+                    <span className="flex h-3 w-3 shrink-0 items-center justify-center">
+                      {row.hasChildren &&
+                        (row.expanded ? (
+                          <ChevronDown size={10} className="text-slate-400" />
+                        ) : (
+                          <ChevronRight size={10} className="text-slate-400" />
+                        ))}
+                    </span>
+                  ) : (
+                    <span className="flex h-3 w-3 shrink-0 items-center justify-center">
+                      {row.hasChildren &&
+                        (row.expanded ? (
+                          <ChevronDown size={11} className="text-slate-400" />
+                        ) : (
+                          <ChevronRight size={11} className="text-slate-400" />
+                        ))}
+                    </span>
+                  )}
+                  <FileText
+                    size={12}
+                    className={`shrink-0 ${
+                      compact && (isSelected || showCursor)
+                        ? 'text-blue-300'
+                        : 'text-blue-400/80'
+                    }`}
+                  />
+                  {compact ? (
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-[11px] font-medium leading-4">
+                        <HighlightedText text={row.file.title} query={searchQuery} />
+                      </span>
+                      {row.file.description && (
+                        <span className="block truncate text-[10px] leading-4 text-slate-500">
+                          <HighlightedText
+                            text={row.file.description}
+                            query={searchQuery}
+                          />
+                        </span>
+                      )}
+                    </span>
+                  ) : (
+                    <span className="min-w-0 flex-1 truncate font-medium">
+                      <HighlightedText text={row.file.title} query={searchQuery} />
+                    </span>
+                  )}
+                  {isSelected && compact && (
+                    <Check size={11} className="shrink-0 text-emerald-300" />
+                  )}
+                  {row.count > 0 && (
+                    <span
+                      className={`shrink-0 rounded bg-white/5 px-1 tabular-nums text-slate-400 ${
+                        compact ? 'text-[9px]' : 'text-[10px]'
+                      }`}
+                    >
+                      {row.count}
+                    </span>
+                  )}
+                </div>
+              );
+            }
+
+            if (row.kind === 'unbound') {
+              const showCursor = isCursor && listActive;
+              return (
+                <div
+                  key={row.key}
+                  ref={(node) => registerRow(row.key, node)}
+                  role="treeitem"
+                  aria-expanded={row.expanded}
+                  {...cursorAttrs}
+                  data-spec-unbound="true"
+                  title="Без привязки"
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={(event) => onRowClick(row, event)}
+                  className={`mt-1 cursor-pointer select-none ${
+                    compact
+                      ? `flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] transition ${
+                          showCursor
+                            ? 'bg-[#2e436e] text-white ring-1 ring-inset ring-blue-400/70'
+                            : 'text-slate-200 hover:bg-white/5'
+                        }`
+                      : `flex items-center gap-1.5 rounded px-1.5 py-1 text-[12px] transition ${
+                          showCursor
+                            ? 'bg-[#2e436e] text-white ring-1 ring-inset ring-blue-400/70'
+                            : isCursor
+                              ? 'bg-[#393b40] text-slate-100'
+                              : 'text-slate-200 hover:bg-white/5'
+                        }`
+                  }`}
+                >
+                  {row.expanded ? (
+                    <ChevronDown size={12} className="shrink-0 text-slate-400" />
+                  ) : (
+                    <ChevronRight size={12} className="shrink-0 text-slate-400" />
+                  )}
+                  <Inbox
+                    size={compact ? 12 : 13}
+                    className={`shrink-0 ${compact ? '' : 'text-slate-400'}`}
+                  />
+                  <span className="min-w-0 flex-1 truncate font-semibold">
+                    Без привязки
+                  </span>
+                  <span
+                    className={`shrink-0 rounded bg-white/5 px-1 tabular-nums text-slate-400 ${
+                      compact ? 'text-[9px]' : 'text-[10px]'
+                    }`}
+                  >
+                    {row.count}
+                  </span>
+                </div>
+              );
+            }
+
+            // Задача.
+            const done = row.task.status === 'done';
+            const label = row.task.title || row.task.id;
+            const showCursor = isCursor && listActive;
+            const indent = compact
+              ? row.depth === 0
+                ? 8
+                : row.depth === 1
+                  ? 28
+                  : 52
+              : row.depth === 0
+                ? 4
+                : row.depth === 1
+                  ? 32
+                  : 56;
+            const taskBg = compact
+              ? isSelected
+                ? 'bg-[#5b4720] text-white'
+                : showCursor
+                  ? 'bg-[#2e436e] text-white'
+                  : 'text-slate-300 hover:bg-white/5 hover:text-white'
+              : isSelected
+                ? listActive
+                  ? 'bg-[#314d82] text-white'
+                  : 'bg-[#393b40] text-slate-100'
+                : showCursor
+                  ? 'bg-[#2e436e] text-white'
+                  : isCursor
+                    ? 'bg-[#393b40] text-slate-100'
+                    : 'text-slate-300 hover:bg-white/5 hover:text-white';
+            return (
+              <div
+                key={row.key}
+                ref={(node) => registerRow(row.key, node)}
+                role="treeitem"
+                aria-selected={isSelected}
+                {...cursorAttrs}
+                {...selectedAttrs}
+                data-task-row="true"
+                data-task-id={row.task.id}
+                data-spec-task-id={row.task.id}
+                title={`${label}\n${row.task.path}`}
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={(event) => onRowClick(row, event)}
+                onContextMenu={
+                  onRowContextMenu
+                    ? (event) => onRowContextMenu(row, event)
+                    : undefined
+                }
+                style={{ paddingLeft: indent }}
+                className={`relative flex cursor-pointer select-none items-center rounded text-left transition ${
+                  compact ? 'gap-1.5 py-0.5 pr-1.5' : 'gap-1.5 py-1 pr-2 text-[12px]'
+                } ${taskBg} ${
+                  showCursor ? 'ring-1 ring-inset ring-blue-400/70' : ''
+                }`}
+              >
+                {row.depth > 0 && (
+                  <>
+                    <span
+                      aria-hidden="true"
+                      className={`pointer-events-none absolute top-0 h-full w-px bg-slate-700/70 ${
+                        row.depth === 1 ? 'left-3' : 'left-[38px]'
+                      }`}
+                    />
+                    <span
+                      aria-hidden="true"
+                      className={`pointer-events-none absolute top-1/2 h-px w-3 bg-slate-700/70 ${
+                        row.depth === 1 ? 'left-3' : 'left-[38px]'
+                      }`}
+                    />
+                  </>
+                )}
+                {compact ? (
+                  <>
+                    <ListTodo
+                      size={12}
+                      className={`shrink-0 ${
+                        isSelected ? 'text-amber-200' : 'text-amber-400/90'
+                      }`}
+                    />
+                    <span className="min-w-0 flex-1">
+                      <span
+                        className={`block truncate text-[11px] font-medium leading-4 ${
+                          done ? 'text-slate-500 line-through' : ''
+                        }`}
+                      >
+                        <HighlightedText text={label} query={searchQuery} />
+                      </span>
+                      <span className="block truncate text-[9px] leading-3 text-slate-500">
+                        Задача · приоритет {row.task.priority} · {row.task.status}
+                      </span>
+                    </span>
+                    {isSelected && (
+                      <Check size={11} className="shrink-0 text-emerald-300" />
+                    )}
+                  </>
+                ) : (
+                  <>
+                    <TaskCheckbox
+                      status={row.task.status}
+                      onToggle={() => onTaskToggleStatus?.(row.task)}
+                    />
+                    <span
+                      className={`shrink-0 rounded border px-1 text-[10px] font-semibold tabular-nums ${priorityToneClass(
+                        row.task.priority,
+                      )}`}
+                      title={`Приоритет ${row.task.priority} из 10`}
+                    >
+                      {row.task.priority}
+                    </span>
+                    <span
+                      className={`min-w-0 flex-1 truncate ${
+                        done ? 'text-slate-500 line-through' : ''
+                      }`}
+                    >
+                      <HighlightedText text={label} query={searchQuery} />
+                    </span>
+                    {row.task.spec.length > 0 && (
+                      <span
+                        title={`Связана со спецификацией: ${row.task.spec
+                          .map((item) => formatSpecPath(item))
+                          .join(', ')}`}
+                        className="shrink-0 rounded bg-blue-500/10 px-1 text-[10px] tabular-nums text-blue-300"
+                      >
+                        {row.task.spec.length}
+                      </span>
+                    )}
+                  </>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
