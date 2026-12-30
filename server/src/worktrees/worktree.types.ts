@@ -9,11 +9,15 @@ export interface SessionWorktree {
   path: string | null;
   /** Основная ветка, от которой создан worktree и в которую он вмерживается. */
   baseBranch: string | null;
+  /** Коммит основной ветки на момент создания worktree (для определения мержа без гонок). */
+  baseCommit?: string | null;
   /** Задача, чей флаг `worktree` включил режим отдельной ветки. */
   taskId: string | null;
   createdAt: string;
   /** ISO-время успешного вмерживания ветки обратно в основную ветку. */
   mergedAt: string | null;
+  /** ISO-время, когда сверка обнаружила пропажу ветки/worktree без признака мержа. */
+  missingAt?: string | null;
 }
 
 export interface WorktreeCreateInput {
@@ -34,8 +38,18 @@ export interface WorktreeMergeInput {
 export interface WorktreeMergeResult {
   merged: true;
   branch: string;
-  /** HEAD основной ветки после merge (null, если мержить было нечего). */
+  /** HEAD основной ветки после merge (null, если коммит определить не удалось). */
   commitHash: string | null;
   /** Был ли создан авто-коммит изменений worktree перед merge. */
   committedChanges: boolean;
+  /** Ветка уже была вмержена в основную до вызова (мерж не потребовался). */
+  alreadyMerged: boolean;
+}
+
+/** Реальное состояние worktree/ветки в git, полученное сверкой. */
+export interface WorktreeInspection {
+  branchExists: boolean;
+  worktreeExists: boolean;
+  /** Ветка существует и её коммиты уже содержатся в `baseBranch`. */
+  mergedIntoBase: boolean;
 }

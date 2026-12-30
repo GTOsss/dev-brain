@@ -262,6 +262,12 @@ export interface OpencodeFormControls {
 
 export interface OpencodeRunOptions {
   sessionId?: string | null;
+  /** Id AI-сессии приложения (для CLI `dev-brain`). */
+  appSessionId?: string | null;
+  /** Базовый URL API Dev Brain для CLI harness-агента. */
+  cliApiUrl?: string | null;
+  /** Краткоживущий JWT пользователя для CLI harness-агента. */
+  cliToken?: string | null;
   /** Модель выбранного пресета harness (`provider/model`). */
   model?: string | null;
   /** Безопасный режим: каждое действие harness требует подтверждения пользователя. */

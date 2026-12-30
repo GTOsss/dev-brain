@@ -1,4 +1,5 @@
 import { Logger, OnModuleInit } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import {
   ConnectedSocket,
   MessageBody,
@@ -240,6 +241,7 @@ export class SessionsGateway implements OnGatewayConnection, OnModuleInit {
 
   constructor(
     private readonly jwt: JwtService,
+    private readonly config: ConfigService,
     private readonly sessions: SessionsService,
     private readonly harnessRuns: HarnessRunnerService,
     private readonly opencode: OpencodeService,
@@ -674,13 +676,17 @@ export class SessionsGateway implements OnGatewayConnection, OnModuleInit {
         // `worktree: true`, сессия выполняется в своём git-worktree; дальше
         // все прогоны сессии идут в том же каталоге до вмерживания ветки.
         let runProjectPath = project.path;
-        if (session.worktree && !session.worktree.mergedAt) {
-          if (!session.worktree.path || !existsSync(session.worktree.path)) {
+        const activeWorktree =
+          session.worktree && !session.worktree.mergedAt && !session.worktree.missingAt
+            ? session.worktree
+            : null;
+        if (activeWorktree) {
+          if (!activeWorktree.path || !existsSync(activeWorktree.path)) {
             throw new Error(
-              `Каталог worktree сессии не найден: ${session.worktree.path ?? '—'}`,
+              `Каталог worktree сессии не найден: ${activeWorktree.path ?? '—'}`,
             );
           }
-          runProjectPath = session.worktree.path;
+          runProjectPath = activeWorktree.path;
         } else if (!session.worktree && origin) {
           const worktreeTask = await this.findWorktreeTask(
             user.id,
@@ -730,6 +736,13 @@ export class SessionsGateway implements OnGatewayConnection, OnModuleInit {
 
         const preset = this.harnessPresets.findPreset(session.harnessPresetId) ?? null;
         const model = await this.harnessPresets.resolveModel(preset);
+        const apiPort = this.config.get<string>('API_PORT') || '3001';
+        const cliApiUrl =
+          this.config.get<string>('DEV_BRAIN_API_URL') || `http://127.0.0.1:${apiPort}`;
+        const cliToken = this.jwt.sign(
+          { sub: user.id, username: user.username, role: user.role },
+          { expiresIn: '12h' },
+        );
         const job = await this.harnessRuns.startRun({
           runId: runRef.runId,
           sessionId,
@@ -739,6 +752,8 @@ export class SessionsGateway implements OnGatewayConnection, OnModuleInit {
           opencodeSessionId: session.opencodeSessionId,
           model: model ?? null,
           safeMode: session.safeMode === true,
+          cliToken,
+          cliApiUrl,
         });
         await this.consumeRun(job, live);
       } catch (error) {

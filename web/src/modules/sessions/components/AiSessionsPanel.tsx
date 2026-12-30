@@ -543,7 +543,11 @@ export function AiSessionsPanel() {
                       {presentation.worktree && (
                         <span
                           data-session-worktree={
-                            presentation.worktreeActive ? 'active' : 'merged'
+                            presentation.worktreeActive
+                              ? 'active'
+                              : presentation.worktreeMissing
+                                ? 'missing'
+                                : 'merged'
                           }
                           title={`Отдельная ветка: ${presentation.worktree.branch}${
                             presentation.worktree.baseBranch
@@ -552,12 +556,16 @@ export function AiSessionsPanel() {
                           }${
                             presentation.worktreeActive
                               ? ' — не вмержена обратно в основную ветку'
-                              : ' — вмержена обратно'
+                              : presentation.worktreeMissing
+                                ? ' — ветка/worktree не найдены (возможно, удалены вручную)'
+                                : ' — вмержена обратно'
                           }`}
                           className={`inline-flex min-w-0 items-center gap-1 text-[10px] leading-tight ${
                             presentation.worktreeActive
                               ? 'text-violet-300'
-                              : 'text-slate-500'
+                              : presentation.worktreeMissing
+                                ? 'text-rose-300'
+                                : 'text-slate-500'
                           }`}
                         >
                           <GitBranch size={10} className="shrink-0" />
@@ -565,7 +573,11 @@ export function AiSessionsPanel() {
                             {presentation.worktree.branch}
                           </span>
                           <span className="shrink-0">
-                            {presentation.worktreeActive ? '· не вмержена' : '· вмержена'}
+                            {presentation.worktreeActive
+                              ? '· не вмержена'
+                              : presentation.worktreeMissing
+                                ? '· ветка потеряна'
+                                : '· вмержена'}
                           </span>
                         </span>
                       )}

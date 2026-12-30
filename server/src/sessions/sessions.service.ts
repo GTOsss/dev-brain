@@ -1,5 +1,6 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
+import * as path from 'path';
 import { In, Repository } from 'typeorm';
 import type { QueryDeepPartialEntity } from 'typeorm/query-builder/QueryPartialEntity';
 import { Session } from '../entities/session.entity';
@@ -85,7 +86,12 @@ export class SessionsService {
     await this.sessions.update({ id: sessionId }, { worktree });
   }
 
-  /** Вмерживает сессионную ветку worktree в основную ветку и помечает сессию. */
+  /**
+   * Вмерживает сессионную ветку worktree в основную ветку и помечает сессию.
+   * Идемпотентно: для уже вмерженной ветки возвращает успешный результат без
+   * повторного мержа. Сначала фиксирует факт мержа в БД, затем best-effort
+   * удаляет worktree и ветку.
+   */
   async mergeWorktree(
     ownerId: string,
     sessionId: string,
@@ -96,7 +102,16 @@ export class SessionsService {
       throw new BadRequestException('У сессии нет отдельной ветки (worktree)');
     }
     if (worktree.mergedAt) {
-      throw new BadRequestException('Ветка сессии уже вмержена');
+      return {
+        session,
+        merge: {
+          merged: true,
+          branch: worktree.branch,
+          commitHash: null,
+          committedChanges: false,
+          alreadyMerged: true,
+        },
+      };
     }
     const activeRun = await this.findActiveRunBySession(sessionId);
     if (activeRun) {
@@ -118,9 +133,145 @@ export class SessionsService {
       ...worktree,
       path: null,
       mergedAt: new Date().toISOString(),
+      missingAt: null,
     };
     const saved = await this.sessions.save(session);
+    await this.worktrees.cleanup(project.path, worktree).catch(() => undefined);
     return { session: saved, merge };
+  }
+
+  /**
+   * Мержит worktree по явному sessionId, имени ветки или текущему каталогу
+   * (CLI harness-агента). Если каталог внутри worktree — сессия находится по
+   * префиксу пути; ветка позволяет указать worktree из основного проекта.
+   */
+  async mergeWorktreeByLocation(
+    ownerId: string,
+    input: { sessionId?: string; cwd?: string; branch?: string },
+  ): Promise<{ session: Session; merge: WorktreeMergeResult }> {
+    const sessionId = input.sessionId?.trim();
+    if (sessionId) {
+      const session = await this.findOwned(ownerId, sessionId);
+      if (!session.worktree) {
+        throw new BadRequestException('У сессии нет отдельной ветки (worktree)');
+      }
+      return this.mergeWorktree(ownerId, session.id);
+    }
+
+    const branch = input.branch?.trim();
+    const cwd = input.cwd?.trim();
+    if (!branch && !cwd) {
+      throw new BadRequestException(
+        'Укажите сессию, ветку worktree или рабочий каталог worktree',
+      );
+    }
+
+    const sessions = await this.sessions.find({ where: { ownerId } });
+    let match: Session | null = null;
+
+    if (branch) {
+      const matches = sessions.filter((session) => session.worktree?.branch === branch);
+      if (matches.length === 0) {
+        throw new BadRequestException(`Сессия с веткой worktree не найдена: ${branch}`);
+      }
+      match = matches.find((session) => !session.worktree?.mergedAt) ?? matches[0];
+    } else if (cwd) {
+      const resolvedCwd = path.resolve(cwd);
+      const candidates = sessions.filter((session) => {
+        const worktree = session.worktree;
+        if (!worktree?.path || worktree.mergedAt) return false;
+        const worktreePath = path.resolve(worktree.path);
+        return (
+          resolvedCwd === worktreePath ||
+          resolvedCwd.startsWith(`${worktreePath}${path.sep}`)
+        );
+      });
+      if (candidates.length === 0) {
+        throw new BadRequestException(
+          'Текущий каталог не является worktree-каталогом активной сессии',
+        );
+      }
+      candidates.sort(
+        (a, b) =>
+          path.resolve(b.worktree?.path ?? '').length -
+          path.resolve(a.worktree?.path ?? '').length,
+      );
+      match = candidates[0];
+    }
+
+    if (!match) {
+      throw new BadRequestException('Worktree-сессия не найдена');
+    }
+    return this.mergeWorktree(ownerId, match.id);
+  }
+
+  /**
+   * Сверяет активные worktree из списка сессий с реальным состоянием git:
+   * помечает вмержённые (ветка уже в основной) и потерянные (ветки нет).
+   * Возвращает изменённые сессии, чтобы контроллер разослал `session:updated`.
+   */
+  async reconcileWorktrees(sessions: Session[]): Promise<Session[]> {
+    const active = sessions.filter(
+      (session) =>
+        session.worktree && !session.worktree.mergedAt && !session.worktree.missingAt,
+    );
+    if (active.length === 0) return [];
+
+    const projectPaths = new Map<string, string | null>();
+    const changed: Session[] = [];
+    for (const session of active) {
+      const worktree = session.worktree;
+      if (!worktree) continue;
+      let projectPath = projectPaths.get(session.projectId);
+      if (projectPath === undefined) {
+        const project = await this.projects
+          .findOne({ where: { id: session.projectId } })
+          .catch(() => null);
+        projectPath = project?.path ?? null;
+        projectPaths.set(session.projectId, projectPath);
+      }
+      if (!projectPath) continue;
+
+      let inspection;
+      try {
+        inspection = await this.worktrees.inspect(worktree, projectPath);
+      } catch {
+        continue;
+      }
+
+      let next: SessionWorktree | null = null;
+      if (inspection.mergedIntoBase) {
+        // Не трогаем активный прогон: очистка удалила бы каталог под работающим
+        // harness. Сверка повторится после завершения прогона.
+        const activeRun = await this.findActiveRunBySession(session.id).catch(() => null);
+        if (activeRun) continue;
+        next = {
+          ...worktree,
+          path: null,
+          mergedAt: new Date().toISOString(),
+          missingAt: null,
+        };
+      } else if (!inspection.branchExists) {
+        next = {
+          ...worktree,
+          path: null,
+          missingAt: new Date().toISOString(),
+        };
+      }
+      if (!next) continue;
+
+      try {
+        await this.sessions.update({ id: session.id }, { worktree: next });
+        session.worktree = next;
+        changed.push(session);
+        if (next.mergedAt) {
+          await this.worktrees.cleanup(projectPath, worktree).catch(() => undefined);
+        }
+      } catch {
+        // Сверка не должна ломать список сессий — оставляем запись как была.
+      }
+    }
+    return changed;
   }
 
   async findOwned(ownerId: string, id: string) {

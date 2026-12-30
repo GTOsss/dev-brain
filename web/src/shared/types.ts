@@ -204,15 +204,19 @@ export interface SessionOrigin {
 export interface SessionWorktree {
   /** Имя отдельной ветки сессии. */
   branch: string;
-  /** Рабочий каталог проекта внутри worktree (null после вмерживания). */
+  /** Рабочий каталог проекта внутри worktree (null после вмерживания/потери). */
   path: string | null;
   /** Основная ветка, от которой создан worktree. */
   baseBranch: string | null;
+  /** Коммит основной ветки на момент создания worktree. */
+  baseCommit?: string | null;
   /** Задача, чей флаг `worktree` включил отдельную ветку. */
   taskId: string | null;
   createdAt: string;
   /** ISO-время успешного вмерживания ветки обратно (null — ещё не вмержена). */
   mergedAt: string | null;
+  /** ISO-время, когда сверка не нашла ветку/worktree без признака мержа. */
+  missingAt?: string | null;
 }
 
 export interface SessionWorktreeMergeResult {
@@ -220,6 +224,8 @@ export interface SessionWorktreeMergeResult {
   branch: string;
   commitHash: string | null;
   committedChanges: boolean;
+  /** Ветка уже была вмержена до вызова. */
+  alreadyMerged: boolean;
 }
 
 export interface Session {

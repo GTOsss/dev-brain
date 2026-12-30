@@ -170,6 +170,7 @@
 | `GET /sessions/:id/messages` | История сообщений |
 | `POST /sessions/:id/messages/:messageId/actions/:actionId/comment` | Комментарий к действию (см. 8-3) |
 | `POST /sessions/:id/worktree/merge` | Вмержить сессионную ветку worktree в основную (см. 8-7) |
+| `POST /worktrees/merge` | Тот же мерж для CLI harness-агента (`dev-brain worktree merge`): выбор сессии по `sessionId`/`branch`/`cwd` (см. 8-7) |
 
 ### Socket.IO (`auth.token` — JWT; комната `session:<uuid>`)
 

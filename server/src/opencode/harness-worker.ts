@@ -218,6 +218,9 @@ const main = async () => {
   try {
     result = await opencode.run(parsed.projectPath, parsed.prompt, {
       sessionId: parsed.opencodeSessionId ?? null,
+      appSessionId: parsed.sessionId ?? null,
+      cliApiUrl: process.env.DEV_BRAIN_API_URL ?? null,
+      cliToken: process.env.DEV_BRAIN_TOKEN ?? null,
       model: parsed.model ?? null,
       safeMode: parsed.safeMode === true,
       onEvent: (event) => writeEvent(event),

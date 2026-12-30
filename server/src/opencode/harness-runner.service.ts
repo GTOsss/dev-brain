@@ -89,6 +89,10 @@ export class HarnessRunnerService {
     opencodeSessionId: string | null;
     model: string | null;
     safeMode?: boolean;
+    /** JWT пользователя для CLI `dev-brain` внутри harness-агента. */
+    cliToken?: string | null;
+    /** Базовый URL API для CLI `dev-brain`. */
+    cliApiUrl?: string | null;
   }): Promise<HarnessJob> {
     const dir = this.runDir(input.sessionId);
     // Не удаляем молча незавершённый/предыдущий прогон: сохраняем его след в архиве.
@@ -120,7 +124,11 @@ export class HarnessRunnerService {
         detached: true,
         stdio: 'ignore',
         windowsHide: true,
-        env: process.env,
+        env: {
+          ...process.env,
+          ...(input.cliToken ? { DEV_BRAIN_TOKEN: input.cliToken } : {}),
+          ...(input.cliApiUrl ? { DEV_BRAIN_API_URL: input.cliApiUrl } : {}),
+        },
       });
       child.unref();
     } catch (error) {

@@ -398,6 +398,31 @@ export class OpencodeService {
   }
 
   /**
+   * Кладёт в `<DATA_DIR>/opencode/bin` обёртки `dev-brain`/`dev-brain.cmd`,
+   * вызывающие скомпилированный CLI (`worktrees/dev-brain-cli.js`). Каталог
+   * добавляется в PATH процесса OpenCode, чтобы harness мог вызывать
+   * `dev-brain worktree merge` без ручных путей к скрипту.
+   */
+  private async ensureCliShim(): Promise<string> {
+    const binDir = path.join(this.serviceDir, 'bin');
+    const cliPath = path.join(__dirname, '..', 'worktrees', 'dev-brain-cli.js');
+    const nodePath = process.execPath;
+    await fs.mkdir(binDir, { recursive: true });
+    const cmd = `@echo off\r\n"${nodePath}" "${cliPath}" %*\r\n`;
+    const shNodePath = nodePath.replace(/\\/g, '/');
+    const shCliPath = cliPath.replace(/\\/g, '/');
+    const sh = `#!/bin/sh\nexec "${shNodePath}" "${shCliPath}" "$@"\n`;
+    await Promise.all([
+      fs.writeFile(path.join(binDir, 'dev-brain.cmd'), cmd, 'utf8'),
+      fs.writeFile(path.join(binDir, 'dev-brain'), sh, 'utf8'),
+    ]);
+    if (process.platform !== 'win32') {
+      await fs.chmod(path.join(binDir, 'dev-brain'), 0o755).catch(() => undefined);
+    }
+    return binDir;
+  }
+
+  /**
    * Готовит изолированное окружение OpenCode: конфиг с провайдерами пресетов
    * и отдельные TMP/XDG-директории, не засоряющие проект пользователя.
    */
@@ -429,6 +454,7 @@ export class OpencodeService {
     );
 
     const tmp = path.join(this.tempDir, 'tmp');
+    const cliBinDir = await this.ensureCliShim();
     const env: NodeJS.ProcessEnv = {
       ...process.env,
       OPENCODE_WORKDIR: projectPath,
@@ -443,6 +469,12 @@ export class OpencodeService {
       APPDATA: path.join(this.tempDir, 'appdata'),
       LOCALAPPDATA: path.join(this.tempDir, 'localappdata'),
     };
+    const pathKey =
+      Object.keys(env).find((key) => key.toLowerCase() === 'path') ?? 'PATH';
+    const currentPath = env[pathKey] ?? '';
+    env[pathKey] = currentPath
+      ? `${cliBinDir}${path.delimiter}${currentPath}`
+      : cliBinDir;
     return { configPath, env };
   }
 
@@ -1525,6 +1557,9 @@ export class OpencodeService {
       );
     }
     const env = prepared.env;
+    if (options.cliApiUrl) env.DEV_BRAIN_API_URL = options.cliApiUrl;
+    if (options.cliToken) env.DEV_BRAIN_TOKEN = options.cliToken;
+    if (options.appSessionId) env.DEV_BRAIN_SESSION_ID = options.appSessionId;
 
     if (model.startsWith('opencode-go/') || model.startsWith('opencode/')) {
       await this.ensureGlobalAuth(env, cwd);

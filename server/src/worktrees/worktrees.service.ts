@@ -1,11 +1,12 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
 import { execFile } from 'child_process';
-import { promises as fs } from 'fs';
+import { existsSync, promises as fs } from 'fs';
 import * as path from 'path';
 import { HarnessPresetsService } from '../harness/harness-presets.service';
 import type {
   SessionWorktree,
   WorktreeCreateInput,
+  WorktreeInspection,
   WorktreeMergeInput,
   WorktreeMergeResult,
 } from './worktree.types';
@@ -131,8 +132,11 @@ export class WorktreesService {
         'Нельзя создать отдельную ветку: текущая ветка репозитория не определена',
       );
     }
+    let baseCommit: string | null = null;
     try {
-      await execGit(['rev-parse', '--verify', '--quiet', 'HEAD'], projectPath);
+      baseCommit =
+        (await execGit(['rev-parse', '--verify', '--quiet', 'HEAD'], projectPath)).trim() ||
+        null;
     } catch {
       throw new BadRequestException(
         'Нельзя создать отдельную ветку: в репозитории ещё нет ни одного коммита',
@@ -178,46 +182,105 @@ export class WorktreesService {
       branch,
       path: workPath,
       baseBranch,
+      baseCommit,
       taskId: input.taskId,
       createdAt: new Date().toISOString(),
       mergedAt: null,
+      missingAt: null,
     };
   }
 
+  private async refExists(ref: string, cwd: string): Promise<boolean> {
+    return execGit(['rev-parse', '--verify', '--quiet', ref], cwd)
+      .then(() => true)
+      .catch(() => false);
+  }
+
+  private async revParse(ref: string, cwd: string): Promise<string | null> {
+    try {
+      return (await execGit(['rev-parse', ref], cwd)).trim() || null;
+    } catch {
+      return null;
+    }
+  }
+
+  private async countCommitsNotIn(ref: string, baseRef: string, cwd: string): Promise<number> {
+    const output = await execGit(['rev-list', '--count', ref, `^${baseRef}`], cwd);
+    return Number(output.trim());
+  }
+
   /**
-   * Коммитит незакоммиченные изменения worktree (если есть), мержит ветку в
-   * текущую основную ветку проекта и убирает worktree/ветку. При конфликте
-   * merge откатывается (`merge --abort`), worktree и ветка сохраняются.
+   * Сверяет запись о worktree с реальным состоянием git: существует ли ветка,
+   * есть ли каталог worktree и не влиты ли коммиты ветки в основную ветку.
+   * Только что созданный worktree без коммитов вмержённым не считается — для
+   * этого сравниваем HEAD ветки с сохранённым `baseCommit`.
+   */
+  async inspect(worktree: SessionWorktree, projectPath: string): Promise<WorktreeInspection> {
+    const root = path.resolve(projectPath);
+    const branchRef = `refs/heads/${worktree.branch}`;
+    const branchExists = await this.refExists(branchRef, root);
+    const worktreeExists = worktree.path ? existsSync(worktree.path) : false;
+    let mergedIntoBase = false;
+
+    if (branchExists) {
+      const baseRef = worktree.baseBranch ? `refs/heads/${worktree.baseBranch}` : 'HEAD';
+      const baseExists = worktree.baseBranch
+        ? await this.refExists(baseRef, root)
+        : true;
+      if (baseExists) {
+        const branchCommit = await this.revParse(branchRef, root);
+        const baseCommit = await this.revParse(baseRef, root);
+        if (branchCommit && baseCommit && branchCommit !== baseCommit) {
+          try {
+            const pending = await this.countCommitsNotIn(branchRef, baseRef, root);
+            if (pending === 0) {
+              if (worktree.baseCommit) {
+                mergedIntoBase = branchCommit !== worktree.baseCommit;
+              } else {
+                // Старые записи без baseCommit: если ветка уже стала предком
+                // основной — считаем вмержённой (свежий worktree без коммитов
+                // обычно совпадает с baseBranch и отсекается проверкой выше).
+                mergedIntoBase = true;
+              }
+            }
+          } catch {
+            mergedIntoBase = false;
+          }
+        }
+      }
+    }
+
+    return { branchExists, worktreeExists, mergedIntoBase };
+  }
+
+  private async clearSquashMessage(projectPath: string): Promise<void> {
+    try {
+      const gitPath = await execGit(['rev-parse', '--git-path', 'SQUASH_MSG'], projectPath);
+      const target = path.resolve(projectPath, gitPath.trim());
+      await fs.rm(target, { force: true }).catch(() => undefined);
+    } catch {
+      // ignore
+    }
+  }
+
+  /**
+   * Коммитит незакоммиченные изменения worktree (если есть) и вливает ветку в
+   * основную ветку одним squash-коммитом (плоская история, один коммит на
+   * сессию). Сам по себе не удаляет worktree/ветку — очистка вынесена в
+   * `cleanup`, чтобы вызывающий сервис успел зафиксировать факт мержа в БД до
+   * разрушительных операций. Идемпотентен: если ветка уже содержится в
+   * основной, возвращает `alreadyMerged: true`. При конфликте или ошибке
+   * squash откатывается (основная папка должна быть без незакоммиченных
+   * отслеживаемых изменений), worktree и ветка сохраняются.
    */
   async merge(input: WorktreeMergeInput): Promise<WorktreeMergeResult> {
     const worktree = input.worktree;
     const projectPath = path.resolve(input.projectPath);
     const branch = worktree.branch;
+    const branchRef = `refs/heads/${branch}`;
 
-    const branchExists = await execGit(
-      ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`],
-      projectPath,
-    )
-      .then(() => true)
-      .catch(() => false);
-    if (!branchExists) {
+    if (!(await this.refExists(branchRef, projectPath))) {
       throw new BadRequestException(`Ветка worktree не найдена: ${branch}`);
-    }
-
-    let currentBranch: string;
-    try {
-      currentBranch = (
-        await execGit(['symbolic-ref', '--quiet', '--short', 'HEAD'], projectPath)
-      ).trim();
-    } catch {
-      throw new BadRequestException(
-        'Основной проект находится в detached HEAD — переключитесь на основную ветку',
-      );
-    }
-    if (worktree.baseBranch && currentBranch !== worktree.baseBranch) {
-      throw new BadRequestException(
-        `В основной папке открыта ветка «${currentBranch}», а worktree создан от «${worktree.baseBranch}». Переключитесь на «${worktree.baseBranch}» и повторите вмерживание`,
-      );
     }
 
     let worktreeRoot: string | null = null;
@@ -247,46 +310,125 @@ export class WorktreesService {
       }
     }
 
-    const hasNewCommits = await execGit(['rev-list', '--count', `${branch} ^HEAD`], projectPath)
-      .then((output) => Number(output.trim()) > 0)
-      .catch(() => true);
-
-    let commitHash: string | null = null;
-    if (hasNewCommits) {
-      try {
-        commitHash =
-          (await execGit(['rev-parse', branch], projectPath)).trim() || null;
-        await execGit(
-          ['-c', 'core.editor=true', 'merge', '--no-edit', branch],
-          projectPath,
-          MERGE_TIMEOUT_MS,
-        );
-        commitHash = (await execGit(['rev-parse', 'HEAD'], projectPath)).trim() || commitHash;
-      } catch (error) {
-        await execGit(['merge', '--abort'], projectPath).catch(() => undefined);
+    let compareRef = 'HEAD';
+    if (worktree.baseBranch) {
+      compareRef = `refs/heads/${worktree.baseBranch}`;
+      if (!(await this.refExists(compareRef, projectPath))) {
         throw new BadRequestException(
-          `Не удалось вмержить ветку ${branch}: ${describeGitError(error)}`,
+          `Основная ветка «${worktree.baseBranch}» не найдена в репозитории`,
         );
       }
     }
 
-    // Очистка: удаляем worktree и слитую ветку. Ошибки очистки не отменяют merge.
+    const pending = await this.countCommitsNotIn(branchRef, compareRef, projectPath).catch(
+      () => 1,
+    );
+    let commitHash: string | null = null;
+    if (pending === 0) {
+      commitHash = await this.revParse(compareRef, projectPath);
+      return {
+        merged: true,
+        branch,
+        commitHash,
+        committedChanges,
+        alreadyMerged: true,
+      };
+    }
+
+    if (worktree.baseBranch) {
+      let currentBranch: string;
+      try {
+        currentBranch = (
+          await execGit(['symbolic-ref', '--quiet', '--short', 'HEAD'], projectPath)
+        ).trim();
+      } catch {
+        throw new BadRequestException(
+          'Основной проект находится в detached HEAD — переключитесь на основную ветку',
+        );
+      }
+      if (currentBranch !== worktree.baseBranch) {
+        throw new BadRequestException(
+          `В основной папке открыта ветка «${currentBranch}», а worktree создан от «${worktree.baseBranch}». Переключитесь на «${worktree.baseBranch}» и повторите вмерживание`,
+        );
+      }
+    }
+
+    const baseStatus = await execGit(
+      ['status', '--porcelain', '--untracked-files=no'],
+      projectPath,
+    );
+    if (baseStatus.trim()) {
+      throw new BadRequestException(
+        'Перед squash-мержем закоммитьте или уберите незакоммиченные изменения в основной папке',
+      );
+    }
+
+    try {
+      commitHash = await this.revParse('HEAD', projectPath);
+      await execGit(
+        ['-c', 'core.editor=true', 'merge', '--squash', branch],
+        projectPath,
+        MERGE_TIMEOUT_MS,
+      );
+      const hasStagedChanges = await execGit(
+        ['diff', '--cached', '--quiet'],
+        projectPath,
+      )
+        .then(() => false)
+        .catch(() => true);
+      if (!hasStagedChanges) {
+        await this.clearSquashMessage(projectPath);
+        return { merged: true, branch, commitHash, committedChanges, alreadyMerged: true };
+      }
+      await execGit(['commit', '-m', input.commitMessage], projectPath, MERGE_TIMEOUT_MS);
+      await this.clearSquashMessage(projectPath);
+      commitHash = (await this.revParse('HEAD', projectPath)) ?? commitHash;
+    } catch (error) {
+      // Основная папка перед squash была без отслеживаемых изменений, поэтому
+      // безопасно вернуть её к HEAD и убрать следы незавершённого squash.
+      await execGit(['reset', '--hard', 'HEAD'], projectPath).catch(() => undefined);
+      await this.clearSquashMessage(projectPath);
+      throw new BadRequestException(
+        `Не удалось вмержить ветку ${branch}: ${describeGitError(error)}`,
+      );
+    }
+
+    return { merged: true, branch, commitHash, committedChanges, alreadyMerged: false };
+  }
+
+  /**
+   * Удаляет worktree и ветку после успешного мержа. Best-effort: ошибки
+   * очистки не отменяют уже зафиксированный результат.
+   */
+  async cleanup(projectPath: string, worktree: SessionWorktree): Promise<void> {
+    const root = path.resolve(projectPath);
+    let worktreeRoot: string | null = null;
+    if (worktree.path) {
+      try {
+        worktreeRoot = (
+          await execGit(['rev-parse', '--show-toplevel'], worktree.path)
+        ).trim();
+      } catch {
+        worktreeRoot = null;
+      }
+    }
+
     if (worktreeRoot) {
       const removed = await execGit(
         ['worktree', 'remove', '--force', worktreeRoot],
-        projectPath,
+        root,
       )
         .then(() => true)
         .catch(() => false);
       if (!removed) {
         await fs.rm(worktreeRoot, { recursive: true, force: true }).catch(() => undefined);
-        await execGit(['worktree', 'prune'], projectPath).catch(() => undefined);
+        await execGit(['worktree', 'prune'], root).catch(() => undefined);
       }
     } else {
-      await execGit(['worktree', 'prune'], projectPath).catch(() => undefined);
+      await execGit(['worktree', 'prune'], root).catch(() => undefined);
     }
-    await execGit(['branch', '-D', branch], projectPath).catch(() => undefined);
-
-    return { merged: true, branch, commitHash, committedChanges };
+    if (!worktree.baseBranch || worktree.branch !== worktree.baseBranch) {
+      await execGit(['branch', '-D', worktree.branch], root).catch(() => undefined);
+    }
   }
 }

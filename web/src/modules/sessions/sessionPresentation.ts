@@ -30,6 +30,8 @@ export interface SessionPresentation {
   worktreeActive: boolean;
   /** Отдельная ветка уже вмержена обратно в основную. */
   worktreeMerged: boolean;
+  /** Ветка/worktree пропали без признака мержа (сверка с git). */
+  worktreeMissing: boolean;
 }
 
 const DOT_TEXT: SessionDot = {
@@ -56,6 +58,11 @@ const DOT_WORKTREE: SessionDot = {
   kind: 'worktree',
   colorClass: 'bg-violet-400',
   label: 'Отдельная ветка (не вмержена)',
+};
+const DOT_WORKTREE_MISSING: SessionDot = {
+  kind: 'worktree',
+  colorClass: 'bg-rose-400',
+  label: 'Отдельная ветка (ветка потеряна)',
 };
 
 function uniqueChips(chips: SpecPathChip[]): SpecPathChip[] {
@@ -122,14 +129,16 @@ export function describeSession(session: Session): SessionPresentation {
   const hasTask = taskChips.length > 0;
   const hasSpec = specChips.length > 0;
   const worktree = session.worktree ?? null;
-  const worktreeActive = Boolean(worktree && !worktree.mergedAt);
   const worktreeMerged = Boolean(worktree?.mergedAt);
+  const worktreeMissing = Boolean(worktree && !worktreeMerged && worktree.missingAt);
+  const worktreeActive = Boolean(worktree && !worktreeMerged && !worktreeMissing);
   const dots: SessionDot[] = [];
   if (hasText || (!hasTask && !hasSpec)) dots.push(DOT_TEXT);
   if (hasTask) dots.push(DOT_TASK);
   if (hasSpec) dots.push(DOT_SPEC);
   if (session.safeMode) dots.push(DOT_SAFE);
   if (worktreeActive) dots.push(DOT_WORKTREE);
+  else if (worktreeMissing) dots.push(DOT_WORKTREE_MISSING);
 
   return {
     title,
@@ -142,5 +151,6 @@ export function describeSession(session: Session): SessionPresentation {
     worktree,
     worktreeActive,
     worktreeMerged,
+    worktreeMissing,
   };
 }

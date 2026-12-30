@@ -467,7 +467,9 @@ export function WorkspacePage() {
         </div>
 
         <div className="flex shrink-0 flex-wrap items-center justify-end gap-1.5">
-          {activeSession.worktree && !activeSession.worktree.mergedAt && (
+          {activeSession.worktree &&
+            !activeSession.worktree.mergedAt &&
+            !activeSession.worktree.missingAt && (
             <button
               type="button"
               disabled={pending || mergingWorktree}
@@ -515,6 +517,20 @@ export function WorkspacePage() {
               <span className="whitespace-nowrap">· вмержена</span>
             </span>
           )}
+          {activeSession.worktree &&
+            !activeSession.worktree.mergedAt &&
+            activeSession.worktree.missingAt && (
+              <span
+                title={`Ветка ${activeSession.worktree.branch} или её worktree не найдены: возможно, удалены вручную. Вмерживание недоступно.`}
+                className="flex shrink-0 items-center gap-1 rounded-md border border-rose-500/50 bg-rose-600/15 px-2 py-1 text-xs text-rose-200"
+              >
+                <GitBranch size={12} />
+                <span className="max-w-[160px] truncate font-mono">
+                  {activeSession.worktree.branch}
+                </span>
+                <span className="whitespace-nowrap">· ветка потеряна</span>
+              </span>
+            )}
 
           <ContextUsageBadge usage={contextUsage} />
 

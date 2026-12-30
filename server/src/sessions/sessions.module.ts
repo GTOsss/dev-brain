@@ -11,6 +11,7 @@ import { OpencodeModule } from '../opencode/opencode.module';
 import { ActionCommentsModule } from '../action-comments/action-comments.module';
 import { TasksModule } from '../tasks/tasks.module';
 import { WorktreesModule } from '../worktrees/worktrees.module';
+import { WorktreesController } from '../worktrees/worktrees.controller';
 import { SessionsController } from './sessions.controller';
 import { SessionsService } from './sessions.service';
 import { SessionsGateway } from './sessions.gateway';
@@ -25,7 +26,7 @@ import { SessionsGateway } from './sessions.gateway';
     TasksModule,
     WorktreesModule,
   ],
-  controllers: [SessionsController],
+  controllers: [SessionsController, WorktreesController],
   providers: [SessionsService, SessionsGateway],
   exports: [SessionsService, TypeOrmModule],
 })

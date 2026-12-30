@@ -124,10 +124,16 @@ export function SessionPreview({ session, presentation, anchorRect }: SessionPre
                 className={`shrink-0 rounded border px-1.5 py-0.5 text-[10px] ${
                   presentation.worktreeActive
                     ? 'border-violet-500/50 bg-violet-600/20 text-violet-200'
-                    : 'border-slate-700 bg-white/5 text-slate-400'
+                    : presentation.worktreeMissing
+                      ? 'border-rose-500/50 bg-rose-600/20 text-rose-200'
+                      : 'border-slate-700 bg-white/5 text-slate-400'
                 }`}
               >
-                {presentation.worktreeActive ? 'не вмержена' : 'вмержена'}
+                {presentation.worktreeActive
+                  ? 'не вмержена'
+                  : presentation.worktreeMissing
+                    ? 'ветка потеряна'
+                    : 'вмержена'}
               </span>
             </div>
             <div className="text-[11px] leading-snug text-slate-500">

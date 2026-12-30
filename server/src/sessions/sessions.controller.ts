@@ -43,8 +43,13 @@ export class SessionsController {
   ) {}
 
   @Get()
-  findAll(@CurrentUser() user: JwtUser, @Query('projectId') projectId?: string) {
-    return this.sessions.findAll(user.id, projectId);
+  async findAll(@CurrentUser() user: JwtUser, @Query('projectId') projectId?: string) {
+    const sessions = await this.sessions.findAll(user.id, projectId);
+    const changed = await this.sessions.reconcileWorktrees(sessions);
+    for (const session of changed) {
+      this.gateway.notifySessionWorktree(user.id, session.id, session.worktree);
+    }
+    return sessions;
   }
 
   @Post()
