@@ -10,4 +10,5 @@ coverage/
 data/opencode/
 data/cache/
 data/language-packs/
+data/worktrees/
 /temp
