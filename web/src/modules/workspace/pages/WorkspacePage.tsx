@@ -24,20 +24,31 @@ import { SessionMessageList } from '@/modules/sessions/components/SessionMessage
 import { SessionPermissionPanel } from '@/modules/sessions/components/SessionPermissionPanel';
 import { CommitMainView } from '@/modules/git';
 import { useWorkspaceStore } from '@/modules/workspace/store';
+import {
+  getSessionToolbarShortcut,
+  SESSION_ALWAYS_OPEN_ACTIONS_SHORTCUT,
+  SESSION_AUTO_SCROLL_SHORTCUT,
+  SESSION_SAFE_MODE_SHORTCUT,
+  SESSION_UNLIMITED_HEIGHT_SHORTCUT,
+} from '@/shared/ui/shortcuts';
 
 /** Единая фиксированная высота нижнего дока AI-сессии (не зависит от содержимого). */
-export const SESSION_DOCK_HEIGHT = 'clamp(360px, 46vh, 480px)';
+export const SESSION_DOCK_HEIGHT = 'clamp(460px, 54vh, 580px)';
 
 function ToolbarSwitch({
   checked,
   onToggle,
   label,
   title,
+  shortcut,
+  showShortcut,
 }: {
   checked: boolean;
   onToggle: () => void;
   label: string;
   title: string;
+  shortcut?: string;
+  showShortcut?: boolean;
 }) {
   return (
     <button
@@ -47,7 +58,7 @@ function ToolbarSwitch({
       aria-label={label}
       title={title}
       onClick={onToggle}
-      className={`flex items-center gap-1.5 rounded-md border px-2 py-1 text-xs transition ${
+      className={`relative flex items-center gap-1.5 rounded-md border px-2 py-1 text-xs transition ${
         checked
           ? 'border-blue-500/50 bg-blue-600/20 text-blue-300'
           : 'border-slate-700 bg-[#1e1f22] text-slate-400 hover:border-slate-600 hover:text-slate-200'
@@ -65,6 +76,16 @@ function ToolbarSwitch({
         />
       </span>
       <span className="whitespace-nowrap">{label}</span>
+      {shortcut && (
+        <kbd
+          aria-hidden="true"
+          className={`pointer-events-none absolute left-1/2 top-full z-30 mt-1 -translate-x-1/2 whitespace-nowrap rounded-md border border-slate-600 bg-[#1e1f22] px-1.5 py-0.5 font-mono text-[10px] font-medium leading-none text-slate-100 shadow-lg transition-opacity duration-100 ${
+            showShortcut ? 'opacity-100' : 'opacity-0'
+          }`}
+        >
+          {shortcut}
+        </kbd>
+      )}
     </button>
   );
 }
@@ -114,6 +135,7 @@ export function WorkspacePage() {
   const commitModeOpen = activePanel === 'commit' && sidebarVisible;
   const openedFilePath = useFileTreeStore((s) => s.openedFilePath);
   const [folderPickerOpen, setFolderPickerOpen] = useState(false);
+  const [altHeld, setAltHeld] = useState(false);
   const [presetMenuOpen, setPresetMenuOpen] = useState(false);
   const presetMenuRef = useRef<HTMLDivElement | null>(null);
   const previousSessionRef = useRef<string | null>(null);
@@ -156,6 +178,56 @@ export function WorkspacePage() {
   const activeSession =
     sessions.find((s) => s.id === activeSessionId && s.projectId === activeProject?.id) ?? null;
   const dockFixed = Boolean(activeSession?.safeMode);
+  const chatVisible = Boolean(activeSession) && activePanel === 'ai';
+  const activeSessionSafeMode = Boolean(activeSession?.safeMode);
+
+  // Пока пользователь удерживает Alt, кнопки панели AI-сессии показывают свои Alt-связки.
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Alt') {
+        if (!event.ctrlKey && !event.metaKey && !event.shiftKey) setAltHeld(true);
+        return;
+      }
+      const shortcut = getSessionToolbarShortcut(event);
+      if (!shortcut || !chatVisible) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (event.repeat) return;
+      switch (shortcut) {
+        case 'safe-mode':
+          void setSafeMode(!activeSessionSafeMode);
+          break;
+        case 'auto-scroll':
+          toggleAutoScroll();
+          break;
+        case 'unlimited-height':
+          toggleBlockHeightUnlimited();
+          break;
+        case 'always-open-actions':
+          toggleAlwaysOpenActions();
+          break;
+      }
+    };
+    const handleKeyUp = (event: KeyboardEvent) => {
+      if (event.key === 'Alt') setAltHeld(false);
+    };
+    const handleBlur = () => setAltHeld(false);
+    window.addEventListener('keydown', handleKeyDown, true);
+    window.addEventListener('keyup', handleKeyUp, true);
+    window.addEventListener('blur', handleBlur);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown, true);
+      window.removeEventListener('keyup', handleKeyUp, true);
+      window.removeEventListener('blur', handleBlur);
+    };
+  }, [
+    chatVisible,
+    activeSessionSafeMode,
+    setSafeMode,
+    toggleAutoScroll,
+    toggleBlockHeightUnlimited,
+    toggleAlwaysOpenActions,
+  ]);
 
   if (!activeProject) {
     return (
@@ -328,10 +400,12 @@ export function WorkspacePage() {
             checked={alwaysOpenActions}
             onToggle={toggleAlwaysOpenActions}
             label="Все вызовы раскрыты"
+            shortcut={SESSION_ALWAYS_OPEN_ACTIONS_SHORTCUT}
+            showShortcut={altHeld}
             title={
               alwaysOpenActions
-                ? 'Плашки вызовов инструментов всегда раскрыты. Нажмите, чтобы вернуть ручное сворачивание'
-                : 'Плашки вызовов инструментов сворачиваются вручную. Нажмите, чтобы держать их всегда раскрытыми'
+                ? `Плашки вызовов инструментов всегда раскрыты. Нажмите, чтобы вернуть ручное сворачивание (${SESSION_ALWAYS_OPEN_ACTIONS_SHORTCUT})`
+                : `Плашки вызовов инструментов сворачиваются вручную. Нажмите, чтобы держать их всегда раскрытыми (${SESSION_ALWAYS_OPEN_ACTIONS_SHORTCUT})`
             }
           />
 
@@ -350,10 +424,12 @@ export function WorkspacePage() {
             checked={blockHeightUnlimited}
             onToggle={toggleBlockHeightUnlimited}
             label="Без лимита высоты"
+            shortcut={SESSION_UNLIMITED_HEIGHT_SHORTCUT}
+            showShortcut={altHeld}
             title={
               blockHeightUnlimited
-                ? 'Блоки рассуждений и вызовов инструментов показаны целиком. Нажмите, чтобы вернуть фиксированную высоту'
-                : 'Блоки рассуждений и вызовов инструментов ограничены по высоте. Нажмите, чтобы показывать их целиком'
+                ? `Блоки рассуждений и вызовов инструментов показаны целиком. Нажмите, чтобы вернуть фиксированную высоту (${SESSION_UNLIMITED_HEIGHT_SHORTCUT})`
+                : `Блоки рассуждений и вызовов инструментов ограничены по высоте. Нажмите, чтобы показывать их целиком (${SESSION_UNLIMITED_HEIGHT_SHORTCUT})`
             }
           />
 
@@ -372,10 +448,12 @@ export function WorkspacePage() {
             checked={autoScroll}
             onToggle={toggleAutoScroll}
             label="Автопрокрутка"
+            shortcut={SESSION_AUTO_SCROLL_SHORTCUT}
+            showShortcut={altHeld}
             title={
               autoScroll
-                ? 'Автопрокрутка к новым сообщениям включена. Нажмите, чтобы отключить'
-                : 'Автопрокрутка к новым сообщениям отключена. Нажмите, чтобы включить'
+                ? `Автопрокрутка к новым сообщениям включена. Нажмите, чтобы отключить (${SESSION_AUTO_SCROLL_SHORTCUT})`
+                : `Автопрокрутка к новым сообщениям отключена. Нажмите, чтобы включить (${SESSION_AUTO_SCROLL_SHORTCUT})`
             }
           />
 
@@ -534,6 +612,7 @@ export function WorkspacePage() {
             disabled={pending || !connected}
             safeMode={Boolean(activeSession.safeMode)}
             onToggleSafeMode={() => void setSafeMode(!activeSession.safeMode)}
+            showAltShortcut={altHeld}
             onSend={sendMessage}
             docked={dockFixed}
           />

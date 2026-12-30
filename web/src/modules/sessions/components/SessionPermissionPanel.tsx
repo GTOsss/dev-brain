@@ -1,12 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Check, Loader2, Sparkles, X } from 'lucide-react';
 import type { MessageAction, SessionPermission } from '@/shared/types';
-import { MarkdownContent } from '@/shared/ui/MarkdownContent';
 import { useWorkspaceStore } from '@/modules/workspace/store';
 import { formatMetadataFields, formatToolInput } from '../toolDisplay';
-
-/** Фиксированная высота области подсказки LLM (px). */
-export const HINT_AREA_HEIGHT = 140;
+import { HintMarkdown } from './HintMarkdown';
 
 const HINT_SCROLL_STEP = 40;
 
@@ -55,11 +52,14 @@ export function SessionPermissionPanel({
   const toolDisplay = formatToolInput(action, projectPath);
   const metadataFields = formatMetadataFields(request.metadata, projectPath);
   const hint = permission.hint || permission.action?.comment?.text || '';
+  const hintAssessment =
+    permission.hintAssessment ?? permission.action?.comment?.assessment ?? null;
   const hintLoading = Boolean(permission.hintLoading);
   const hintError = permission.hintError ?? null;
   const fullWidth = useWorkspaceStore((s) => s.fullWidth);
   const [submitting, setSubmitting] = useState<'once' | 'reject' | null>(null);
   const [localError, setLocalError] = useState<string | null>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
   const hintScrollRef = useRef<HTMLDivElement>(null);
   const busy = submitting !== null;
 
@@ -116,7 +116,9 @@ export function SessionPermissionPanel({
       if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
       if (event.ctrlKey || event.metaKey || event.altKey) return;
       if (isEditableTarget(event.target)) return;
-      const element = hintScrollRef.current;
+      const element = event.shiftKey
+        ? panelRef.current?.querySelector<HTMLElement>('[data-permission-command="true"]')
+        : hintScrollRef.current;
       if (!element) return;
       if (element.scrollHeight <= element.clientHeight) return;
       event.preventDefault();
@@ -130,6 +132,12 @@ export function SessionPermissionPanel({
 
   const resources = request.resources ?? [];
   const fallbackLabel = request.action || action.tool || 'Действие harness';
+  const harnessTool = action.tool.trim() || request.action.trim() || fallbackLabel;
+  const shellName = toolDisplay.shell?.trim();
+  const harnessToolLabel =
+    shellName && shellName.toLowerCase() !== harnessTool.toLowerCase()
+      ? `${harnessTool} (${shellName})`
+      : harnessTool;
 
   return (
     <div
@@ -145,6 +153,7 @@ export function SessionPermissionPanel({
         } ${fullWidth ? 'max-w-none' : 'max-w-3xl'}`}
       >
         <div
+          ref={panelRef}
           role="region"
           aria-label="Подтверждение действия harness"
           className={`overflow-hidden rounded-xl border border-amber-500/50 bg-[#25272b] shadow-lg shadow-black/20 ${
@@ -158,41 +167,13 @@ export function SessionPermissionPanel({
                 : 'flex max-h-[46vh] flex-col gap-2 overflow-y-auto px-3.5 py-3 text-xs'
             }
           >
-            {showHintArea && (
-              <div
-                ref={hintScrollRef}
-                data-permission-hint="true"
-                className="shrink-0 overflow-y-auto [scrollbar-gutter:stable] rounded-md border border-blue-500/30 bg-blue-950/20 p-2"
-                style={{
-                  height: `${HINT_AREA_HEIGHT}px`,
-                  overflowY: 'auto',
-                  scrollbarGutter: 'stable',
-                }}
-              >
-                <div className="mb-1 flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wide text-blue-300">
-                  {hintLoading ? (
-                    <Loader2 size={12} className="animate-spin" />
-                  ) : (
-                    <Sparkles size={12} />
-                  )}
-                  Подсказка LLM
-                </div>
-                {hintError ? (
-                  <div className="rounded-md border border-red-500/40 bg-red-950/30 p-2 text-[11px] leading-relaxed text-red-300">
-                    Не удалось получить подсказку LLM: {hintError}
-                  </div>
-                ) : hint ? (
-                  <MarkdownContent
-                    content={hint}
-                    className="text-[14px] leading-relaxed"
-                  />
-                ) : (
-                  <div className="text-sm text-slate-400">
-                    Генерируется подсказка о том, что делает действие…
-                  </div>
-                )}
-              </div>
-            )}
+            <div
+              data-permission-tool="true"
+              className="flex shrink-0 items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wide text-slate-400"
+            >
+              <span>Инструмент harness:</span>
+              <span className="font-mono normal-case text-amber-300">{harnessToolLabel}</span>
+            </div>
 
             {toolDisplay.command !== undefined ? (
               <pre
@@ -217,19 +198,110 @@ export function SessionPermissionPanel({
               </div>
             )}
 
+            {showHintArea && (
+              <div
+                ref={hintScrollRef}
+                data-permission-hint="true"
+                className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable] rounded-md border border-blue-500/30 bg-blue-950/20 p-2"
+                style={{
+                  overflowY: 'auto',
+                  scrollbarGutter: 'stable',
+                }}
+              >
+                <div className="mb-1 flex flex-wrap items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wide text-blue-300">
+                  <span className="flex items-center gap-1.5">
+                    {hintLoading ? (
+                      <Loader2 size={12} className="animate-spin" />
+                    ) : (
+                      <Sparkles size={12} />
+                    )}
+                    Подсказка LLM
+                  </span>
+                  {hintAssessment && (
+                    <>
+                      <span
+                        data-assessment="risk"
+                        title="Оценка опасности по 10-балльной шкале"
+                        className={`inline-flex items-center rounded-md border px-1.5 py-px font-mono text-[10px] normal-case ${
+                          hintAssessment.risk >= 9
+                            ? 'border-red-500/50 bg-red-950/50 text-red-200'
+                            : hintAssessment.risk >= 7
+                              ? 'border-orange-500/50 bg-orange-950/50 text-orange-200'
+                              : hintAssessment.risk >= 4
+                                ? 'border-amber-500/50 bg-amber-950/50 text-amber-200'
+                                : 'border-emerald-500/50 bg-emerald-950/50 text-emerald-200'
+                        }`}
+                      >
+                        Опасность {hintAssessment.risk}/10
+                      </span>
+                      <span
+                        data-assessment="effect"
+                        title="Характер действия"
+                        className={`inline-flex items-center rounded-md border px-1.5 py-px text-[10px] normal-case ${
+                          hintAssessment.effect === 'destructive'
+                            ? 'border-red-500/50 bg-red-950/50 text-red-200'
+                            : hintAssessment.effect === 'write'
+                              ? 'border-amber-500/50 bg-amber-950/50 text-amber-200'
+                              : 'border-slate-500/50 bg-slate-800/60 text-slate-200'
+                        }`}
+                      >
+                        {hintAssessment.effect === 'destructive'
+                          ? 'Разрушительное действие'
+                          : hintAssessment.effect === 'write'
+                            ? 'Изменяет систему'
+                            : 'Только чтение'}
+                      </span>
+                      {hintAssessment.sensitivity !== 'none' && (
+                        <span
+                          data-assessment="sensitivity"
+                          title="Чувствительность данных"
+                          className={`inline-flex items-center rounded-md border px-1.5 py-px text-[10px] normal-case ${
+                            hintAssessment.sensitivity === 'secret'
+                              ? 'border-red-500/50 bg-red-950/50 text-red-200'
+                              : 'border-orange-500/50 bg-orange-950/50 text-orange-200'
+                          }`}
+                        >
+                          {hintAssessment.sensitivity === 'secret'
+                            ? 'Секреты и ключи'
+                            : 'Персональные данные'}
+                        </span>
+                      )}
+                    </>
+                  )}
+                </div>
+                {hintError ? (
+                  <div className="rounded-md border border-red-500/40 bg-red-950/30 p-2 text-[11px] leading-relaxed text-red-300">
+                    Не удалось получить подсказку LLM: {hintError}
+                  </div>
+                ) : hint ? (
+                  <HintMarkdown content={hint} />
+                ) : (
+                  <div className="text-sm text-slate-400">
+                    Генерируется подсказка о том, что делает действие…
+                  </div>
+                )}
+              </div>
+            )}
+
             {localError && (
               <div className="shrink-0 rounded-md border border-red-500/40 bg-red-950/30 p-2 text-[11px] leading-relaxed text-red-300">
                 {localError}
               </div>
             )}
 
-            <div className="min-h-0 flex-1 overflow-y-auto">
+            <div
+              className={
+                showHintArea
+                  ? 'shrink-0'
+                  : 'min-h-0 flex-1 overflow-y-auto'
+              }
+            >
               {metadataFields.length > 0 && (
                 <details className="rounded-md border border-slate-700/60 bg-black/20 p-2">
                   <summary className="cursor-pointer text-[10px] font-semibold uppercase tracking-wide text-slate-400">
                     Детали действия
                   </summary>
-                  <div className="mt-2 space-y-1.5">
+                  <div className="mt-2 max-h-40 space-y-1.5 overflow-y-auto">
                     {metadataFields.map((field, index) => (
                       <div key={`${field.key}-${index}`}>
                         <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">

@@ -1,5 +1,6 @@
 import { FormEvent, useLayoutEffect, useRef, useState } from 'react';
 import { Loader2, Send, ShieldCheck } from 'lucide-react';
+import { SESSION_SAFE_MODE_SHORTCUT } from '@/shared/ui/shortcuts';
 import { useWorkspaceStore } from '@/modules/workspace/store';
 import { readSessionDraft, writeSessionDraft } from '../drafts';
 
@@ -9,6 +10,8 @@ interface SessionComposerProps {
   disabled?: boolean;
   safeMode?: boolean;
   onToggleSafeMode?: () => void;
+  /** true — показывать подсказку Alt-связки (пользователь удерживает Alt). */
+  showAltShortcut?: boolean;
   /** true — композер внутри фиксированного нижнего дока (безопасный режим). */
   docked?: boolean;
 }
@@ -21,6 +24,7 @@ export function SessionComposer({
   disabled = false,
   safeMode = false,
   onToggleSafeMode,
+  showAltShortcut = false,
   docked = true,
 }: SessionComposerProps) {
   const [input, setInput] = useState(() => readSessionDraft(sessionId));
@@ -114,12 +118,12 @@ export function SessionComposer({
             aria-label="Безопасный режим"
             title={
               safeMode
-                ? 'Безопасный режим включён: каждое действие harness выполняется только после вашего подтверждения (Enter — разрешить, Backspace — отклонить)'
-                : 'Включить безопасный режим: действия harness будут выполняться только после вашего подтверждения'
+                ? `Безопасный режим включён: каждое действие harness выполняется только после вашего подтверждения (Enter — разрешить, Backspace — отклонить). Переключить: ${SESSION_SAFE_MODE_SHORTCUT}`
+                : `Включить безопасный режим: действия harness будут выполняться только после вашего подтверждения. Переключить: ${SESSION_SAFE_MODE_SHORTCUT}`
             }
             onClick={onToggleSafeMode}
             disabled={!onToggleSafeMode}
-            className={`mb-0.5 flex h-10 shrink-0 items-center gap-2 rounded-xl border px-2.5 transition disabled:cursor-default disabled:opacity-60 ${
+            className={`relative mb-0.5 flex h-10 shrink-0 items-center gap-2 rounded-xl border px-2.5 transition disabled:cursor-default disabled:opacity-60 ${
               safeMode
                 ? 'border-emerald-500/50 bg-emerald-600/20 text-emerald-300'
                 : 'border-slate-700 bg-[#1e1f22] text-slate-400 hover:border-slate-600 hover:text-slate-200'
@@ -137,6 +141,14 @@ export function SessionComposer({
                 }`}
               />
             </span>
+            <kbd
+              aria-hidden="true"
+              className={`pointer-events-none absolute bottom-full left-1/2 z-30 mb-1.5 -translate-x-1/2 whitespace-nowrap rounded-md border border-slate-600 bg-[#1e1f22] px-1.5 py-0.5 font-mono text-[10px] font-medium leading-none text-slate-100 shadow-lg transition-opacity duration-100 ${
+                showAltShortcut ? 'opacity-100' : 'opacity-0'
+              }`}
+            >
+              {SESSION_SAFE_MODE_SHORTCUT}
+            </kbd>
           </button>
           <button
             type="submit"

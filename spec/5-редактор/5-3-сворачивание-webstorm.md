@@ -1,5 +1,29 @@
 # WebStorm: сворачивание и разворачивание (горячие клавиши и поведение)
 
+## Статус реализации в AI IDE
+
+Ниже — справочник целевого поведения WebStorm. В текущей реализации AI IDE сворачивание
+кода основано на стандартном folding Monaco Editor:
+
+- включено `folding: true` и `showFoldingControls: 'mouseover'` в опциях редактора —
+  `web/src/modules/editor/components/EditorArea.tsx`;
+- folding ranges приходят из LSP (`textDocument/foldingRange`) через
+  `registerFolding` в `web/src/modules/editor/lsp/providers.ts` (подключается по capability
+  `folding` в `registerLspProvidersForLanguage`, клиент объявляет `foldingRange` в
+  `web/src/modules/editor/lsp/client.ts`); для языков без LSP folding может давать
+  `BaselineLanguageProvider` (`server/src/languages/providers/baseline.provider.ts`,
+  `folding.scm` языкового пака);
+- language configuration паков (folding markers, offSide) переносится в Monaco в
+  `web/src/modules/editor/languages/languageFeatures.ts`;
+- клавиатурные действия WebStorm из этого справочника (переназначение `Ctrl+Numpad ±`,
+  `Ctrl+Alt+...`, уровни, ручные регионы `Ctrl+.`) **пока не реализованы**; используются
+  встроенные команды Monaco (например, `Ctrl+Shift+[` / `Ctrl+Shift+]` и контекстное меню);
+- отдельная связка `Ctrl+Shift+±` (`getFoldAllShortcut` в `web/src/shared/ui/shortcuts.ts`)
+  в AI IDE управляет не кодом, а раскрытием/сворачиванием всех вызовов инструментов в чате
+  AI-сессии (`web/src/modules/sessions/components/SessionMessageList.tsx`,
+  `web/src/modules/workspace/pages/WorkspacePage.tsx` и
+  `web/src/modules/sessions/actionFolding.ts`).
+
 Справочник по поведению WebStorm **2026.3.2** для Windows/Linux со стандартной раскладкой клавиш
 (`Default for XWin` / `$default`). Проверено по ресурсам установленного WebStorm:
 `keymaps/$default.xml`, `idea/*.xml`, `messages/ActionsBundle.properties` и реализациям

@@ -397,7 +397,22 @@ export class OpencodeService {
         env,
         credentials,
       );
-      return imported.code === 0;
+      if (imported.code !== 0) return false;
+
+      // `auth import` добавляет новые credentials, но не переключает активный
+      // аккаунт в изолированном профиле, если там уже был сохранён другой
+      // (например, после переподключения OpenCode Console с новым credential).
+      // Явно активируем тот же credential, что активен в глобальном профиле.
+      const activeId = this.findActiveCredentialId(credentials);
+      if (!activeId) return true;
+
+      const switched = await this.execCapture(
+        bin,
+        ['--standalone', 'auth', 'switch', 'opencode', activeId],
+        cwd,
+        env,
+      );
+      return switched.code === 0;
     })();
 
     const tracked = sync
@@ -408,6 +423,57 @@ export class OpencodeService {
       });
     this.authSynced = tracked;
     return tracked;
+  }
+
+  private findActiveCredentialId(credentials: string): string | null {
+    try {
+      const parsed = JSON.parse(credentials) as unknown;
+      if (!Array.isArray(parsed)) return null;
+      for (const item of parsed) {
+        if (!item || typeof item !== 'object') continue;
+        const record = item as Record<string, unknown>;
+        if (record.active === true && typeof record.id === 'string' && record.id) {
+          return record.id;
+        }
+      }
+    } catch {
+      // некорректный JSON — оставляем как есть
+    }
+    return null;
+  }
+
+  /**
+   * Сбрасывает кэш синхронизации credentials, если OpenCode сообщил о
+   * протухшей/отозванной авторизации или недоступной облачной модели.
+   * Следующий запрос заново импортирует актуальный credential из глобального
+   * профиля.
+   */
+  private resetAuthSyncOnError(error: unknown): void {
+    let text = '';
+    if (typeof error === 'string') {
+      text = error;
+    } else if (error && typeof error === 'object') {
+      const record = error as Record<string, unknown>;
+      if (typeof record.message === 'string') text += ` ${record.message}`;
+      if (record.payload !== undefined) {
+        try {
+          text += ` ${JSON.stringify(record.payload)}`;
+        } catch {
+          // ignore
+        }
+      }
+      if (record.cause) {
+        const cause = record.cause as Record<string, unknown>;
+        if (cause && typeof cause.message === 'string') text += ` ${cause.message}`;
+      }
+    }
+    if (
+      /Reconnect OpenCode Console|OpencodeConsole\.SignedOut|Integration\.Authorization|ModelUnavailable|Model unavailable/i.test(
+        text,
+      )
+    ) {
+      this.authSynced = null;
+    }
   }
 
   private parseModelRef(raw: string): OpencodeModelRef | null {
@@ -672,6 +738,9 @@ export class OpencodeService {
       const text = this.extractGeneratedText(parsed);
       if (!text.trim()) throw new Error('LLM вернула пустой ответ');
       return text;
+    } catch (error) {
+      this.resetAuthSyncOnError(error);
+      throw error;
     } finally {
       if (child && !child.killed) {
         try {
@@ -994,6 +1063,9 @@ export class OpencodeService {
       if (failure) throw failure;
       if (!text.trim()) throw new Error('LLM вернула пустой ответ');
       return text;
+    } catch (error) {
+      this.resetAuthSyncOnError(error);
+      throw error;
     } finally {
       if (timeoutTimer) clearTimeout(timeoutTimer);
       try {
@@ -1845,6 +1917,7 @@ export class OpencodeService {
                   ? err
                   : 'Ошибка OpenCode';
             errorText = errorText ?? message;
+            this.resetAuthSyncOnError(message);
             emit({ type: 'error', content: message });
             complete();
             break;
@@ -2089,6 +2162,7 @@ export class OpencodeService {
           await donePromise;
         } catch (error) {
           const message = error instanceof Error ? error.message : String(error);
+          this.resetAuthSyncOnError(error);
           if (!errorText) errorText = message;
           emit({ type: 'error', content: message });
         } finally {

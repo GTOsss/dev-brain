@@ -30,6 +30,38 @@ export function isCopyRelativePathShortcut(event: KeyboardEvent): boolean {
   return key === 'c' || key === 'с';
 }
 
+export type SessionToolbarShortcut =
+  | 'safe-mode'
+  | 'auto-scroll'
+  | 'unlimited-height'
+  | 'always-open-actions';
+
+export const SESSION_SAFE_MODE_SHORTCUT = 'Alt+S';
+export const SESSION_AUTO_SCROLL_SHORTCUT = 'Alt+A';
+export const SESSION_UNLIMITED_HEIGHT_SHORTCUT = 'Alt+H';
+export const SESSION_ALWAYS_OPEN_ACTIONS_SHORTCUT = 'Alt+R';
+
+/**
+ * Alt-связки панели AI-сессий. Клавиши определяем по физическому коду,
+ * чтобы сочетания работали и на русской раскладке.
+ */
+export function getSessionToolbarShortcut(event: KeyboardEvent): SessionToolbarShortcut | null {
+  if (event.getModifierState('AltGraph')) return null;
+  if (!event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return null;
+  switch (event.code) {
+    case 'KeyS':
+      return 'safe-mode';
+    case 'KeyA':
+      return 'auto-scroll';
+    case 'KeyH':
+      return 'unlimited-height';
+    case 'KeyR':
+      return 'always-open-actions';
+    default:
+      return null;
+  }
+}
+
 export type FoldAllCommand = 'expand-all' | 'collapse-all';
 
 /**

@@ -2,6 +2,8 @@ import { create } from 'zustand';
 
 const EDITOR_SETTINGS_KEY = 'ai-ide-editor-settings-v1';
 
+export type MarkdownPreviewMode = 'editor' | 'split' | 'preview';
+
 export interface EditorSettings {
   theme: 'ai-ide-dark' | 'ai-ide-contrast';
   fontSize: number;
@@ -20,6 +22,8 @@ export interface EditorSettings {
   codeActionsOnSave: boolean;
   largeFileThreshold: number;
   autoSave: boolean;
+  /** Режим отображения Markdown-файлов: только исходник, рядом с превью или только превью. */
+  markdownPreviewMode: MarkdownPreviewMode;
 }
 
 export const DEFAULT_EDITOR_SETTINGS: EditorSettings = {
@@ -40,6 +44,7 @@ export const DEFAULT_EDITOR_SETTINGS: EditorSettings = {
   codeActionsOnSave: false,
   largeFileThreshold: 2 * 1024 * 1024,
   autoSave: true,
+  markdownPreviewMode: 'split',
 };
 
 function readSettings(): EditorSettings {
@@ -55,8 +60,20 @@ function readSettings(): EditorSettings {
         if (enabled === true) wordWrapByLanguage[languageId] = true;
       }
     }
+    const markdownPreviewMode: MarkdownPreviewMode =
+      parsed.markdownPreviewMode === 'editor' ||
+      parsed.markdownPreviewMode === 'split' ||
+      parsed.markdownPreviewMode === 'preview'
+        ? parsed.markdownPreviewMode
+        : 'split';
     // Автосохранение в стиле WebStorm включено всегда; старое значение из localStorage игнорируем.
-    return { ...DEFAULT_EDITOR_SETTINGS, ...parsed, wordWrapByLanguage, autoSave: true };
+    return {
+      ...DEFAULT_EDITOR_SETTINGS,
+      ...parsed,
+      wordWrapByLanguage,
+      autoSave: true,
+      markdownPreviewMode,
+    };
   } catch {
     return { ...DEFAULT_EDITOR_SETTINGS };
   }

@@ -160,11 +160,21 @@ export interface Session {
   updatedAt: string;
 }
 
+export type ActionCommentEffect = 'read' | 'write' | 'destructive';
+export type ActionCommentSensitivity = 'none' | 'personal' | 'secret';
+
+export interface ActionCommentAssessment {
+  risk: number;
+  effect: ActionCommentEffect;
+  sensitivity: ActionCommentSensitivity;
+}
+
 export interface MessageActionComment {
   text: string;
   kind: string;
   model?: string;
   createdAt: number;
+  assessment?: ActionCommentAssessment;
 }
 
 export interface MessageAction {
@@ -201,6 +211,7 @@ export interface SessionPermission {
   request: SessionPermissionRequest;
   action?: MessageAction | null;
   hint?: string;
+  hintAssessment?: ActionCommentAssessment | null;
   hintLoading?: boolean;
   hintError?: string | null;
 }

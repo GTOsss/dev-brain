@@ -4,6 +4,7 @@ import { api } from '@/shared/api/client';
 import { getApiOrigin, isDesktopRuntime } from '@/shared/api/config';
 import { removeSessionDraft } from './drafts';
 import type {
+  ActionCommentAssessment,
   HarnessPreset,
   HarnessPresetsResponse,
   Message,
@@ -449,12 +450,23 @@ export const useSessionsStore = create<SessionsState>((set, get) => ({
 
     currentSocket.on(
       'permission:hint',
-      (payload: { sessionId: string; requestId: string; hint: string }) => {
+      (payload: {
+        sessionId: string;
+        requestId: string;
+        hint: string;
+        assessment?: ActionCommentAssessment | null;
+      }) => {
         if (payload.sessionId !== get().activeSessionId) return;
         set((state) => ({
           permissions: state.permissions.map((item) =>
             item.request.id === payload.requestId
-              ? { ...item, hint: payload.hint, hintLoading: false, hintError: null }
+              ? {
+                  ...item,
+                  hint: payload.hint,
+                  hintAssessment: payload.assessment ?? item.hintAssessment ?? null,
+                  hintLoading: false,
+                  hintError: null,
+                }
               : item,
           ),
         }));

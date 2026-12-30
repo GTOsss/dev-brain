@@ -4,11 +4,15 @@ import {
   useMemo,
   useRef,
   useState,
+  type PointerEvent as ReactPointerEvent,
 } from 'react';
 import {
   AlertTriangle,
   Check,
+  Code2,
+  Columns2,
   Copy,
+  Eye,
   FileText,
   FolderOpen,
   Globe2,
@@ -32,6 +36,7 @@ import { useLanguageRegistryStore } from '../languages/languageRegistryStore';
 import { useLanguageSettingsDialogStore } from '../languages/languageSettingsStore';
 import { OutlinePanel, symbolKindLabel, type OutlineSymbol } from './OutlinePanel';
 import { ProblemsPanel } from './ProblemsPanel';
+import { MarkdownPreview } from './MarkdownPreview';
 import { QuickOpen, type QuickOpenItem } from './QuickOpen';
 import { useProjectsStore } from '@/modules/projects/store';
 import { useFileTreeStore } from '@/modules/projects/fileTreeStore';
@@ -66,6 +71,17 @@ interface PendingReveal {
 }
 
 const PROSE_LANGUAGE_IDS = new Set(['markdown', 'plaintext']);
+
+const MARKDOWN_PREVIEW_MODES = [
+  { mode: 'editor', label: 'Только исходник', icon: Code2 },
+  { mode: 'split', label: 'Исходник и превью', icon: Columns2 },
+  { mode: 'preview', label: 'Только превью', icon: Eye },
+] as const;
+
+function isMarkdownFile(name: string | undefined, languageId: string | undefined): boolean {
+  if (languageId === 'markdown') return true;
+  return Boolean(name && /\.(md|markdown)$/i.test(name));
+}
 
 function unicodeHighlightOptionsForLanguage(languageId: string | undefined) {
   const isProse = Boolean(languageId && PROSE_LANGUAGE_IDS.has(languageId));
@@ -149,6 +165,13 @@ export function EditorArea() {
   const activeWordWrap = Boolean(settings.wordWrapByLanguage[activeLanguageId]);
   const languageDto = snapshot?.languages.find((language) => language.id === activeLanguageId);
   const activeLanguageCapabilities: Record<string, boolean> = languageDto?.capabilities ?? {};
+  const activeIsMarkdown = Boolean(
+    activeTab && !activeMeta?.binary && isMarkdownFile(activeTab.name, activeLanguageId),
+  );
+  const markdownMode = settings.markdownPreviewMode;
+  const markdownPreviewActive = activeIsMarkdown && markdownMode !== 'editor';
+  const markdownEditorVisible = !(activeIsMarkdown && markdownMode === 'preview');
+  const markdownSplitVisible = activeIsMarkdown && markdownMode === 'split';
 
   const containerRef = useRef<HTMLDivElement | null>(null);
   const editorRef = useRef<Monaco.editor.IStandaloneCodeEditor | null>(null);
@@ -168,6 +191,70 @@ export function EditorArea() {
   const [symbolsRevision, setSymbolsRevision] = useState(0);
   const [quick, setQuick] = useState<QuickState | null>(null);
   const [copied, setCopied] = useState(false);
+
+  /* ------------------------------- Markdown-превью ------------------------------- */
+
+  const [markdownContent, setMarkdownContent] = useState('');
+  const [splitPercent, setSplitPercent] = useState(50);
+  const splitRowRef = useRef<HTMLDivElement | null>(null);
+
+  // Живое обновление превью из модели Monaco (с коротким дебаунсом при наборе).
+  useEffect(() => {
+    if (!activeUri || !activeIsMarkdown) {
+      setMarkdownContent('');
+      return;
+    }
+    let cancelled = false;
+    let timer: number | null = null;
+    const sync = () => {
+      const model = editorModelService.getModel(activeUri);
+      if (!cancelled) setMarkdownContent(model ? model.getValue() : '');
+    };
+    sync();
+    const off = editorModelService.onDidChangeContent((event) => {
+      if (event.uri !== activeUri) return;
+      if (timer !== null) window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        timer = null;
+        if (!cancelled) setMarkdownContent(event.model.getValue());
+      }, 120);
+    });
+    return () => {
+      cancelled = true;
+      off();
+      if (timer !== null) window.clearTimeout(timer);
+    };
+  }, [activeUri, activeIsMarkdown, tabs]);
+
+  // Пересчитываем раскладку Monaco после смены режима превью или ширины панелей.
+  useEffect(() => {
+    const frame = window.requestAnimationFrame(() => {
+      editorRef.current?.layout();
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [markdownMode, splitPercent, activeUri]);
+
+  const startSplitDrag = (event: ReactPointerEvent<HTMLDivElement>) => {
+    event.preventDefault();
+    const container = splitRowRef.current;
+    if (!container) return;
+    const rect = container.getBoundingClientRect();
+    if (rect.width <= 0) return;
+    const handle = event.currentTarget;
+    handle.setPointerCapture(event.pointerId);
+    const onMove = (moveEvent: PointerEvent) => {
+      const percent = ((moveEvent.clientX - rect.left) / rect.width) * 100;
+      setSplitPercent(Math.min(80, Math.max(20, percent)));
+    };
+    const onEnd = () => {
+      handle.removeEventListener('pointermove', onMove);
+      handle.removeEventListener('pointerup', onEnd);
+      handle.removeEventListener('pointercancel', onEnd);
+    };
+    handle.addEventListener('pointermove', onMove);
+    handle.addEventListener('pointerup', onEnd);
+    handle.addEventListener('pointercancel', onEnd);
+  };
 
   /* ------------------------------ git-изменения в файле ------------------------------ */
 
@@ -1563,6 +1650,37 @@ export function EditorArea() {
               </>
             )}
             <span className="ml-auto flex shrink-0 items-center gap-2 text-[10px] text-slate-600">
+              {activeIsMarkdown && (
+                <span
+                  className="mr-1 flex items-center gap-0.5 border-r border-slate-700/70 pr-2"
+                  role="group"
+                  aria-label="Режим отображения Markdown"
+                >
+                  {MARKDOWN_PREVIEW_MODES.map((item) => {
+                    const Icon = item.icon;
+                    const active = markdownMode === item.mode;
+                    return (
+                      <button
+                        key={item.mode}
+                        type="button"
+                        title={item.label}
+                        aria-label={item.label}
+                        aria-pressed={active}
+                        onClick={() =>
+                          useEditorStore
+                            .getState()
+                            .updateSettings({ markdownPreviewMode: item.mode })
+                        }
+                        className={`rounded p-1 transition hover:bg-white/10 hover:text-white ${
+                          active ? 'bg-blue-600/25 text-blue-300' : 'text-slate-400'
+                        }`}
+                      >
+                        <Icon size={13} />
+                      </button>
+                    );
+                  })}
+                </span>
+              )}
               {activeMeta && <span>{formatFileSize(activeMeta.size)}</span>}
               {activeMeta && <span>UTF-8</span>}
               <button
@@ -1609,10 +1727,37 @@ export function EditorArea() {
           )}
 
           <div className="relative min-h-0 flex-1">
-            <div
-              ref={containerRef}
-              className={`h-full w-full ${activeMeta?.binary || !activeTab ? 'invisible' : ''}`}
-            />
+            <div ref={splitRowRef} className="flex h-full min-h-0 min-w-0">
+              <div
+                className={`relative min-h-0 min-w-0 ${
+                  !markdownEditorVisible
+                    ? 'hidden'
+                    : markdownSplitVisible
+                      ? 'shrink-0'
+                      : 'flex-1'
+                }`}
+                style={markdownSplitVisible ? { width: `${splitPercent}%` } : undefined}
+              >
+                <div
+                  ref={containerRef}
+                  className={`h-full w-full ${activeMeta?.binary || !activeTab ? 'invisible' : ''}`}
+                />
+              </div>
+              {markdownSplitVisible && (
+                <div
+                  role="separator"
+                  aria-orientation="vertical"
+                  title="Перетащите, чтобы изменить ширину панелей"
+                  onPointerDown={startSplitDrag}
+                  className="w-1 shrink-0 cursor-col-resize bg-black/50 transition hover:bg-blue-500/70"
+                />
+              )}
+              {markdownPreviewActive && (
+                <div className="min-h-0 min-w-0 flex-1 overflow-hidden border-l border-black/40">
+                  <MarkdownPreview content={markdownContent} />
+                </div>
+              )}
+            </div>
             {!activeTab && (
               <div className="absolute inset-0 flex items-center justify-center p-6">
                 <div className="max-w-md rounded-xl border border-slate-700/60 bg-[#2c2c3b] p-6 text-center">

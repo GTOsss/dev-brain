@@ -827,6 +827,7 @@ export class SessionsGateway implements OnGatewayConnection, OnModuleInit {
           }
         : null);
     const existingHint = action?.comment?.text ?? '';
+    const existingHintAssessment = action?.comment?.assessment ?? null;
     let needsHint = false;
     if (!existingHint && action && resolveCliAction(action)) {
       const commentService = this.actionComments as ActionCommentsService & {
@@ -841,6 +842,7 @@ export class SessionsGateway implements OnGatewayConnection, OnModuleInit {
       request,
       action,
       hint: existingHint,
+      hintAssessment: existingHintAssessment,
       hintLoading: needsHint,
       hintError: null,
     };
@@ -905,6 +907,7 @@ export class SessionsGateway implements OnGatewayConnection, OnModuleInit {
       const current = findPending();
       if (current) {
         current.hint = comment.text;
+        current.hintAssessment = comment.assessment ?? null;
         current.hintLoading = false;
         current.hintError = null;
         current.action = updatedAction;
@@ -912,6 +915,7 @@ export class SessionsGateway implements OnGatewayConnection, OnModuleInit {
           sessionId,
           requestId,
           hint: comment.text,
+          assessment: comment.assessment ?? null,
         });
       }
 

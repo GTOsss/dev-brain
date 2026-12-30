@@ -1,8 +1,22 @@
+export type ActionCommentEffect = 'read' | 'write' | 'destructive';
+export type ActionCommentSensitivity = 'none' | 'personal' | 'secret';
+
+/** Структурная оценка действия из ответа LLM (для чипов в карточке подтверждения). */
+export interface ActionCommentAssessment {
+  /** Опасность действия по 10-балльной шкале: 1 — безопасно, 10 — критично. */
+  risk: number;
+  /** Характер действия: чтение, изменение системы или разрушительное действие. */
+  effect: ActionCommentEffect;
+  /** Чувствительность затрагиваемых данных. */
+  sensitivity: ActionCommentSensitivity;
+}
+
 export interface OpencodeActionComment {
   text: string;
   kind: string;
   model?: string;
   createdAt: number;
+  assessment?: ActionCommentAssessment;
 }
 
 export interface OpencodeAction {
@@ -47,6 +61,7 @@ export interface OpencodePendingPermission {
   request: OpencodePermissionRequest;
   action: OpencodeAction | null;
   hint: string;
+  hintAssessment?: ActionCommentAssessment | null;
   hintLoading: boolean;
   hintError: string | null;
 }

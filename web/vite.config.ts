@@ -43,6 +43,10 @@ export default defineConfig(({ mode }) => {
       },
     },
     resolve: {
+      // Workspace-пакеты подключены через junction/symlink в node_modules.
+      // Без preserveSymlinks Vite резолвит их в packages/... (вне node_modules),
+      // считает linked-пакетом и не предсобирает optimizeDeps.include.
+      preserveSymlinks: true,
       alias: {
         '@': fileURLToPath(new URL('./src', import.meta.url)),
       },

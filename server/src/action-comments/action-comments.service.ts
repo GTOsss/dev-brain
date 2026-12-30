@@ -3,7 +3,13 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'fs';
 import * as path from 'path';
 import { HarnessPresetsService } from '../harness/harness-presets.service';
 import { OpencodeService } from '../opencode/opencode.service';
-import type { OpencodeAction, OpencodeActionComment } from '../opencode/opencode.types';
+import type {
+  ActionCommentAssessment,
+  ActionCommentEffect,
+  ActionCommentSensitivity,
+  OpencodeAction,
+  OpencodeActionComment,
+} from '../opencode/opencode.types';
 import { stripNullChars } from '../common/sanitize';
 
 export interface ActionCommentKindConfig {
@@ -50,6 +56,46 @@ const DEFAULT_PROMPT = [
   'Кратко и по делу объясни назначение команды, основные аргументы и флаги, а также возможные побочные эффекты.',
   'Не выполняй команду и не предлагай её запускать. Опирайся только на текст команды.',
 ].join(' ');
+
+const ASSESSMENT_INSTRUCTIONS = [
+  'Обязательно начни ответ первой строкой-метаданными строго в формате:',
+  '[[risk=N effect=E sensitivity=S]]',
+  'где:',
+  '- N — целое число от 1 до 10 (оценка опасности: 1 — полностью безопасно, 10 — критично);',
+  '- E — ровно одно из: read (только чтение), write (изменяет файлы/систему/состояние), destructive (необратимо удаляет или разрушает);',
+  '- S — ровно одно из: none (обычные данные), personal (персональные данные), secret (ключи доступа, пароли, токены, сертификаты, секретные конфиги).',
+  'Учитывай, что даже чтение может быть опасным: чтение персональных данных, ключей, токенов и секретов повышает risk и sensitivity.',
+  'Со второй строки напиши краткое объяснение в Markdown. Строку-метаданные больше не повторяй.',
+].join('\n');
+
+const ASSESSMENT_LINE_RE =
+  /^\[\[\s*risk\s*=\s*(\d{1,2})\s+effect\s*=\s*(read|write|destructive)\s+sensitivity\s*=\s*(none|personal|secret)\s*\]\]$/i;
+
+/** Разбирает строку-метаданные оценки действия. Возвращает null, если формат не совпал. */
+export function parseAssessmentLine(line: string): ActionCommentAssessment | null {
+  const match = ASSESSMENT_LINE_RE.exec(line.trim());
+  if (!match) return null;
+  const parsedRisk = Number.parseInt(match[1], 10);
+  if (!Number.isFinite(parsedRisk)) return null;
+  const risk = Math.min(10, Math.max(1, parsedRisk));
+  const effect = match[2].toLowerCase() as ActionCommentEffect;
+  const sensitivity = match[3].toLowerCase() as ActionCommentSensitivity;
+  return { risk, effect, sensitivity };
+}
+
+/** Вырезает строку-метаданные из ответа LLM и возвращает текст и оценку. */
+export function splitAssessment(raw: string): {
+  text: string;
+  assessment: ActionCommentAssessment | null;
+} {
+  const normalized = raw.replace(/\r\n/g, '\n');
+  const newlineIndex = normalized.indexOf('\n');
+  const firstLine = newlineIndex === -1 ? normalized : normalized.slice(0, newlineIndex);
+  const assessment = parseAssessmentLine(firstLine);
+  if (!assessment) return { text: normalized.trim(), assessment: null };
+  const rest = newlineIndex === -1 ? '' : normalized.slice(newlineIndex + 1);
+  return { text: rest.trim(), assessment };
+}
 
 const DEFAULT_CONFIG: ActionCommentsConfig = {
   enabled: true,
@@ -280,21 +326,50 @@ export class ActionCommentsService {
       command = command.slice(0, maxLength);
     }
 
-    const prompt = buildActionCommentPrompt(promptTemplate, command);
+    const prompt = `${buildActionCommentPrompt(promptTemplate, command)}\n\n${ASSESSMENT_INSTRUCTIONS}`;
     const model = kindConfig.model?.trim() || options.defaultModel?.trim() || null;
 
     let text: string;
     try {
       if (options.onDelta) {
         const onDelta = options.onDelta;
+        // Первая строка ответа — метаданные оценки: буферизуем её, чтобы не
+        // показывать пользователю и не стримить в подсказку.
+        let headerResolved = false;
+        let headerBuffer = '';
+        const pushDelta = (chunk: string) => {
+          if (headerResolved) {
+            onDelta(chunk);
+            return;
+          }
+          headerBuffer += chunk;
+          const newlineIndex = headerBuffer.indexOf('\n');
+          if (newlineIndex === -1) {
+            if (headerBuffer.length > 512) {
+              headerResolved = true;
+              onDelta(headerBuffer);
+              headerBuffer = '';
+            }
+            return;
+          }
+          headerResolved = true;
+          const firstLine = headerBuffer.slice(0, newlineIndex);
+          const rest = headerBuffer.slice(newlineIndex + 1);
+          headerBuffer = '';
+          if (!parseAssessmentLine(firstLine)) onDelta(firstLine + '\n');
+          if (rest) onDelta(rest);
+        };
         text = await this.opencode.streamText({
           prompt,
           model,
           onDelta: (delta) => {
             const cleanedDelta = stripNullChars(delta);
-            if (cleanedDelta) onDelta(cleanedDelta);
+            if (cleanedDelta) pushDelta(cleanedDelta);
           },
         });
+        if (!headerResolved && headerBuffer && !parseAssessmentLine(headerBuffer)) {
+          onDelta(headerBuffer);
+        }
       } else {
         text = await this.opencode.completeText({ prompt, model });
       }
@@ -304,15 +379,16 @@ export class ActionCommentsService {
       throw new BadGatewayException(`Не удалось получить комментарий LLM: ${message}`);
     }
 
-    const cleaned = stripNullChars(text).trim();
-    if (!cleaned) {
+    const parsed = splitAssessment(stripNullChars(text));
+    if (!parsed.text) {
       throw new BadGatewayException('LLM вернула пустой комментарий');
     }
 
     return {
-      text: cleaned,
+      text: parsed.text,
       kind: resolved.kind,
       ...(model ? { model } : {}),
+      ...(parsed.assessment ? { assessment: parsed.assessment } : {}),
       createdAt: Date.now(),
     };
   }
