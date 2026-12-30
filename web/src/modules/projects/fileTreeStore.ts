@@ -86,7 +86,7 @@ interface FileTreeState {
 }
 
 function storageKey(projectId: string) {
-  return `ai-ide-explorer:${projectId}`;
+  return `dev-brain-explorer:${projectId}`;
 }
 
 function readPersisted(projectId: string): PersistedExplorer {

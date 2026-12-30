@@ -1,12 +1,12 @@
 [package]
-name = "ai-ide-desktop"
+name = "dev-brain-desktop"
 version = "0.1.0"
-description = "AI IDE desktop UI"
-authors = ["AI IDE"]
+description = "Dev Brain desktop UI"
+authors = ["Dev Brain"]
 edition = "2021"
 
 [lib]
-name = "ai_ide_desktop_lib"
+name = "dev_brain_desktop_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]

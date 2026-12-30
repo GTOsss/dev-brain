@@ -1,6 +1,6 @@
 import { apiUrl } from './config';
 
-const TOKEN_KEY = 'ai-ide-token';
+const TOKEN_KEY = 'dev-brain-token';
 
 export function getToken() {
   return localStorage.getItem(TOKEN_KEY);

@@ -9,7 +9,7 @@ import type {
 import type { MarkdownPreviewMode } from '@/modules/editor/store';
 import { findFirstSpecFile, normalizeSpecRelativePath, resolveSpecLink } from './links';
 
-const SPEC_VIEWER_MODE_KEY = 'ai-ide:spec-viewer-mode';
+const SPEC_VIEWER_MODE_KEY = 'dev-brain:spec-viewer-mode';
 
 function readViewMode(): MarkdownPreviewMode {
   try {

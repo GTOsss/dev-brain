@@ -7,6 +7,7 @@ import { promises as fs } from 'fs';
 import { tmpdir } from 'os';
 import * as path from 'path';
 import { HarnessPresetsService } from '../harness/harness-presets.service';
+import { buildTitleAgentConfig } from '../harness/session-title-config';
 import { stripNullChars } from '../common/sanitize';
 import type {
   OpencodeAction,
@@ -389,6 +390,10 @@ export class OpencodeService {
     const providers = this.harnessPresets.buildOpencodeProviders();
     if (Object.keys(providers).length > 0) config.provider = providers;
     if (model) config.model = model;
+    // Название сессии OpenCode генерирует сам в фоне скрытым агентом `title`;
+    // кастомизируем только его промпт/модель, без отдельного вызова LLM.
+    const titleAgent = buildTitleAgentConfig(this.harnessPresets.getDataDir());
+    if (titleAgent) config.agents = titleAgent;
     return config;
   }
 
@@ -909,7 +914,7 @@ export class OpencodeService {
 
     // Нейтральная рабочая директория вне проекта: OpenCode не должен видеть
     // файлы и инструкции проекта пользователя.
-    const workspace = path.join(tmpdir(), 'ai-ide-commentary');
+    const workspace = path.join(tmpdir(), 'dev-brain-commentary');
     await fs.mkdir(workspace, { recursive: true });
 
     const configPath = path.join(
@@ -1031,7 +1036,7 @@ export class OpencodeService {
       throw new Error(`Некорректная модель OpenCode: ${model}`);
     }
 
-    const workspace = path.join(tmpdir(), 'ai-ide-commentary');
+    const workspace = path.join(tmpdir(), 'dev-brain-commentary');
     await fs.mkdir(workspace, { recursive: true });
 
     const configPath = path.join(

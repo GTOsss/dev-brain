@@ -1,27 +1,27 @@
 services:
   postgres:
     image: postgres:16-alpine
-    container_name: ai-ide-postgres
+    container_name: dev-brain-postgres
     restart: unless-stopped
     environment:
-      POSTGRES_USER: ${DB_USER:-ai_ide}
-      POSTGRES_PASSWORD: ${DB_PASSWORD:-ai_ide}
-      POSTGRES_DB: ${DB_NAME:-ai_ide}
+      POSTGRES_USER: ${DB_USER:-dev_brain}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-dev_brain}
+      POSTGRES_DB: ${DB_NAME:-dev_brain}
     ports:
       - "${DB_PORT:-5433}:5432"
     volumes:
-      - ai_ide_postgres_data:/var/lib/postgresql/data
+      - dev_brain_postgres_data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-ai_ide} -d ${DB_NAME:-ai_ide}"]
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-dev_brain} -d ${DB_NAME:-dev_brain}"]
       interval: 5s
       timeout: 5s
       retries: 10
 
   # Полигон для испытаний безопасного режима: живой Alpine-контейнер,
-  # в который можно заходить через `docker exec -it ai-ide-playground sh`.
+  # в который можно заходить через `docker exec -it dev-brain-playground sh`.
   playground:
     image: alpine:3.20
-    container_name: ai-ide-playground
+    container_name: dev-brain-playground
     restart: unless-stopped
     command: ["tail", "-f", "/dev/null"]
     tty: true
@@ -30,4 +30,4 @@ services:
       - ./temp/playground:/workspace
 
 volumes:
-  ai_ide_postgres_data:
+  dev_brain_postgres_data:

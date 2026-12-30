@@ -16,7 +16,7 @@ hover-превью и навигация по изменениям. Сам ре�
 - Hover над изменением показывает превью исходных (HEAD) и текущих строк: до 20 строк, строки
   обрезаются до 160 символов, удалённые строки показываются маркером `~~~`.
 - Переход по изменениям: `Ctrl+Shift+Alt+стрелки` — `Down`/`Right` к следующему,
-  `Up`/`Left` к предыдущему (событие `ai-ide:git-change` из `AppLayout`). Вне фокуса
+  `Up`/`Left` к предыдущему (событие `dev-brain:git-change` из `AppLayout`). Вне фокуса
   Monaco-редактора `Ctrl+Shift+Alt+←/→` отданы изменению ширины панелей (см.
   `.spec/4-рабочая-область/4-рабочая-область.md`); `↑/↓` работают всегда.
 - В статус-баре — строка «Git: N изм.» или «нет изменений».
@@ -34,7 +34,7 @@ hover-превью и навигация по изменениям. Сам ре�
 | `web/src/modules/editor/components/EditorArea.tsx` | Запрос `git-head-content`, пересчёт блоков, декорации, навигация, статус-бар «Git: N изм.» |
 | `web/src/modules/editor/components/MonacoDiffViewer.tsx` | Read-only Monaco diff для `CommitDiffViewer` |
 | `web/src/styles.css` | CSS-стили gutter-маркеров (`git-diff-added/modified/deleted-gutter`) |
-| `web/src/app/layout/AppLayout.tsx` | Глобальный хоткей `Ctrl+Shift+Alt+стрелки`: `↑/↓` и `←/→` в редакторе → событие `ai-ide:git-change`, `←/→` вне редактора → ширина панелей |
+| `web/src/app/layout/AppLayout.tsx` | Глобальный хоткей `Ctrl+Shift+Alt+стрелки`: `↑/↓` и `←/→` в редакторе → событие `dev-brain:git-change`, `←/→` вне редактора → ширина панелей |
 | `server/src/projects/project-git.service.ts` | `getHeadFileContent`: `git show HEAD:<path>`, бинарность/отсутствие в HEAD |
 | `server/src/projects/projects.controller.ts` | `GET /projects/:id/git-head-content?path=` |
 
@@ -56,7 +56,7 @@ hover-превью и навигация по изменениям. Сам ре�
 4. Пересчёт запускается по `onDidChangeModelContent` с дебаунсом 180 мс; при возврате фокуса окна
    HEAD-контент запрашивается заново.
 5. `AppLayout` слушает `Ctrl+Shift+Alt+Arrow*`: `↑/↓` и `←/→` при фокусе в Monaco отправляют
-   `CustomEvent('ai-ide:git-change', { detail: { direction: 'next' | 'prev' } })`; `EditorArea`
+   `CustomEvent('dev-brain:git-change', { detail: { direction: 'next' | 'prev' } })`; `EditorArea`
    переходит к следующему/предыдущему блоку и раскрывает позицию в редакторе. `←/→` вне
    редактора меняют ширину оглавления спецификации или сайдбара активной панели.
 6. Статус-бар получает число блоков и показывает «Git: N изм.» / «нет изменений».

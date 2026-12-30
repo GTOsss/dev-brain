@@ -5,7 +5,7 @@ import type {
   ServerCapabilities,
   WorkspaceEdit,
 } from 'vscode-languageserver-protocol';
-import type { ProjectSettings } from '@ai-ide/language-core';
+import type { ProjectSettings } from '@dev-brain/language-core';
 import type { DocumentStore } from '../documents/document-store';
 import type { ProviderStatusValue } from './provider-status.service';
 

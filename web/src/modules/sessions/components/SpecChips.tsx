@@ -1,5 +1,5 @@
 import { FileText, Folder, ListTodo, X } from 'lucide-react';
-import { splitSpecSegments, type SpecPathChip } from '@/shared/specPaths';
+import { splitSpecSegments, taskIdFromChip, type SpecPathChip } from '@/shared/specPaths';
 import { useTasksStore } from '@/modules/tasks/store';
 
 interface SpecChipProps {
@@ -12,16 +12,16 @@ interface SpecChipProps {
  * (`раздел / файл`), для каталога — только его имя, для задачи — её заголовок.
  */
 export function SpecChip({ chip, onRemove }: SpecChipProps) {
-  const taskTitle = useTasksStore((state) =>
-    chip.kind === 'task'
-      ? (() => {
-          const match = state.tasks.find(
-            (task) => `/${task.path}` === chip.token || task.path === chip.relativePath,
-          );
-          return match ? match.title || match.id : undefined;
-        })()
-      : undefined,
-  );
+  const taskTitle = useTasksStore((state) => {
+    if (chip.kind !== 'task') return undefined;
+    const taskId = taskIdFromChip(chip);
+    const match =
+      state.tasks.find((task) => task.id === taskId) ??
+      state.tasks.find(
+        (task) => `/${task.path}` === chip.token || task.path === chip.relativePath,
+      );
+    return match ? match.title || match.id : undefined;
+  });
   const label = chip.kind === 'task' ? taskTitle || chip.label : chip.label;
   return (
     <span

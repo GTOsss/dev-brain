@@ -13,7 +13,7 @@ export interface ProjectSystemFilesPrompt {
   missing: string[];
 }
 
-const ACTIVE_PROJECT_KEY = 'ai-ide-active-project';
+const ACTIVE_PROJECT_KEY = 'dev-brain-active-project';
 
 function readStoredProjectId(): string | null {
   return localStorage.getItem(ACTIVE_PROJECT_KEY);

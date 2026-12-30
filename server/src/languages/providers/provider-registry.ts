@@ -1,4 +1,4 @@
-import type { LanguageRegistrySnapshot, ServerManifest } from '@ai-ide/language-core';
+import type { LanguageRegistrySnapshot, ServerManifest } from '@dev-brain/language-core';
 import type { LoadedLanguagePack } from '../registry/language-pack.loader';
 import { ExternalLspProvider } from './external-lsp.provider';
 import { JsonLanguageProvider } from './json.provider';
@@ -95,7 +95,7 @@ export class ProviderRegistry {
     const key = `${pack.id}:baseline`;
     const existing = this.providers.get(key);
     if (existing) return existing;
-    const descriptors = new Map<string, import('@ai-ide/language-core').TreeSitterDescriptor>();
+    const descriptors = new Map<string, import('@dev-brain/language-core').TreeSitterDescriptor>();
     for (const language of snapshot.languages) {
       if (language.packId !== pack.id || !language.treeSitter || !language.enabled) continue;
       descriptors.set(language.id, language.treeSitter);
@@ -161,7 +161,7 @@ export class ProviderRegistry {
     }
   }
 
-  notifyConfigurationChanged(settings: import('@ai-ide/language-core').ProjectSettings): void {
+  notifyConfigurationChanged(settings: import('@dev-brain/language-core').ProjectSettings): void {
     for (const provider of this.providers.values()) {
       try {
         provider.didChangeConfiguration?.(settings);

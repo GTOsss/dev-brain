@@ -23,7 +23,7 @@ export interface StageOutcome {
   error?: string;
 }
 
-const VIEW_MODE_STORAGE_KEY = 'ai-ide-commit-view-mode';
+const VIEW_MODE_STORAGE_KEY = 'dev-brain-commit-view-mode';
 
 function readViewMode(): CommitViewMode {
   try {
@@ -101,7 +101,7 @@ let statusRequestSeq = 0;
 let diffRequestSeq = 0;
 
 function draftKey(projectId: string) {
-  return `ai-ide-commit-message:${projectId}`;
+  return `dev-brain-commit-message:${projectId}`;
 }
 
 function readDraft(projectId: string): string {

@@ -1,6 +1,6 @@
 # Языковые паки (Language Packs)
 
-Языковая поддержка в AI IDE полностью декларативная: ядро (`packages/language-core`,
+Языковая поддержка в Dev Brain полностью декларативная: ядро (`packages/language-core`,
 LSP-шлюз, клиент LSP, редактор) не содержит логики под конкретный язык. Язык
 описывается паком-директорией с манифестом `pack.json` и ассетами.
 
@@ -81,7 +81,7 @@ LSP-серверы запускаются только по описанию и�
 | `servers[]` | Провайдеры языка: внешний LSP (`provider: "lsp"`, по умолчанию) или встроенные (`json`, `markdown`) |
 | `languages[].treeSitter` | Файлы `*.wasm`, `tags.scm`, `folding.scm` для baseline-провайдера |
 
-Схема валидируется zod-схемой `packSchema` из `@ai-ide/language-core`. Невалидные
+Схема валидируется zod-схемой `packSchema` из `@dev-brain/language-core`. Невалидные
 манифесты и паки с несовместимым `engine` пропускаются с записью в лог.
 
 ## Как добавить подсветку для нового языка `*.foo`
@@ -130,7 +130,7 @@ foo/
 
 Внешний сервер запускается как дочерний процесс по stdio (`vscode-jsonrpc`),
 работает с UTF-16 позициями и реальными `file://` URI проекта. Сервер получает
-`workspace/configuration` из `.ai-ide/settings.json`; `workspace/applyEdit`
+`workspace/configuration` из `.dev-brain/settings.json`; `workspace/applyEdit`
 пробрасывается в редактор; `workspace/didChangeWatchedFiles` генерируется
 файловым watcher'ом проекта.
 
@@ -155,7 +155,7 @@ foo/
 установить по кнопке в разделе «Внешние языковые серверы» — они ставятся в
 `DATA_DIR/language-servers/<id>/`.
 
-## Настройки проекта `.ai-ide/settings.json`
+## Настройки проекта `.dev-brain/settings.json`
 
 ```json
 {
@@ -199,5 +199,5 @@ foo/
   статусами провайдеров.
 - `GET /api/projects/<id>/language-status` — статусы провайдеров проекта.
 - `GET /api/language-servers` — каталог известных серверов и их наличие.
-- Нотификации шлюза: `aiIde/languageStatus`, `aiIde/registryChanged`,
-  `aiIde/fileChanged`.
+- Нотификации шлюза: `dev-brain/languageStatus`, `dev-brain/registryChanged`,
+  `dev-brain/fileChanged`.

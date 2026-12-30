@@ -4,6 +4,6 @@ import { Controller, Get } from '@nestjs/common';
 export class AppController {
   @Get('health')
   health() {
-    return { status: 'ok', service: 'ai-ide' };
+    return { status: 'ok', service: 'dev-brain' };
   }
 }

@@ -19,7 +19,7 @@ const KNOWN_SERVERS: KnownLanguageServer[] = [
   {
     id: 'typescript',
     name: 'TypeScript / JavaScript (vtsls)',
-    description: 'Поставляется вместе с сервером AI IDE, отдельная установка не требуется.',
+    description: 'Поставляется вместе с сервером Dev Brain, отдельная установка не требуется.',
     languages: ['typescript', 'typescriptreact', 'javascript', 'javascriptreact'],
     bundled: true,
   },
@@ -105,7 +105,7 @@ export class LanguageServerInstallerService {
   async install(serverId: string): Promise<LanguageServerInstallStatus> {
     const server = KNOWN_SERVERS.find((item) => item.id === serverId);
     if (!server) throw new BadRequestException('Неизвестный языковой сервер');
-    if (server.bundled) throw new BadRequestException('Этот сервер уже встроен в AI IDE');
+    if (server.bundled) throw new BadRequestException('Этот сервер уже встроен в Dev Brain');
     if (!server.npm) throw new BadRequestException('Для сервера не задан npm-пакет');
     if (this.installing.has(serverId)) {
       throw new BadRequestException('Установка уже выполняется');
@@ -114,7 +114,7 @@ export class LanguageServerInstallerService {
     await fs.mkdir(dir, { recursive: true });
     await fs.writeFile(
       path.join(dir, 'package.json'),
-      `${JSON.stringify({ name: `ai-ide-server-${serverId}`, private: true, version: '1.0.0' }, null, 2)}\n`,
+      `${JSON.stringify({ name: `dev-brain-server-${serverId}`, private: true, version: '1.0.0' }, null, 2)}\n`,
       'utf8',
     );
     this.installing.add(serverId);

@@ -1,4 +1,4 @@
-const SESSION_DRAFT_KEY_PREFIX = 'ai-ide:session-draft:';
+const SESSION_DRAFT_KEY_PREFIX = 'dev-brain:session-draft:';
 
 function draftKey(sessionId: string): string {
   return `${SESSION_DRAFT_KEY_PREFIX}${sessionId}`;

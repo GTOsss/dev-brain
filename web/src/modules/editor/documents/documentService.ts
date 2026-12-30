@@ -1,6 +1,6 @@
 import { monaco } from '../monaco/setup';
-import { detectLanguage } from '@ai-ide/language-core';
-import type { LanguageRegistrySnapshot } from '@ai-ide/language-core';
+import { detectLanguage } from '@dev-brain/language-core';
+import type { LanguageRegistrySnapshot } from '@dev-brain/language-core';
 import { api, ApiError } from '@/shared/api/client';
 import type { ProjectFileContent } from '@/shared/types';
 import { joinProjectPath } from '@/modules/projects/utils';

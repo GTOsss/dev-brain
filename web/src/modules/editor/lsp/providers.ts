@@ -1,7 +1,7 @@
 import { monaco } from '../monaco/setup';
 import type * as Monaco from 'monaco-editor';
-import { SEMANTIC_TOKEN_MODIFIERS, SEMANTIC_TOKEN_TYPES } from '@ai-ide/language-core';
-import type { LanguageDto, LanguageRegistrySnapshot } from '@ai-ide/language-core';
+import { SEMANTIC_TOKEN_MODIFIERS, SEMANTIC_TOKEN_TYPES } from '@dev-brain/language-core';
+import type { LanguageDto, LanguageRegistrySnapshot } from '@dev-brain/language-core';
 import { getActiveLspClient } from './context';
 import { applyWorkspaceEditClient, executeLspCommand } from './applyEdit';
 import { useEditorStore } from '../store';
@@ -174,7 +174,7 @@ function toMonacoCommand(command: any, model: Monaco.editor.ITextModel, position
   );
   let id: string;
   if (!entry) {
-    const generated = `ai-ide.lsp.command.${++lspCommandSeq}`;
+    const generated = `dev-brain.lsp.command.${++lspCommandSeq}`;
     lspCommandRegistry.set(generated, { command: command.command, args: command.arguments ?? [] });
     try {
       monaco.editor.registerCommand(generated, () => {
@@ -284,7 +284,7 @@ function convertDiagnosticsFromMarkers(markers: Monaco.editor.IMarkerData[]): an
   }));
 }
 
-const EXECUTE_CODE_ACTION_COMMAND = 'ai-ide.lsp.executeCodeAction';
+const EXECUTE_CODE_ACTION_COMMAND = 'dev-brain.lsp.executeCodeAction';
 const registeredCodeActions = new Map<string, any>();
 let codeActionSeq = 0;
 
@@ -316,7 +316,7 @@ function toMonacoCodeAction(action: any): Monaco.languages.CodeAction | null {
   if (action.kind === 'command' || (!action.edit && action.command && !action.disabled)) {
     // Простая команда — оборачиваем в наш обработчик.
     const lspAction = action.kind === 'command' ? { title, command: action.command } : action;
-    const id = `ai-ide.lsp.codeAction.${++codeActionSeq}`;
+    const id = `dev-brain.lsp.codeAction.${++codeActionSeq}`;
     registeredCodeActions.set(id, lspAction);
     return {
       title,
@@ -329,7 +329,7 @@ function toMonacoCodeAction(action: any): Monaco.languages.CodeAction | null {
       },
     } as Monaco.languages.CodeAction;
   }
-  const id = `ai-ide.lsp.codeAction.${++codeActionSeq}`;
+  const id = `dev-brain.lsp.codeAction.${++codeActionSeq}`;
   registeredCodeActions.set(id, action);
   return {
     title,
@@ -998,7 +998,7 @@ let codeLensCommandSeq = 0;
 
 function toMonacoLensCommand(command: any): Monaco.languages.Command | undefined {
   if (!command || typeof command.command !== 'string') return undefined;
-  const id = `ai-ide.lsp.lensCommand.${++codeLensCommandSeq}`;
+  const id = `dev-brain.lsp.lensCommand.${++codeLensCommandSeq}`;
   codeLensCommandRegistry.set(id, { command: command.command, arguments: command.arguments ?? [] });
   try {
     monaco.editor.registerCommand(id, () => {

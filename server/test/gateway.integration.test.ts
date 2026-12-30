@@ -20,7 +20,7 @@ import { GatewaySession } from '../src/languages/gateway/gateway-session';
  * initialize, didOpen, диагностика, запросы и маршрутизация в vtsls.
  */
 test('LSP-шлюз + vtsls: initialize, диагностика, hover, completion, symbols, definition', async (t) => {
-  const root = await mkdtemp(path.join(os.tmpdir(), 'ai-ide-gw-'));
+  const root = await mkdtemp(path.join(os.tmpdir(), 'dev-brain-gw-'));
   await writeFile(
     path.join(root, 'tsconfig.json'),
     JSON.stringify({

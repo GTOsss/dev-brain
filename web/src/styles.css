@@ -177,6 +177,10 @@
   color: #93c5fd;
 }
 
+.session-chip-line .spec-chip {
+  max-width: 100%;
+}
+
 .spec-chip-dir {
   display: inline-flex;
   min-width: 0;

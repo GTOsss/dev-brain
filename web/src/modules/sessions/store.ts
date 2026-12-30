@@ -15,6 +15,7 @@ import type {
   OpencodeForm,
   OpencodeFormAnswer,
   Session,
+  SessionOrigin,
   SessionPermission,
 } from '@/shared/types';
 
@@ -45,7 +46,7 @@ function resolveSocketUrl(): string | undefined {
   return `${window.location.protocol}//${window.location.hostname}:3001`;
 }
 
-const ACTIVE_SESSION_KEY_PREFIX = 'ai-ide:active-session:';
+const ACTIVE_SESSION_KEY_PREFIX = 'dev-brain:active-session:';
 
 function readStoredSessionId(projectId: string): string | null {
   try {
@@ -661,13 +662,22 @@ export const useSessionsStore = create<SessionsState>((set, get) => ({
       },
     );
 
-    currentSocket.on('session:updated', (payload: { sessionId: string; title: string }) => {
-      set((state) => ({
-        sessions: state.sessions.map((session) =>
-          session.id === payload.sessionId ? { ...session, title: payload.title } : session,
-        ),
-      }));
-    });
+    currentSocket.on(
+      'session:updated',
+      (payload: { sessionId: string; title?: string; origin?: SessionOrigin }) => {
+        set((state) => ({
+          sessions: state.sessions.map((session) =>
+            session.id === payload.sessionId
+              ? {
+                  ...session,
+                  ...(typeof payload.title === 'string' ? { title: payload.title } : {}),
+                  ...(payload.origin !== undefined ? { origin: payload.origin } : {}),
+                }
+              : session,
+          ),
+        }));
+      },
+    );
 
     currentSocket.on('session:error', (payload: { sessionId?: string; message: string }) => {
       if (payload.sessionId && payload.sessionId !== get().activeSessionId) return;

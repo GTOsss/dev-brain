@@ -4,7 +4,7 @@ import * as path from 'path';
 import { URI } from 'vscode-uri';
 import type { TextDocument } from 'vscode-languageserver-textdocument';
 import type { CancellationToken, Diagnostic, ServerCapabilities } from 'vscode-languageserver-protocol';
-import type { ProjectSettings } from '@ai-ide/language-core';
+import type { ProjectSettings } from '@dev-brain/language-core';
 import type { ProviderStatusValue } from './provider-status.service';
 import type { LanguageProvider, ProviderContext } from './provider.types';
 
@@ -216,19 +216,19 @@ const DOCKER_COMPOSE_SCHEMA = {
 };
 
 const BUILTIN_SCHEMAS: Array<{ uri: string; fileMatch: string[]; schema: unknown }> = [
-  { uri: 'ai-ide://schemas/package.json', fileMatch: ['package.json'], schema: PACKAGE_SCHEMA },
+  { uri: 'dev-brain://schemas/package.json', fileMatch: ['package.json'], schema: PACKAGE_SCHEMA },
   {
-    uri: 'ai-ide://schemas/tsconfig.json',
+    uri: 'dev-brain://schemas/tsconfig.json',
     fileMatch: ['tsconfig.json', 'tsconfig.*.json', 'jsconfig.json', 'jsconfig.*.json'],
     schema: TSCONFIG_SCHEMA,
   },
   {
-    uri: 'ai-ide://schemas/eslintrc.json',
+    uri: 'dev-brain://schemas/eslintrc.json',
     fileMatch: ['.eslintrc', '.eslintrc.json'],
     schema: ESLINTRC_SCHEMA,
   },
   {
-    uri: 'ai-ide://schemas/docker-compose.json',
+    uri: 'dev-brain://schemas/docker-compose.json',
     fileMatch: ['docker-compose.json', 'docker-compose.*.json'],
     schema: DOCKER_COMPOSE_SCHEMA,
   },
@@ -335,7 +335,7 @@ export class JsonLanguageProvider implements LanguageProvider {
   }
 
   private async fetchSchemaText(uri: string): Promise<string> {
-    if (uri.startsWith('ai-ide://')) {
+    if (uri.startsWith('dev-brain://')) {
       const builtin = BUILTIN_SCHEMAS.find((item) => item.uri === uri);
       if (builtin) return JSON.stringify(builtin.schema);
       throw new Error(`Неизвестная схема ${uri}`);
@@ -345,7 +345,7 @@ export class JsonLanguageProvider implements LanguageProvider {
     const cacheFile = path.join(cacheDir, `${key}.json`);
     try {
       const response = await fetch(uri, {
-        headers: { 'User-Agent': 'AI-IDE', Accept: 'application/json' },
+        headers: { 'User-Agent': 'dev-brain', Accept: 'application/json' },
         signal: AbortSignal.timeout(8000),
       });
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
@@ -386,7 +386,7 @@ export class JsonLanguageProvider implements LanguageProvider {
     if (!catalog) {
       try {
         const response = await fetch('https://www.schemastore.org/api/json/catalog.json', {
-          headers: { 'User-Agent': 'AI-IDE', Accept: 'application/json' },
+          headers: { 'User-Agent': 'dev-brain', Accept: 'application/json' },
           signal: AbortSignal.timeout(8000),
         });
         if (response.ok) {
@@ -424,7 +424,7 @@ export class JsonLanguageProvider implements LanguageProvider {
       if (!fileMatch.length) continue;
       if (entry.schema && typeof entry.schema === 'object') {
         configs.push({
-          uri: `ai-ide://schemas/user-${index}.json`,
+          uri: `dev-brain://schemas/user-${index}.json`,
           fileMatch,
           schema: entry.schema,
         });

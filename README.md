@@ -1,4 +1,4 @@
-# AI IDE
+# Dev Brain
 
 Среда разработки с AI-сессиями на базе OpenCode harness: NestJS API + React WebUI (Vite). Пользователь открывает проект (физическую директорию на машине), создаёт AI-сессии и работает с harness в корне проекта. Интерфейс стилизован под IDE от JetBrains: слева activity bar с панелями «Проект» (Alt+1), «AI-сессии» (Alt+2) и режимом коммита Git (Ctrl+K).
 
@@ -51,7 +51,7 @@ npm run build:desk       # сборка web + Tauri bundle (требует Rust)
 PostgreSQL доступен с хоста на порту `5433` (внутри Docker-контейнера он слушает `5432`), бэкенд подключается к `localhost:5433`:
 
 ```bash
-psql -h localhost -p 5433 -U ai_ide -d ai_ide
+psql -h localhost -p 5433 -U dev_brain -d dev_brain
 ```
 
 ## Продакшн-режим
@@ -67,7 +67,7 @@ npm run prod           # Postgres в Docker + сборка + NestJS API :3001 + 
 | Переменная | По умолчанию | Описание |
 | --- | --- | --- |
 | `DB_HOST` / `DB_PORT` | `localhost` / `5433` | Подключение к PostgreSQL |
-| `DB_USER` / `DB_PASSWORD` / `DB_NAME` | `ai_ide` | Учётные данные БД |
+| `DB_USER` / `DB_PASSWORD` / `DB_NAME` | `dev_brain` | Учётные данные БД |
 | `API_PORT` | `3001` | Порт NestJS |
 | `WEB_PORT` | `5173` | Порт WebUI |
 | `VITE_API_URL` | `http://127.0.0.1:3001` | Origin API для desktop UI (в web задаёт цель Vite-прокси) |
@@ -82,7 +82,7 @@ npm run prod           # Postgres в Docker + сборка + NestJS API :3001 + 
 ## Структура
 
 ```
-ai-ide/
+dev-brain/
 ├── docker-compose.yml        # PostgreSQL и Alpine-полигон для разработки
 ├── data/harness-presets.json # Пресеты моделей harness
 ├── scripts/wait-for-api.mjs  # Ожидание готовности API перед стартом WebUI

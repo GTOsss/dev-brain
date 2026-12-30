@@ -1,11 +1,11 @@
 import { create } from 'zustand';
 
-const EDITOR_SETTINGS_KEY = 'ai-ide-editor-settings-v1';
+const EDITOR_SETTINGS_KEY = 'dev-brain-editor-settings-v1';
 
 export type MarkdownPreviewMode = 'editor' | 'split' | 'preview';
 
 export interface EditorSettings {
-  theme: 'ai-ide-dark' | 'ai-ide-contrast';
+  theme: 'dev-brain-dark' | 'dev-brain-contrast';
   fontSize: number;
   lineHeight: number;
   fontFamily: string;
@@ -27,7 +27,7 @@ export interface EditorSettings {
 }
 
 export const DEFAULT_EDITOR_SETTINGS: EditorSettings = {
-  theme: 'ai-ide-dark',
+  theme: 'dev-brain-dark',
   fontSize: 13,
   lineHeight: 20,
   fontFamily: "'JetBrains Mono', 'Cascadia Code', Consolas, 'Courier New', monospace",
@@ -110,7 +110,7 @@ interface PersistedEditorState {
 }
 
 function tabsStorageKey(projectId: string) {
-  return `ai-ide-editor-tabs:${projectId}`;
+  return `dev-brain-editor-tabs:${projectId}`;
 }
 
 export function readPersistedEditorState(projectId: string | null): PersistedEditorState {

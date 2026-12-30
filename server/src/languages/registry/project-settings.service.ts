@@ -1,9 +1,9 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { promises as fs } from 'fs';
 import * as path from 'path';
-import type { ProjectSettings } from '@ai-ide/language-core';
+import type { ProjectSettings } from '@dev-brain/language-core';
 
-const SETTINGS_DIR = '.ai-ide';
+const SETTINGS_DIR = '.dev-brain';
 const SETTINGS_FILE = 'settings.json';
 
 const DEFAULT_SETTINGS: ProjectSettings = {
@@ -55,7 +55,7 @@ function deepMerge<T extends Record<string, unknown>>(base: T, override: Record<
 }
 
 /**
- * Настройки проекта в `.ai-ide/settings.json` (в корне проекта).
+ * Настройки проекта в `.dev-brain/settings.json` (в корне проекта).
  * Файл читается с кэшем по mtime; запись атомарная.
  */
 @Injectable()

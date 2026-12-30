@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react';
 import { monaco, applyEditorTheme } from '@/modules/editor/monaco/setup';
 import { editorModelService } from '@/modules/editor/monaco/modelService';
 import { editorViewStates } from '@/modules/editor/monaco/viewStates';
+import { installWebStormMultiCursor } from '@/modules/editor/monaco/webstormMultiCursor';
 import { useEditorStore } from '@/modules/editor/store';
 import { useSpecStore } from '../store';
 
@@ -48,6 +49,9 @@ export function SpecSourceEditor({
       renderLineHighlight: 'all',
       padding: { top: 8, bottom: 8 },
       fixedOverflowWidgets: true,
+      multiCursorModifier: 'alt',
+      multiCursorMergeOverlapping: true,
+      multiCursorPaste: 'spread',
       readOnly: Boolean(meta?.truncated),
       unicodeHighlight: {
         ambiguousCharacters: false,
@@ -59,6 +63,7 @@ export function SpecSourceEditor({
     });
 
     editorRef.current = editor;
+    const multiCursorDisposable = installWebStormMultiCursor(editor);
 
     const viewState = editorViewStates.get(uri);
     if (viewState) editor.restoreViewState(viewState);
@@ -81,6 +86,7 @@ export function SpecSourceEditor({
 
     return () => {
       unsubscribe();
+      multiCursorDisposable.dispose();
       const currentModel = editor.getModel();
       if (currentModel) {
         editorViewStates.set(uri, editor.saveViewState());

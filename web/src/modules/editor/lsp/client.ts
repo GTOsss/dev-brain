@@ -4,7 +4,7 @@ import {
   type CancellationToken,
   type MessageConnection,
 } from 'vscode-jsonrpc/browser';
-import { SEMANTIC_TOKEN_MODIFIERS, SEMANTIC_TOKEN_TYPES } from '@ai-ide/language-core';
+import { SEMANTIC_TOKEN_MODIFIERS, SEMANTIC_TOKEN_TYPES } from '@dev-brain/language-core';
 import { api } from '@/shared/api/client';
 import { apiWebSocketUrl } from '@/shared/api/config';
 import { WebSocketMessageReader, WebSocketMessageWriter } from './transport';
@@ -144,7 +144,7 @@ function buildClientCapabilities() {
 }
 
 /**
- * Тонкий LSP-клиент AI IDE: подключается к `/ws/languages` по одноразовому
+ * Тонкий LSP-клиент Dev Brain: подключается к `/ws/languages` по одноразовому
  * тикету, ведёт JSON-RPC соединение, поддерживает отмену запросов и
  * переподключение с backoff и переоткрытием документов.
  */
@@ -322,7 +322,7 @@ export class LspClient {
     try {
       await connection.sendRequest('initialize', {
         processId: null,
-        clientInfo: { name: 'AI IDE Web', version: '0.1.0' },
+        clientInfo: { name: 'Dev Brain Web', version: '0.1.0' },
         locale: 'ru',
         rootUri: this.callbacks.getRootUri(),
         workspaceFolders: [

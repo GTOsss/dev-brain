@@ -1,6 +1,6 @@
 import { monaco, applyEditorTheme } from '../monaco/setup';
 import type * as Monaco from 'monaco-editor';
-import type { LanguageRegistrySnapshot, ProjectSettings } from '@ai-ide/language-core';
+import type { LanguageRegistrySnapshot, ProjectSettings } from '@dev-brain/language-core';
 import { getToken } from '@/shared/api/client';
 import { apiUrl } from '@/shared/api/config';
 import { useEditorStore } from '../store';

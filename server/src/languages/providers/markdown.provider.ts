@@ -2,7 +2,7 @@ import { promises as fs } from 'fs';
 import { URI } from 'vscode-uri';
 import { TextDocument } from 'vscode-languageserver-textdocument';
 import type { CancellationToken, Diagnostic, ServerCapabilities } from 'vscode-languageserver-protocol';
-import type { ProjectSettings } from '@ai-ide/language-core';
+import type { ProjectSettings } from '@dev-brain/language-core';
 import type { ProviderStatusValue } from './provider-status.service';
 import type { LanguageProvider, ProviderContext } from './provider.types';
 import {

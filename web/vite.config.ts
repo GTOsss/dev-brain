@@ -35,7 +35,7 @@ export default defineConfig(({ mode }) => {
     optimizeDeps: {
       // Workspace-пакет отдаёт ESM-обёртку над CJS: без предсборки Vite
       // раздаёт index.cjs как есть, и импорт default в index.mjs падает.
-      include: ['@ai-ide/language-core'],
+      include: ['@dev-brain/language-core'],
     },
     build: {
       commonjsOptions: {

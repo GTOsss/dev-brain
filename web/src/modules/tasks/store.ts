@@ -23,8 +23,8 @@ import {
   type TaskStatusFilter,
 } from './taskView';
 
-const SORT_KEY = 'ai-ide:tasks-sort';
-const FILTER_KEY = 'ai-ide:tasks-status-filter';
+const SORT_KEY = 'dev-brain:tasks-sort';
+const FILTER_KEY = 'dev-brain:tasks-status-filter';
 
 function readSort(): TaskSort {
   try {

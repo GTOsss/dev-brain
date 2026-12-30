@@ -26,6 +26,8 @@ import { SessionFormPanel } from '@/modules/sessions/components/SessionFormPanel
 import { SessionMessageList } from '@/modules/sessions/components/SessionMessageList';
 import { SessionPermissionPanel } from '@/modules/sessions/components/SessionPermissionPanel';
 import { SpecPicker } from '@/modules/sessions/components/SpecPicker';
+import { SpecChip } from '@/modules/sessions/components/SpecChips';
+import { describeSession } from '@/modules/sessions/sessionPresentation';
 import { CommitMainView } from '@/modules/git';
 import { TasksMainView } from '@/modules/tasks';
 import { SpecMainView } from '@/modules/spec';
@@ -310,7 +312,7 @@ export function WorkspacePage() {
               <Sparkles size={22} />
             </div>
             <div>
-              <h1 className="text-xl font-semibold text-white">AI IDE</h1>
+              <h1 className="text-xl font-semibold text-white">Dev Brain</h1>
               <p className="text-sm text-slate-400">
                 Здравствуйте, {user?.displayName || user?.username}. Откройте проект, чтобы начать работу.
               </p>
@@ -439,13 +441,25 @@ export function WorkspacePage() {
   const harnessActionsCount =
     messages.reduce((count, message) => count + (message.actions?.length ?? 0), 0) +
     liveActions.length;
+  const activeSessionPresentation = describeSession(activeSession);
 
   return (
     <div className="flex h-full min-w-0 flex-col bg-[#1e1f22]">
       <div className="flex min-h-10 shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b border-black/40 bg-[#2b2d30] px-4 py-1">
         <div className="flex min-w-0 items-center gap-2">
           <MessageSquare size={15} className="shrink-0 text-blue-400" />
-          <span className="truncate text-sm font-medium text-slate-200">{activeSession.title}</span>
+          {activeSessionPresentation.title && (
+            <span className="truncate text-sm font-medium text-slate-200">
+              {activeSessionPresentation.title}
+            </span>
+          )}
+          {activeSessionPresentation.chips.length > 0 && (
+            <span className="flex min-w-0 flex-wrap items-center gap-1">
+              {activeSessionPresentation.chips.map((chip) => (
+                <SpecChip key={chip.token} chip={chip} />
+              ))}
+            </span>
+          )}
           <span className="truncate text-xs text-slate-500">{activeProject.name}</span>
         </div>
 

@@ -13,14 +13,14 @@ import {
   remapSemanticTokens,
   SEMANTIC_TOKEN_MODIFIERS,
   SEMANTIC_TOKEN_TYPES,
-} from '@ai-ide/language-core';
+} from '@dev-brain/language-core';
 import type {
   Diagnostic,
   InitializeResult,
   ServerCapabilities,
   WorkspaceEdit,
 } from 'vscode-languageserver-protocol';
-import type { ProjectSettings, ServerManifest } from '@ai-ide/language-core';
+import type { ProjectSettings, ServerManifest } from '@dev-brain/language-core';
 import type { ProviderStatusValue } from './provider-status.service';
 import type { LanguageProvider, ProviderContext } from './provider.types';
 import type { TextDocument } from 'vscode-languageserver-textdocument';
@@ -443,7 +443,7 @@ export class ExternalLspProvider implements LanguageProvider {
     try {
       const result = await connection.sendRequest<InitializeResult>('initialize', {
         processId: process.pid,
-        clientInfo: { name: 'AI IDE', version: '0.1.0' },
+        clientInfo: { name: 'Dev Brain', version: '0.1.0' },
         locale: 'ru',
         rootPath,
         rootUri,
@@ -577,7 +577,7 @@ export class ExternalLspProvider implements LanguageProvider {
     }
     const local = path.join(this.ctx.projectPath, 'node_modules', 'typescript', 'lib');
     if (existsSync(local)) return local;
-    // Бандл-версия TypeScript, поставляемая с сервером (зависимость @ai-ide/server).
+    // Бандл-версия TypeScript, поставляемая с сервером (зависимость @dev-brain/server).
     try {
       const bundled = require.resolve('typescript/lib/tsserver.js');
       const bundledLib = path.dirname(bundled);

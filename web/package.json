@@ -1,5 +1,5 @@
 {
-  "name": "@ai-ide/web",
+  "name": "@dev-brain/web",
   "version": "0.1.0",
   "private": true,
   "type": "module",
@@ -14,7 +14,7 @@
     "preview": "vite preview"
   },
   "dependencies": {
-    "@ai-ide/language-core": "*",
+    "@dev-brain/language-core": "*",
     "@tauri-apps/api": "^2.13.0",
     "highlight.js": "^11.13.0",
     "lucide-react": "^1.95.0",

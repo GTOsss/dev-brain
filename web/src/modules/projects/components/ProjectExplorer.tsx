@@ -476,8 +476,8 @@ export function ProjectExplorer() {
         treeRef.current?.focus({ preventScroll: true });
       });
     };
-    window.addEventListener('ai-ide:focus-explorer', onFocusExplorer);
-    return () => window.removeEventListener('ai-ide:focus-explorer', onFocusExplorer);
+    window.addEventListener('dev-brain:focus-explorer', onFocusExplorer);
+    return () => window.removeEventListener('dev-brain:focus-explorer', onFocusExplorer);
   }, []);
 
   const gitLookup = useMemo(() => buildGitTreeLookup(gitEntries), [gitEntries]);

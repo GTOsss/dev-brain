@@ -1,5 +1,5 @@
 {
-  "name": "@ai-ide/server",
+  "name": "@dev-brain/server",
   "version": "0.1.0",
   "private": true,
   "scripts": {
@@ -9,7 +9,7 @@
     "test:language": "cross-env TS_NODE_TRANSPILE_ONLY=true node -r ts-node/register/transpile-only --test test/document-store.test.ts test/task-spec-completion.test.ts test/ticket.test.ts test/vtsls.integration.test.ts test/gateway.integration.test.ts"
   },
   "dependencies": {
-    "@ai-ide/language-core": "*",
+    "@dev-brain/language-core": "*",
     "@nestjs/common": "^11.0.0",
     "@nestjs/config": "^4.0.0",
     "@nestjs/core": "^11.0.0",

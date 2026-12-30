@@ -29,6 +29,10 @@ import { monaco, applyEditorTheme } from '../monaco/setup';
 import type * as Monaco from 'monaco-editor';
 import { editorModelService } from '../monaco/modelService';
 import { editorViewStates } from '../monaco/viewStates';
+import {
+  installWebStormMultiCursor,
+  type MultiCursorState,
+} from '../monaco/webstormMultiCursor';
 import { documentService, onEditorReload } from '../documents/documentService';
 import { useEditorStore, type EditorConflict } from '../store';
 import { useProblemsStore, diagnosticToProblem, type ProblemItem } from '../problems/store';
@@ -209,6 +213,13 @@ export function EditorArea({ hideTabs = false }: { hideTabs?: boolean } = {}) {
   const [symbolsRevision, setSymbolsRevision] = useState(0);
   const [quick, setQuick] = useState<QuickState | null>(null);
   const [copied, setCopied] = useState(false);
+  const [multiCursor, setMultiCursor] = useState<MultiCursorState>({ active: false, count: 1 });
+
+  const handleMultiCursorState = useCallback((next: MultiCursorState) => {
+    setMultiCursor((previous) =>
+      previous.active === next.active && previous.count === next.count ? previous : next,
+    );
+  }, []);
 
   /* ------------------------------- Markdown-превью ------------------------------- */
 
@@ -458,10 +469,10 @@ export function EditorArea({ hideTabs = false }: { hideTabs?: boolean } = {}) {
       const detail = (event as CustomEvent<PendingReveal>).detail;
       if (detail?.uri) requestReveal(detail);
     };
-    window.addEventListener('ai-ide:reveal-location', onWindowReveal);
+    window.addEventListener('dev-brain:reveal-location', onWindowReveal);
     return () => {
       setEditorRevealHandler(null);
-      window.removeEventListener('ai-ide:reveal-location', onWindowReveal);
+      window.removeEventListener('dev-brain:reveal-location', onWindowReveal);
     };
   }, [requestReveal]);
 
@@ -492,6 +503,9 @@ export function EditorArea({ hideTabs = false }: { hideTabs?: boolean } = {}) {
       renderLineHighlight: 'all',
       glyphMargin: true,
       overviewRulerLanes: 3,
+      multiCursorModifier: 'alt',
+      multiCursorMergeOverlapping: true,
+      multiCursorPaste: 'spread',
       guides: {
         bracketPairs: useEditorStore.getState().settings.bracketPairColorization,
         bracketPairsHorizontal: false,
@@ -529,6 +543,7 @@ export function EditorArea({ hideTabs = false }: { hideTabs?: boolean } = {}) {
       unicodeHighlight: unicodeHighlightOptionsForLanguage(undefined),
     });
     editorRef.current = editor;
+    const multiCursorDisposable = installWebStormMultiCursor(editor, handleMultiCursorState);
 
     const unicodeLanguageDisposable = editor.onDidChangeModelLanguage(() => {
       editor.updateOptions({
@@ -691,6 +706,12 @@ export function EditorArea({ hideTabs = false }: { hideTabs?: boolean } = {}) {
       toggleOutline: () => useEditorStore.getState().setOutlineOpen(!useEditorStore.getState().outlineOpen),
       toggleWordWrap,
       toggleComment: () => runAction('editor.action.commentLine'),
+      addCursorAbove: () => {
+        editor.trigger('dev-brain', 'editor.action.insertCursorAbove', null);
+      },
+      addCursorBelow: () => {
+        editor.trigger('dev-brain', 'editor.action.insertCursorBelow', null);
+      },
     };
 
     const register = (
@@ -716,124 +737,126 @@ export function EditorArea({ hideTabs = false }: { hideTabs?: boolean } = {}) {
     const alt = monaco.KeyMod.Alt;
     const key = (code: number) => code;
 
-    register('ai-ide.save', 'Сохранить файл', 'saveActive', {
+    register('dev-brain.save', 'Сохранить файл', 'saveActive', {
       keybindings: [ctrl | key(monaco.KeyCode.KeyS)],
     });
-    register('ai-ide.saveAll', 'Сохранить все файлы', 'saveAll', {
+    register('dev-brain.saveAll', 'Сохранить все файлы', 'saveAll', {
       keybindings: [ctrl | shift | key(monaco.KeyCode.KeyS)],
     });
-    register('ai-ide.closeTab', 'Закрыть вкладку', 'closeActive', {
+    register('dev-brain.closeTab', 'Закрыть вкладку', 'closeActive', {
       keybindings: [ctrl | key(monaco.KeyCode.KeyW), ctrl | key(monaco.KeyCode.F4)],
     });
-    register('ai-ide.nextTab', 'Следующая вкладка', 'nextTab', {
+    register('dev-brain.nextTab', 'Следующая вкладка', 'nextTab', {
       keybindings: [ctrl | key(monaco.KeyCode.Tab), ctrl | key(monaco.KeyCode.PageDown)],
     });
-    register('ai-ide.prevTab', 'Предыдущая вкладка', 'prevTab', {
+    register('dev-brain.prevTab', 'Предыдущая вкладка', 'prevTab', {
       keybindings: [ctrl | shift | key(monaco.KeyCode.Tab), ctrl | key(monaco.KeyCode.PageUp)],
     });
-    register('ai-ide.quickOpenFiles', 'Быстрый переход к файлу', 'quickFiles', {
+    register('dev-brain.quickOpenFiles', 'Быстрый переход к файлу', 'quickFiles', {
       keybindings: [ctrl | key(monaco.KeyCode.KeyP)],
     });
-    register('ai-ide.workspaceSymbols', 'Поиск символа в проекте', 'quickSymbols', {
+    register('dev-brain.workspaceSymbols', 'Поиск символа в проекте', 'quickSymbols', {
       keybindings: [ctrl | key(monaco.KeyCode.KeyT)],
     });
-    register('ai-ide.documentOutline', 'Символы текущего файла', 'quickOutline', {
+    register('dev-brain.documentOutline', 'Символы текущего файла', 'quickOutline', {
       keybindings: [ctrl | shift | key(monaco.KeyCode.KeyO)],
     });
-    register('ai-ide.callHierarchy', 'Иерархия вызовов', 'callHierarchy', {
+    register('dev-brain.callHierarchy', 'Иерархия вызовов', 'callHierarchy', {
       keybindings: [ctrl | alt | key(monaco.KeyCode.KeyH)],
       contextMenuGroupId: 'navigation',
       contextMenuOrder: 20,
     });
-    register('ai-ide.typeHierarchy', 'Иерархия типов', 'typeHierarchy', {
+    register('dev-brain.typeHierarchy', 'Иерархия типов', 'typeHierarchy', {
       contextMenuGroupId: 'navigation',
       contextMenuOrder: 21,
     });
-    register('ai-ide.formatDocument', 'Форматировать документ', 'formatDocument', {
+    register('dev-brain.formatDocument', 'Форматировать документ', 'formatDocument', {
       keybindings: [shift | alt | key(monaco.KeyCode.KeyF)],
       contextMenuGroupId: '1_modification',
       contextMenuOrder: 1.1,
     });
-    register('ai-ide.quickFix', 'Быстрое исправление (Quick Fix)', 'quickFix', {
+    register('dev-brain.quickFix', 'Быстрое исправление (Quick Fix)', 'quickFix', {
       keybindings: [ctrl | key(monaco.KeyCode.Digit1)],
       contextMenuGroupId: '1_modification',
       contextMenuOrder: 1.2,
     });
-    register('ai-ide.organizeImports', 'Организовать импорты', 'organizeImports', {
+    register('dev-brain.organizeImports', 'Организовать импорты', 'organizeImports', {
       contextMenuGroupId: '1_modification',
       contextMenuOrder: 1.3,
     });
-    register('ai-ide.sourceFixAll', 'Исправить все проблемы (Fix All)', 'sourceFixAll', {
+    register('dev-brain.sourceFixAll', 'Исправить все проблемы (Fix All)', 'sourceFixAll', {
       contextMenuGroupId: '1_modification',
       contextMenuOrder: 1.4,
     });
-    register('ai-ide.renameSymbol', 'Переименовать символ', 'renameSymbol', {
+    register('dev-brain.renameSymbol', 'Переименовать символ', 'renameSymbol', {
       keybindings: [key(monaco.KeyCode.F2)],
       contextMenuGroupId: '1_modification',
       contextMenuOrder: 1.5,
     });
-    register('ai-ide.goToDefinition', 'Перейти к определению', 'goToDefinition', {
+    register('dev-brain.goToDefinition', 'Перейти к определению', 'goToDefinition', {
       keybindings: [key(monaco.KeyCode.F12)],
       contextMenuGroupId: 'navigation',
       contextMenuOrder: 1.1,
     });
-    register('ai-ide.quickDocumentation', 'Быстрая документация', 'quickDocumentation', {
+    register('dev-brain.quickDocumentation', 'Быстрая документация', 'quickDocumentation', {
       keybindings: [ctrl | key(monaco.KeyCode.KeyQ)],
       contextMenuGroupId: 'navigation',
       contextMenuOrder: 1.05,
     });
-    register('ai-ide.peekDefinition', 'Показать определение (Peek)', 'peekDefinition', {
+    register('dev-brain.peekDefinition', 'Показать определение (Peek)', 'peekDefinition', {
       keybindings: [alt | key(monaco.KeyCode.F12)],
       contextMenuGroupId: 'navigation',
       contextMenuOrder: 1.2,
     });
-    register('ai-ide.findReferences', 'Найти все ссылки', 'findReferences', {
+    register('dev-brain.findReferences', 'Найти все ссылки', 'findReferences', {
       keybindings: [shift | key(monaco.KeyCode.F12)],
       contextMenuGroupId: 'navigation',
       contextMenuOrder: 1.3,
     });
-    register('ai-ide.selectionExpand', 'Расширить выделение', 'selectionExpand', {
+    register('dev-brain.selectionExpand', 'Расширить выделение', 'selectionExpand', {
       keybindings: [shift | alt | key(monaco.KeyCode.RightArrow)],
     });
-    register('ai-ide.selectionShrink', 'Сузить выделение', 'selectionShrink', {
+    register('dev-brain.selectionShrink', 'Сузить выделение', 'selectionShrink', {
       keybindings: [shift | alt | key(monaco.KeyCode.LeftArrow)],
     });
-    register('ai-ide.commandPalette', 'Палитра команд', 'commandPalette', {
+    register('dev-brain.commandPalette', 'Палитра команд', 'commandPalette', {
       keybindings: [key(monaco.KeyCode.F1), ctrl | shift | key(monaco.KeyCode.KeyP)],
     });
-    register('ai-ide.goToLine', 'Перейти к строке', 'goToLine', {
+    register('dev-brain.goToLine', 'Перейти к строке', 'goToLine', {
       keybindings: [ctrl | key(monaco.KeyCode.KeyG)],
     });
-    register('ai-ide.toggleProblems', 'Показать/скрыть панель проблем', 'toggleProblems', {
+    register('dev-brain.toggleProblems', 'Показать/скрыть панель проблем', 'toggleProblems', {
       keybindings: [ctrl | shift | key(monaco.KeyCode.KeyM)],
     });
-    register('ai-ide.toggleOutline', 'Показать/скрыть структуру файла', 'toggleOutline', {});
-    register('ai-ide.toggleWordWrap', 'Перенос длинных строк (Word Wrap)', 'toggleWordWrap', {
+    register('dev-brain.toggleOutline', 'Показать/скрыть структуру файла', 'toggleOutline', {});
+    register('dev-brain.toggleWordWrap', 'Перенос длинных строк (Word Wrap)', 'toggleWordWrap', {
       keybindings: [alt | key(monaco.KeyCode.KeyZ)],
     });
-    register('ai-ide.deleteLine', 'Удалить строку', 'deleteLine', {
+    register('dev-brain.deleteLine', 'Удалить строку', 'deleteLine', {
       keybindings: [ctrl | key(monaco.KeyCode.KeyY)],
       contextMenuGroupId: '1_modification',
       contextMenuOrder: 2.1,
     });
-    register('ai-ide.moveLineUp', 'Переместить строку вверх', 'moveLineUp', {
+    register('dev-brain.moveLineUp', 'Переместить строку вверх', 'moveLineUp', {
       keybindings: [alt | key(monaco.KeyCode.UpArrow)],
     });
-    register('ai-ide.moveLineDown', 'Переместить строку вниз', 'moveLineDown', {
+    register('dev-brain.moveLineDown', 'Переместить строку вниз', 'moveLineDown', {
       keybindings: [alt | key(monaco.KeyCode.DownArrow)],
     });
-    register('ai-ide.gitNextChange', 'Git: следующее изменение в файле', 'gitNextChange', {
+    register('dev-brain.gitNextChange', 'Git: следующее изменение в файле', 'gitNextChange', {
       keybindings: [
         ctrl | shift | alt | key(monaco.KeyCode.DownArrow),
         ctrl | shift | alt | key(monaco.KeyCode.RightArrow),
       ],
     });
-    register('ai-ide.gitPrevChange', 'Git: предыдущее изменение в файле', 'gitPrevChange', {
+    register('dev-brain.gitPrevChange', 'Git: предыдущее изменение в файле', 'gitPrevChange', {
       keybindings: [
         ctrl | shift | alt | key(monaco.KeyCode.UpArrow),
         ctrl | shift | alt | key(monaco.KeyCode.LeftArrow),
       ],
     });
+    register('dev-brain.addCursorAbove', 'Клонировать курсор выше', 'addCursorAbove');
+    register('dev-brain.addCursorBelow', 'Клонировать курсор ниже', 'addCursorBelow');
 
     const unsetExplicitSaveHook = setExplicitSavePrepareHook(runSaveHooks);
 
@@ -865,6 +888,7 @@ export function EditorArea({ hideTabs = false }: { hideTabs?: boolean } = {}) {
     return () => {
       unsetExplicitSaveHook();
       reloadUnsubscribe();
+      multiCursorDisposable.dispose();
       unicodeLanguageDisposable.dispose();
       cursorDisposable.dispose();
       const model = editor.getModel();
@@ -1026,8 +1050,8 @@ export function EditorArea({ hideTabs = false }: { hideTabs?: boolean } = {}) {
         navigateGitChange(direction);
       }
     };
-    window.addEventListener('ai-ide:git-change', onGitChange);
-    return () => window.removeEventListener('ai-ide:git-change', onGitChange);
+    window.addEventListener('dev-brain:git-change', onGitChange);
+    return () => window.removeEventListener('dev-brain:git-change', onGitChange);
   }, [navigateGitChange]);
 
   // Обновляем базовую версию HEAD при возврате фокуса на окно (могли переключить ветку/сделать коммит).
@@ -1924,6 +1948,17 @@ export function EditorArea({ hideTabs = false }: { hideTabs?: boolean } = {}) {
         {cursor && (
           <span className="text-slate-500">
             Стр {cursor.line}, стлб {cursor.column}
+            {multiCursor.count > 1 && (
+              <span className="text-slate-400"> · курсоров: {multiCursor.count}</span>
+            )}
+          </span>
+        )}
+        {multiCursor.active && (
+          <span
+            className="text-blue-300"
+            title="Двойное нажатие Ctrl включает режим мультикурсора"
+          >
+            Мультикурсор: клик — поставить курсор, ↑/↓ — клонировать, Esc — выйти
           </span>
         )}
         {activeTab && (

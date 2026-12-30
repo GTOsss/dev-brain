@@ -5,13 +5,13 @@ export const CURRENT_ENGINE_VERSION: string;
 export const DEFAULT_ENGINE: string;
 
 export const CUSTOM_NOTIFICATIONS: {
-  readonly languageStatus: 'aiIde/languageStatus';
-  readonly registryChanged: 'aiIde/registryChanged';
-  readonly fileChanged: 'aiIde/fileChanged';
-  readonly logMessage: 'aiIde/logMessage';
+  readonly languageStatus: 'dev-brain/languageStatus';
+  readonly registryChanged: 'dev-brain/registryChanged';
+  readonly fileChanged: 'dev-brain/fileChanged';
+  readonly logMessage: 'dev-brain/logMessage';
 };
 export const CUSTOM_REQUESTS: {
-  readonly refreshRegistry: 'aiIde/refreshRegistry';
+  readonly refreshRegistry: 'dev-brain/refreshRegistry';
 };
 
 export const CAPABILITY_KEYS: readonly string[];

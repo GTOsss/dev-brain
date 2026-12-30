@@ -103,7 +103,7 @@ export function AppLayout() {
         return;
       }
       window.requestAnimationFrame(() => {
-        window.dispatchEvent(new CustomEvent('ai-ide:focus-explorer'));
+        window.dispatchEvent(new CustomEvent('dev-brain:focus-explorer'));
       });
     });
   }, [showNotice]);
@@ -319,7 +319,7 @@ export function AppLayout() {
       }
 
       // Alt+←/→ в объединённом сайдбаре «Задачи и спецификация» переключает
-      // режимы «Всё / Задачи»; в SpecPicker — «Всё / Спека / Задачи».
+      // режимы «Всё / Задачи» в сайдбаре, в SpecPicker — «Всё / Спека / Задачи».
       if (
         event.altKey &&
         !isMod &&
@@ -414,7 +414,7 @@ export function AppLayout() {
         if (event.repeat) return;
         const direction = resizeDirection === 'grow' ? 'next' : 'prev';
         window.dispatchEvent(
-          new CustomEvent('ai-ide:git-change', { detail: { direction } }),
+          new CustomEvent('dev-brain:git-change', { detail: { direction } }),
         );
         return;
       }
@@ -431,7 +431,7 @@ export function AppLayout() {
         if (event.repeat) return;
         const direction = event.key === 'ArrowDown' ? 'next' : 'prev';
         window.dispatchEvent(
-          new CustomEvent('ai-ide:git-change', { detail: { direction } }),
+          new CustomEvent('dev-brain:git-change', { detail: { direction } }),
         );
         return;
       }

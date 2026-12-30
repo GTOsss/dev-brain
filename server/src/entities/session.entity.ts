@@ -10,6 +10,7 @@ import {
 import { User } from './user.entity';
 import { Project } from './project.entity';
 import { Message } from './message.entity';
+import type { SessionOrigin } from '../sessions/session-origin';
 
 /**
  * AI-сессия (чат) внутри проекта. Соответствует рабочей сессии OpenCode harness.
@@ -49,6 +50,13 @@ export class Session {
 
   @Column({ name: 'opencode_session_id', type: 'varchar', nullable: true })
   opencodeSessionId: string | null;
+
+  /**
+   * Происхождение сессии (первое сообщение, ссылки на задачи/спеки) —
+   * для классификации, точек в списке и preview-тултипа.
+   */
+  @Column({ type: 'jsonb', nullable: true })
+  origin: SessionOrigin | null;
 
   @CreateDateColumn({ name: 'created_at' })
   createdAt: Date;

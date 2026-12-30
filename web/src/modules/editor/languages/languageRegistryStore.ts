@@ -5,7 +5,7 @@ import type {
   LanguageRegistrySnapshot,
   LanguageServerStatus,
   ProjectSettings,
-} from '@ai-ide/language-core';
+} from '@dev-brain/language-core';
 
 export interface ProviderStatusNotification {
   projectId?: string;

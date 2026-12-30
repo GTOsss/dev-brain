@@ -5,7 +5,7 @@ export interface FileDraft {
 }
 
 function draftKey(projectId: string, relativePath: string): string {
-  return `ai-ide:file-draft:${projectId}:${relativePath}`;
+  return `dev-brain:file-draft:${projectId}:${relativePath}`;
 }
 
 export function readFileDraft(projectId: string, relativePath: string): FileDraft | null {

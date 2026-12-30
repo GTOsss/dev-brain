@@ -1,7 +1,7 @@
 'use strict';
 
 /**
- * @ai-ide/language-core
+ * @dev-brain/language-core
  *
  * Общие контракты языкового интеллекта. Пакет сознательно написан на чистом JS
  * с ручными d.ts, чтобы одинаково работать и в CommonJS (NestJS), и в ESM/Vite
@@ -14,14 +14,14 @@ const LANGUAGE_CORE_PROTOCOL_VERSION = '1.0.0';
 const CURRENT_ENGINE_VERSION = '1.0.0';
 
 const CUSTOM_NOTIFICATIONS = Object.freeze({
-  languageStatus: 'aiIde/languageStatus',
-  registryChanged: 'aiIde/registryChanged',
-  fileChanged: 'aiIde/fileChanged',
-  logMessage: 'aiIde/logMessage',
+  languageStatus: 'dev-brain/languageStatus',
+  registryChanged: 'dev-brain/registryChanged',
+  fileChanged: 'dev-brain/fileChanged',
+  logMessage: 'dev-brain/logMessage',
 });
 
 const CUSTOM_REQUESTS = Object.freeze({
-  refreshRegistry: 'aiIde/refreshRegistry',
+  refreshRegistry: 'dev-brain/refreshRegistry',
 });
 
 const CAPABILITY_KEYS = Object.freeze([

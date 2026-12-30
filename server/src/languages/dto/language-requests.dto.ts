@@ -1,5 +1,5 @@
 import { IsArray, IsBoolean, IsObject, IsOptional, IsString } from 'class-validator';
-import type { ProjectSettings } from '@ai-ide/language-core';
+import type { ProjectSettings } from '@dev-brain/language-core';
 
 export class ProjectSettingsDto
   implements Pick<ProjectSettings, 'files' | 'languages' | 'json' | 'markdown' | 'typescript'>

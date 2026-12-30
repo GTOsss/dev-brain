@@ -18,7 +18,7 @@ import type { Diagnostic } from 'vscode-languageserver-protocol';
  * Запуск: npm run test:language -w server
  */
 test('vtsls: полный интеллисенс на фикстурном TS-проекте', async (t) => {
-  const root = await mkdtemp(path.join(os.tmpdir(), 'ai-ide-vtsls-'));
+  const root = await mkdtemp(path.join(os.tmpdir(), 'dev-brain-vtsls-'));
   await mkdir(path.join(root, 'src', 'lib'), { recursive: true });
   await writeFile(
     path.join(root, 'tsconfig.json'),

@@ -35,6 +35,15 @@ export interface SpecPathChip {
   isDirectory: boolean;
 }
 
+/** ID задачи (`t-...`) из чипа `.task-manager/<status>/<id>.md`, не зависящий от статуса. */
+export function taskIdFromChip(chip: SpecPathChip): string | null {
+  if (chip.kind !== 'task') return null;
+  const segments = chip.relativePath.split('/').filter(Boolean);
+  const fileName = segments[segments.length - 1] ?? chip.relativePath;
+  const id = fileName.replace(/\.md$/i, '').trim();
+  return id || null;
+}
+
 export type SpecSegment =
   | { type: 'text'; text: string; start: number; end: number }
   | {

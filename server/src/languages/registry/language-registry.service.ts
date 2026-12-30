@@ -4,7 +4,7 @@ import {
   capabilitiesFromFlags,
   detectLanguage,
   registerLanguageAlias,
-} from '@ai-ide/language-core';
+} from '@dev-brain/language-core';
 import type {
   LanguageCapabilities,
   LanguageDto,
@@ -12,7 +12,7 @@ import type {
   LanguageRegistrySnapshot,
   LanguageServerStatus,
   ProjectSettings,
-} from '@ai-ide/language-core';
+} from '@dev-brain/language-core';
 import { LanguagePackLoader, type LoadedLanguagePack } from './language-pack.loader';
 import { ProjectSettingsService } from './project-settings.service';
 import { ProviderStatusService } from '../providers/provider-status.service';

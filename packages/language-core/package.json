@@ -1,8 +1,8 @@
 {
-  "name": "@ai-ide/language-core",
+  "name": "@dev-brain/language-core",
   "version": "1.0.0",
   "private": true,
-  "description": "Общие контракты языкового интеллекта AI IDE: схема манифеста пака, DTO реестра, детект языка, канонический LSP-протокол",
+  "description": "Общие контракты языкового интеллекта Dev Brain: схема манифеста пака, DTO реестра, детект языка, канонический LSP-протокол",
   "main": "./src/index.cjs",
   "module": "./src/index.mjs",
   "types": "./src/index.d.ts",

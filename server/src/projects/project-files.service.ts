@@ -356,7 +356,7 @@ export class ProjectFilesService {
       '.next',
       '.nuxt',
       '.turbo',
-      '.ai-ide',
+      '.dev-brain',
       '.idea',
       '.spec',
       '.task-manager',

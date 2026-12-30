@@ -9,17 +9,17 @@ type RegularWorkspacePanel = 'explorer' | 'ai' | 'tasks';
 
 const REGULAR_PANELS: readonly RegularWorkspacePanel[] = ['explorer', 'ai', 'tasks'];
 
-const AUTO_SCROLL_KEY = 'ai-ide:auto-scroll';
-const ACTIVE_PANEL_KEY = 'ai-ide:active-panel';
-const TASKS_SIDEBAR_VIEW_KEY = 'ai-ide:tasks-sidebar-view';
-const TASKS_MAIN_VIEW_KEY = 'ai-ide:tasks-main-view';
-const SPEC_PICKER_VIEW_KEY = 'ai-ide:spec-picker-view';
-const RAW_TOOLS_KEY = 'ai-ide:raw-tools';
-const FULL_WIDTH_KEY = 'ai-ide:chat-full-width';
-const BLOCK_HEIGHT_UNLIMITED_KEY = 'ai-ide:block-height-unlimited';
-const ALWAYS_OPEN_ACTIONS_KEY = 'ai-ide:always-open-actions';
-const SIDEBAR_WIDTHS_KEY = 'ai-ide:sidebar-widths';
-const SPEC_PICKER_WIDTH_KEY = 'ai-ide:spec-picker-width';
+const AUTO_SCROLL_KEY = 'dev-brain:auto-scroll';
+const ACTIVE_PANEL_KEY = 'dev-brain:active-panel';
+const TASKS_SIDEBAR_VIEW_KEY = 'dev-brain:tasks-sidebar-view';
+const TASKS_MAIN_VIEW_KEY = 'dev-brain:tasks-main-view';
+const SPEC_PICKER_VIEW_KEY = 'dev-brain:spec-picker-view';
+const RAW_TOOLS_KEY = 'dev-brain:raw-tools';
+const FULL_WIDTH_KEY = 'dev-brain:chat-full-width';
+const BLOCK_HEIGHT_UNLIMITED_KEY = 'dev-brain:block-height-unlimited';
+const ALWAYS_OPEN_ACTIONS_KEY = 'dev-brain:always-open-actions';
+const SIDEBAR_WIDTHS_KEY = 'dev-brain:sidebar-widths';
+const SPEC_PICKER_WIDTH_KEY = 'dev-brain:spec-picker-width';
 
 /** Шаг изменения ширины панели хоткеем Ctrl+Shift+Alt+←/→. */
 export const PANEL_WIDTH_STEP = 24;

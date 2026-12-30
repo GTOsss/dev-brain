@@ -9,7 +9,7 @@ import type {
   ServerCapabilities,
   SymbolKind,
 } from 'vscode-languageserver-protocol';
-import type { TreeSitterDescriptor } from '@ai-ide/language-core';
+import type { TreeSitterDescriptor } from '@dev-brain/language-core';
 import type { ProviderStatusValue } from './provider-status.service';
 import type { LanguageProvider, ProviderContext } from './provider.types';
 

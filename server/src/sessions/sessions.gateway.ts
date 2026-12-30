@@ -11,6 +11,7 @@ import { JwtService } from '@nestjs/jwt';
 import { createHash, randomUUID } from 'crypto';
 import { Server, Socket } from 'socket.io';
 import { SessionsService } from './sessions.service';
+import { buildSessionOrigin } from './session-origin';
 import { HarnessRunnerService } from '../opencode/harness-runner.service';
 import { OpencodeService } from '../opencode/opencode.service';
 import { HarnessPresetsService } from '../harness/harness-presets.service';
@@ -609,11 +610,19 @@ export class SessionsGateway implements OnGatewayConnection, OnModuleInit {
 
       const existing = await this.sessions.getMessages(user.id, sessionId);
       if (existing.filter((m) => m.role === MessageRole.USER).length === 1) {
+        const origin = buildSessionOrigin(content);
+        await this.sessions.setSessionOrigin(sessionId, origin).catch(() => undefined);
         const title = buildFallbackSessionTitle(content);
-        if (title) {
-          const savedTitle = await this.sessions.touchTitle(sessionId, title);
-          this.server.to(room).emit('session:updated', { sessionId, title: savedTitle });
-        }
+        const savedTitle = title
+          ? await this.sessions.touchTitle(sessionId, title)
+          : session.title;
+        this.server
+          .to(room)
+          .emit('session:updated', {
+            sessionId,
+            title: savedTitle,
+            origin,
+          });
       }
 
       try {

@@ -1,7 +1,7 @@
 import { monaco } from '../monaco/setup';
 import type * as Monaco from 'monaco-editor';
-import { detectLanguage } from '@ai-ide/language-core';
-import type { LanguageRegistrySnapshot } from '@ai-ide/language-core';
+import { detectLanguage } from '@dev-brain/language-core';
+import type { LanguageRegistrySnapshot } from '@dev-brain/language-core';
 import { useProjectsStore } from '@/modules/projects/store';
 import { useFileTreeStore } from '@/modules/projects/fileTreeStore';
 import { editorModelService } from '../monaco/modelService';
@@ -21,7 +21,7 @@ import {
 } from '../lsp/providers';
 import { applyWorkspaceEditClient, openLspUri } from '../lsp/applyEdit';
 
-const MARKER_OWNER = 'ai-ide-lsp';
+const MARKER_OWNER = 'dev-brain-lsp';
 
 function toMonacoUri(uri: string): Monaco.Uri {
   return monaco.Uri.parse(uri);
@@ -72,7 +72,7 @@ class LanguageRuntimeCoordinator {
               if (!model) return;
               // Редактор получит reveal через специальное событие (EditorArea подписан).
               window.dispatchEvent(
-                new CustomEvent('ai-ide:reveal-location', {
+                new CustomEvent('dev-brain:reveal-location', {
                   detail: { uri: opened, selectionOrPosition },
                 }),
               );
@@ -317,7 +317,7 @@ class LanguageRuntimeCoordinator {
         this.applyDiagnosticMarkers(params.uri, diagnostics);
         return;
       }
-      case 'aiIde/languageStatus': {
+      case 'dev-brain/languageStatus': {
         if (!params) return;
         const store = useLanguageRegistryStore.getState();
         store.updateProviderStatus(params);
@@ -326,11 +326,11 @@ class LanguageRuntimeCoordinator {
         }
         return;
       }
-      case 'aiIde/registryChanged': {
+      case 'dev-brain/registryChanged': {
         await this.refreshRegistry(true);
         return;
       }
-      case 'aiIde/fileChanged': {
+      case 'dev-brain/fileChanged': {
         const changes = Array.isArray(params?.changes) ? params.changes : [];
         await documentService.handleExternalChanges(changes);
         return;

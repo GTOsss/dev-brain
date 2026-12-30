@@ -26,7 +26,7 @@ const DEFAULT_IGNORED_DIRS = [
   '.nuxt',
   '.turbo',
   '.cache',
-  '.ai-ide',
+  '.dev-brain',
   '.idea',
   '.spec',
   '.task-manager',

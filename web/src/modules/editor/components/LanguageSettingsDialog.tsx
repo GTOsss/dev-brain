@@ -13,7 +13,7 @@ import {
 } from 'lucide-react';
 import { api } from '@/shared/api/client';
 import { useProjectsStore } from '@/modules/projects/store';
-import type { ProjectSettings } from '@ai-ide/language-core';
+import type { ProjectSettings } from '@dev-brain/language-core';
 import { useLanguageRegistryStore, providerStatusKey } from '../languages/languageRegistryStore';
 import { useLanguageSettingsDialogStore } from '../languages/languageSettingsStore';
 import { useEditorStore } from '../store';
@@ -336,12 +336,12 @@ export function LanguageSettingsDialog() {
                 <select
                   value={editorSettings.theme}
                   onChange={(event) =>
-                    updateSettings({ theme: event.target.value as 'ai-ide-dark' | 'ai-ide-contrast' })
+                    updateSettings({ theme: event.target.value as 'dev-brain-dark' | 'dev-brain-contrast' })
                   }
                   className="min-w-0 flex-1 rounded border border-slate-700 bg-[#2c2c3b] px-2 py-1 text-slate-200 outline-none"
                 >
-                  <option value="ai-ide-dark">WebStorm Dark Purple</option>
-                  <option value="ai-ide-contrast">WebStorm Dark Purple (High Contrast)</option>
+                  <option value="dev-brain-dark">WebStorm Dark Purple</option>
+                  <option value="dev-brain-contrast">WebStorm Dark Purple (High Contrast)</option>
                 </select>
               </label>
               <label className="flex items-center gap-2 text-slate-300">

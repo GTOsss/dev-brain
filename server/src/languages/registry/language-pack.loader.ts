@@ -6,7 +6,7 @@ import {
   isEngineCompatible,
   validatePackManifest,
   type LanguagePackManifest,
-} from '@ai-ide/language-core';
+} from '@dev-brain/language-core';
 
 export interface LoadedLanguagePack {
   id: string;

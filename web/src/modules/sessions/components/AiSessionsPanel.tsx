@@ -6,36 +6,17 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
 } from 'react';
-import { Loader2, MessageSquare, Plus, Search, Trash2, X } from 'lucide-react';
+import { Loader2, Plus, Search, Trash2, X } from 'lucide-react';
 import { getListPageStep, getPageTargetIndex } from '@/shared/ui/listKeyboard';
-import { splitSpecSegments, type SpecPathChip } from '@/shared/specPaths';
 import { useProjectsStore } from '@/modules/projects';
 import { useSessionsStore } from '@/modules/sessions/store';
-import { SpecChip } from './SpecChips';
+import { describeSession } from '../sessionPresentation';
+import { SessionChips } from './SessionChips';
+import { SessionPreview } from './SessionPreview';
 
 interface SpeedSearchState {
   query: string;
   matchIndex: number;
-}
-
-/** Разделяет заголовок сессии на обычный текст и чипы путей `.spec/`. */
-function parseSessionTitle(title: string): { text: string; chips: SpecPathChip[] } {
-  const segments = splitSpecSegments(title);
-  const textParts: string[] = [];
-  const chips: SpecPathChip[] = [];
-  const seen = new Set<string>();
-  for (const segment of segments) {
-    if (segment.type === 'text') {
-      textParts.push(segment.text);
-    } else if (!seen.has(segment.chip.token)) {
-      seen.add(segment.chip.token);
-      chips.push(segment.chip);
-    }
-  }
-  return {
-    text: textParts.join(' ').replace(/\s+/g, ' ').trim(),
-    chips,
-  };
 }
 
 function focusSessionContent() {
@@ -73,6 +54,8 @@ export function AiSessionsPanel() {
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
   const [selectionAnchorId, setSelectionAnchorId] = useState<string | null>(null);
   const [listFocused, setListFocused] = useState(false);
+  const [hoveredId, setHoveredId] = useState<string | null>(null);
+  const [previewRect, setPreviewRect] = useState<DOMRect | null>(null);
   const [speedSearch, setSpeedSearch] = useState<SpeedSearchState | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
   const rowRefs = useRef(new Map<string, HTMLDivElement>());
@@ -121,6 +104,41 @@ export function AiSessionsPanel() {
     const length = input.value.length;
     input.setSelectionRange(length, length);
   }, [speedSearchOpen]);
+
+  // Preview-тултип справа: при наведении мышью или выборе через стрелку/поиск.
+  const previewId = hoveredId ?? (listFocused || speedSearchOpen ? cursorId : null);
+
+  useEffect(() => {
+    if (!previewId) {
+      setPreviewRect(null);
+      return;
+    }
+    const updateRect = () => {
+      const row = rowRefs.current.get(previewId);
+      if (!row) {
+        setPreviewRect(null);
+        return;
+      }
+      const next = row.getBoundingClientRect();
+      setPreviewRect((previous) =>
+        previous &&
+        previous.left === next.left &&
+        previous.top === next.top &&
+        previous.right === next.right &&
+        previous.bottom === next.bottom
+          ? previous
+          : next,
+      );
+    };
+    updateRect();
+    const list = listRef.current;
+    list?.addEventListener('scroll', updateRect, { passive: true });
+    window.addEventListener('resize', updateRect);
+    return () => {
+      list?.removeEventListener('scroll', updateRect);
+      window.removeEventListener('resize', updateRect);
+    };
+  }, [previewId, sessions]);
 
   const speedSearchMatches = useMemo(() => {
     const query = speedSearch?.query.trim().toLowerCase() ?? '';
@@ -386,6 +404,10 @@ export function AiSessionsPanel() {
     }
   };
 
+  const previewSession = previewId
+    ? sessions.find((session) => session.id === previewId) ?? null
+    : null;
+
   const handleSpeedSearchKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
     if (event.key === 'ArrowDown') {
       event.preventDefault();
@@ -470,17 +492,23 @@ export function AiSessionsPanel() {
             У этого проекта ещё нет AI-сессий. Нажмите «+», чтобы создать первую.
           </div>
         ) : (
-          <ul className="flex flex-col">
+          <ul className="flex flex-col divide-y divide-white/5">
             {sessions.map((session) => {
               const active = session.id === activeSessionId;
               const isCursor = session.id === cursorId;
               const isSelected = selectedIds.has(session.id);
               const busy = busySessionIds[session.id] === true || (active && pending);
-              const titleParts = parseSessionTitle(session.title);
-              const displayTitle =
-                titleParts.text || (titleParts.chips.length === 0 ? session.title : '');
+              const presentation = describeSession(session);
+              const displayTitle = presentation.title;
               return (
-                <li key={session.id} className="group relative">
+                <li
+                  key={session.id}
+                  className="group relative"
+                  onMouseEnter={() => setHoveredId(session.id)}
+                  onMouseLeave={() =>
+                    setHoveredId((previous) => (previous === session.id ? null : previous))
+                  }
+                >
                   <div
                     ref={(node) => {
                       if (node) rowRefs.current.set(session.id, node);
@@ -488,10 +516,11 @@ export function AiSessionsPanel() {
                     }}
                     role="option"
                     aria-selected={isSelected}
+                    aria-label={session.title}
                     data-session-selected={isSelected ? 'true' : undefined}
                     data-session-cursor={isCursor ? 'true' : undefined}
+                    data-session-kinds={presentation.dots.map((dot) => dot.kind).join(' ') || undefined}
                     onClick={(event) => handleRowClick(event, session.id)}
-                    title={session.title}
                     className={`flex w-full cursor-pointer select-none items-start gap-2 px-3 py-1.5 pr-8 text-left text-sm transition ${
                       isCursor
                         ? listFocused || speedSearch
@@ -504,33 +533,35 @@ export function AiSessionsPanel() {
                             : 'text-slate-300 hover:bg-white/5 hover:text-white'
                     }`}
                   >
-                    {busy ? (
-                      <Loader2
-                        size={14}
-                        className="mt-0.5 shrink-0 animate-spin text-blue-400"
-                      />
-                    ) : (
-                      <MessageSquare
-                        size={14}
-                        className={`mt-0.5 shrink-0 ${
-                          active || isCursor ? 'text-blue-400' : 'text-slate-500'
-                        }`}
-                      />
-                    )}
-                    <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                    <div className="flex min-w-0 flex-1 flex-col gap-1">
                       {displayTitle && (
                         <span className="min-w-0 truncate">
                           {renderSessionTitle(displayTitle)}
                         </span>
                       )}
-                      {titleParts.chips.length > 0 && (
-                        <span className="flex min-w-0 flex-wrap items-center gap-1">
-                          {titleParts.chips.map((chip) => (
-                            <SpecChip key={chip.token} chip={chip} />
+                      <SessionChips chips={presentation.chips} />
+                    </div>
+                    <span
+                      className="mt-[7px] flex w-4 shrink-0 items-center justify-center"
+                      aria-label={presentation.dots.map((dot) => dot.label).join(', ')}
+                    >
+                      {busy ? (
+                        <Loader2
+                          size={13}
+                          className="shrink-0 animate-spin text-blue-400"
+                        />
+                      ) : (
+                        <span className="flex items-center justify-end gap-[3px]">
+                          {presentation.dots.map((dot) => (
+                            <span
+                              key={dot.kind}
+                              data-session-dot={dot.kind}
+                              className={`h-1.5 w-1.5 shrink-0 rounded-full ${dot.colorClass}`}
+                            />
                           ))}
                         </span>
                       )}
-                    </div>
+                    </span>
                   </div>
                   <button
                     type="button"
@@ -596,6 +627,13 @@ export function AiSessionsPanel() {
         </div>
       )}
 
+      {previewSession && previewRect && (
+        <SessionPreview
+          session={previewSession}
+          presentation={describeSession(previewSession)}
+          anchorRect={previewRect}
+        />
+      )}
     </div>
   );
 }

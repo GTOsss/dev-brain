@@ -190,6 +190,15 @@ export interface GitStageResult {
   status: ProjectGitCommitStatus;
 }
 
+export interface SessionOrigin {
+  /** Первое пользовательское сообщение (с токенами путей). */
+  text: string;
+  /** Уникальные токены задач `/.task-manager/...` из первого сообщения. */
+  tasks: string[];
+  /** Уникальные токены спецификаций `/.spec/...` из первого сообщения. */
+  specs: string[];
+}
+
 export interface Session {
   id: string;
   title: string;
@@ -199,6 +208,8 @@ export interface Session {
   harnessPresetId?: string | null;
   safeMode?: boolean;
   opencodeSessionId?: string | null;
+  /** Происхождение сессии: текст первого запроса и ссылки на задачи/спеки. */
+  origin?: SessionOrigin | null;
   createdAt: string;
   updatedAt: string;
 }

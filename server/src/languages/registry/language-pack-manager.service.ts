@@ -12,7 +12,7 @@ import {
   isEngineCompatible,
   validatePackManifest,
   type LanguagePackManifest,
-} from '@ai-ide/language-core';
+} from '@dev-brain/language-core';
 import { LanguagePackLoader } from './language-pack.loader';
 import { LanguageRegistryService } from './language-registry.service';
 
@@ -139,7 +139,7 @@ export class LanguagePackManagerService {
         `Не удалось открыть zip ${originalName ?? ''}: ${error instanceof Error ? error.message : String(error)}`,
       );
     }
-    const tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'ai-ide-pack-'));
+    const tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'dev-brain-pack-'));
     try {
       const entries = zip.getEntries();
       for (const entry of entries) {

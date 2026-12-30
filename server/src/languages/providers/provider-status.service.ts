@@ -16,7 +16,7 @@ type StatusListener = (entry: ProviderStatusEntry) => void;
 
 /**
  * Статусы провайдеров (языковых серверов) по проектам.
- * Используется реестром (матрица возможностей) и шлюзом (нотификации aiIde/languageStatus).
+ * Используется реестром (матрица возможностей) и шлюзом (нотификации dev-brain/languageStatus).
  */
 @Injectable()
 export class ProviderStatusService {

@@ -17,12 +17,12 @@ import {
   SEMANTIC_TOKEN_MODIFIERS,
   SEMANTIC_TOKEN_TYPES,
   detectLanguage,
-} from '@ai-ide/language-core';
+} from '@dev-brain/language-core';
 import type {
   LanguageRegistrySnapshot,
   ProjectSettings,
   TreeSitterDescriptor,
-} from '@ai-ide/language-core';
+} from '@dev-brain/language-core';
 import type { Project } from '../../entities/project.entity';
 import type { JwtUser } from '../../auth/jwt-user';
 import { DocumentStore } from '../documents/document-store';
@@ -264,7 +264,7 @@ export class GatewaySession {
       await this.prepare();
       return {
         capabilities: gatewayCapabilities(),
-        serverInfo: { name: 'ai-ide-language-gateway', version: '1.0.0' },
+        serverInfo: { name: 'dev-brain-language-gateway', version: '1.0.0' },
       };
     });
     connection.onInitialized(() => {
@@ -368,8 +368,8 @@ export class GatewaySession {
     if (this.disposed || events.length === 0) return;
     const settingsChanged = events.some(
       (event) =>
-        event.relativePath === '.ai-ide/settings.json' ||
-        event.relativePath.startsWith('.ai-ide/settings.json'),
+        event.relativePath === '.dev-brain/settings.json' ||
+        event.relativePath.startsWith('.dev-brain/settings.json'),
     );
     if (settingsChanged) {
       await this.reloadSettings(false);
@@ -600,7 +600,7 @@ export class GatewaySession {
   private async handleRequest(method: string, params: any, token: CancellationToken): Promise<any> {
     await this.prepare();
     switch (method) {
-      case 'aiIde/refreshRegistry': {
+      case 'dev-brain/refreshRegistry': {
         const snapshot = await this.deps.registry.reload();
         this.snapshot = await this.deps.registry.getSnapshotWithSettings(
           this.currentSettings,

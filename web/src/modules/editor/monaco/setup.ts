@@ -481,7 +481,7 @@ export const HIGH_CONTRAST_THEME: TextMateTheme = {
 export const JETBRAINS_DARK_THEME = DARK_PURPLE_THEME;
 
 export function getEditorTheme(themeName: string | undefined): TextMateTheme {
-  return themeName === 'ai-ide-contrast' ? HIGH_CONTRAST_THEME : DARK_PURPLE_THEME;
+  return themeName === 'dev-brain-contrast' ? HIGH_CONTRAST_THEME : DARK_PURPLE_THEME;
 }
 
 /** Генерирует правила Monaco-темы из TextMate-темы на лету. */
@@ -532,8 +532,8 @@ export function defineEditorThemes() {
   if (themesDefined) return;
   themesDefined = true;
   try {
-    monaco.editor.defineTheme('ai-ide-dark', buildMonacoThemeData(DARK_PURPLE_THEME));
-    monaco.editor.defineTheme('ai-ide-contrast', buildMonacoThemeData(HIGH_CONTRAST_THEME));
+    monaco.editor.defineTheme('dev-brain-dark', buildMonacoThemeData(DARK_PURPLE_THEME));
+    monaco.editor.defineTheme('dev-brain-contrast', buildMonacoThemeData(HIGH_CONTRAST_THEME));
   } catch (error) {
     console.warn('[editor] Не удалось определить темы Monaco', error);
   }
@@ -541,6 +541,6 @@ export function defineEditorThemes() {
 
 export function applyEditorTheme(themeName: string | undefined) {
   defineEditorThemes();
-  const name = themeName === 'ai-ide-contrast' ? 'ai-ide-contrast' : 'ai-ide-dark';
+  const name = themeName === 'dev-brain-contrast' ? 'dev-brain-contrast' : 'dev-brain-dark';
   monaco.editor.setTheme(name);
 }

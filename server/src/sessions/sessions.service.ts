@@ -16,6 +16,7 @@ import type {
   OpencodeActionComment,
 } from '../opencode/opencode.types';
 import { sanitizeForStorage, stripNullChars } from '../common/sanitize';
+import { buildSessionOrigin, type SessionOrigin } from './session-origin';
 
 @Injectable()
 export class SessionsService {
@@ -28,11 +29,53 @@ export class SessionsService {
     private readonly harnessPresets: HarnessPresetsService,
   ) {}
 
-  findAll(ownerId: string, projectId?: string) {
-    return this.sessions.find({
+  async findAll(ownerId: string, projectId?: string) {
+    const sessions = await this.sessions.find({
       where: projectId ? { ownerId, projectId } : { ownerId },
       order: { createdAt: 'DESC' },
     });
+    await this.backfillOrigins(sessions);
+    return sessions;
+  }
+
+  /**
+   * Дозаполняет `origin` у старых сессий по первому пользовательскому
+   * сообщению (одна выборка сообщений на все сессии без origin).
+   */
+  private async backfillOrigins(sessions: Session[]): Promise<void> {
+    const missingIds = sessions.filter((session) => !session.origin).map((session) => session.id);
+    if (missingIds.length === 0) return;
+    let firstMessages: Message[];
+    try {
+      firstMessages = await this.messages.find({
+        where: { sessionId: In(missingIds), role: MessageRole.USER },
+        order: { createdAt: 'ASC' },
+      });
+    } catch {
+      return;
+    }
+    const firstBySession = new Map<string, string>();
+    for (const message of firstMessages) {
+      if (!firstBySession.has(message.sessionId)) {
+        firstBySession.set(message.sessionId, message.content);
+      }
+    }
+    for (const session of sessions) {
+      if (session.origin) continue;
+      const first = firstBySession.get(session.id);
+      if (first === undefined) continue;
+      const origin = buildSessionOrigin(first);
+      try {
+        await this.sessions.update({ id: session.id }, { origin });
+        session.origin = origin;
+      } catch {
+        // дозаполнение не критично для списка
+      }
+    }
+  }
+
+  async setSessionOrigin(sessionId: string, origin: SessionOrigin): Promise<void> {
+    await this.sessions.update({ id: sessionId }, { origin });
   }
 
   async findOwned(ownerId: string, id: string) {

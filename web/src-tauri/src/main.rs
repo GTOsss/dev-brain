@@ -1,5 +1,5 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 fn main() {
-    ai_ide_desktop_lib::run()
+    dev_brain_desktop_lib::run()
 }
