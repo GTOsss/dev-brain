@@ -45,11 +45,16 @@ export function SpecMainView() {
   const viewMode = useSpecStore((state) => state.viewMode);
   const setViewMode = useSpecStore((state) => state.setViewMode);
   const selectFile = useSpecStore((state) => state.selectFile);
+  const editorFocusRequestId = useSpecStore((state) => state.editorFocusRequestId);
+  const consumeEditorFocusRequest = useSpecStore(
+    (state) => state.consumeEditorFocusRequest,
+  );
   const [splitPercent, setSplitPercent] = useState(50);
   const [modelUri, setModelUri] = useState<string | null>(null);
   const [modelError, setModelError] = useState<string | null>(null);
   const [liveContent, setLiveContent] = useState(content);
   const splitRowRef = useRef<HTMLDivElement | null>(null);
+  const viewerRef = useRef<HTMLDivElement | null>(null);
 
   const activeFile =
     sections.flatMap((section) => section.files).find((file) => file.relativePath === selectedPath) ??
@@ -116,6 +121,27 @@ export function SpecMainView() {
       setLiveContent(content);
     }
   }, [content, contentLoading, contentError, modelUri]);
+
+  // Запрос фокуса из дерева (Enter/Esc в TasksPanel): в режимах с исходником
+  // фокус забирает SpecSourceEditor после монтирования модели, а в превью
+  // (или при ошибке загрузки исходника) — сама область просмотра.
+  useEffect(() => {
+    if (editorFocusRequestId === null) return;
+    if (!activeFile) {
+      consumeEditorFocusRequest(editorFocusRequestId);
+      return;
+    }
+    if (viewMode !== 'preview' && !modelError) return;
+    viewerRef.current?.focus({ preventScroll: true });
+    consumeEditorFocusRequest(editorFocusRequestId);
+  }, [
+    editorFocusRequestId,
+    activeFile,
+    viewMode,
+    modelUri,
+    modelError,
+    consumeEditorFocusRequest,
+  ]);
 
   const startSplitDrag = (event: ReactPointerEvent<HTMLDivElement>) => {
     event.preventDefault();
@@ -198,7 +224,7 @@ export function SpecMainView() {
       data-spec-source-pane="true"
       className="h-full min-h-0 overflow-hidden bg-[#1d1d26]"
     >
-      <SpecSourceEditor uri={modelUri} />
+      <SpecSourceEditor uri={modelUri} focusRequestId={editorFocusRequestId} />
     </div>
   ) : (
     <div
@@ -219,7 +245,12 @@ export function SpecMainView() {
   const conflictMessage = editorConflict?.message ?? editorError;
 
   return (
-    <div data-spec-viewer="true" className="flex h-full min-h-0 min-w-0 flex-col bg-[#1e1f22]">
+    <div
+      ref={viewerRef}
+      data-spec-viewer="true"
+      tabIndex={-1}
+      className="flex h-full min-h-0 min-w-0 flex-col bg-[#1e1f22] outline-none"
+    >
       <div className="flex min-h-11 shrink-0 flex-wrap items-center gap-2 border-b border-black/40 bg-[#2b2d30] px-4 py-1.5">
         <FileText size={15} className="shrink-0 text-blue-400" />
         <span className="min-w-0 truncate text-sm font-medium text-slate-100">

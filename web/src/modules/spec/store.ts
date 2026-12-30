@@ -46,6 +46,8 @@ interface SpecState {
   contentLoading: boolean;
   contentError: string | null;
   viewMode: MarkdownPreviewMode;
+  /** Ожидающий запрос фокуса в редактируемую область спецификации (Enter/Esc из дерева). */
+  editorFocusRequestId: number | null;
 
   load: (projectId: string | null, options?: { force?: boolean }) => Promise<void>;
   refresh: () => Promise<void>;
@@ -56,10 +58,13 @@ interface SpecState {
   expandAll: () => void;
   collapseAll: () => void;
   setViewMode: (mode: MarkdownPreviewMode) => void;
+  requestEditorFocus: () => void;
+  consumeEditorFocusRequest: (id: number) => void;
 }
 
 let loadSeq = 0;
 let contentSeq = 0;
+let editorFocusSeq = 0;
 
 export const useSpecStore = create<SpecState>((set, get) => ({
   projectId: null,
@@ -73,6 +78,7 @@ export const useSpecStore = create<SpecState>((set, get) => ({
   contentLoading: false,
   contentError: null,
   viewMode: readViewMode(),
+  editorFocusRequestId: null,
 
   load: async (projectId, options = {}) => {
     if (!projectId) {
@@ -89,6 +95,7 @@ export const useSpecStore = create<SpecState>((set, get) => ({
         content: '',
         contentLoading: false,
         contentError: null,
+        editorFocusRequestId: null,
       });
       return;
     }
@@ -111,6 +118,7 @@ export const useSpecStore = create<SpecState>((set, get) => ({
             content: '',
             contentLoading: false,
             contentError: null,
+            editorFocusRequestId: null,
           }
         : {}),
     });
@@ -254,5 +262,14 @@ export const useSpecStore = create<SpecState>((set, get) => ({
   setViewMode: (mode) => {
     writeViewMode(mode);
     set({ viewMode: mode });
+  },
+
+  requestEditorFocus: () => {
+    editorFocusSeq += 1;
+    set({ editorFocusRequestId: editorFocusSeq });
+  },
+
+  consumeEditorFocusRequest: (id) => {
+    if (get().editorFocusRequestId === id) set({ editorFocusRequestId: null });
   },
 }));

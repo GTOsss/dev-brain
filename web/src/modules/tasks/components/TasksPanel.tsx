@@ -431,9 +431,10 @@ export function TasksPanel() {
     setCollapsed((previous) => ({ ...previous, [nodeKey]: !previous[nodeKey] }));
   };
 
-  const openSpecFile = (relativePath: string) => {
+  const openSpecFile = (relativePath: string, focusEditor = false) => {
     setTasksMainView('spec');
     void selectSpecFile(relativePath);
+    if (focusEditor) useSpecStore.getState().requestEditorFocus();
   };
 
   const activateRow = (row: SidebarRow | null) => {
@@ -447,6 +448,42 @@ export function TasksPanel() {
       openSpecFile(row.file.relativePath);
       if (row.hasChildren) toggleNode(row.key);
     } else toggleNode(row.key);
+  };
+
+  const openTaskForEditing = async (task: ProjectTask) => {
+    await selectTask(task.id);
+    const editor = useEditorStore.getState();
+    const activeTab = editor.tabs.find((tab) => tab.uri === editor.activeUri);
+    // Если файл уже был открыт в редакторе, всё равно возвращаем фокус в него.
+    if (activeTab?.relativePath === task.path) {
+      editor.requestFocus(task.path);
+    }
+  };
+
+  /** Enter: открыть текущую задачу/спеку для редактирования и перевести фокус в редактор. */
+  const openRowForEditing = (row: SidebarRow | null): boolean => {
+    if (!row) return false;
+    if (row.kind === 'task') {
+      void openTaskForEditing(row.task);
+      return true;
+    }
+    if (row.kind === 'file') {
+      openSpecFile(row.file.relativePath, true);
+      return true;
+    }
+    // Разделы и группа «Без привязки» по Enter не сворачиваются — для этого ←/→.
+    return false;
+  };
+
+  /** Esc: вернуть фокус в последнюю активную область редактирования (на её курсор). */
+  const focusEditingArea = () => {
+    if (useWorkspaceStore.getState().tasksMainView === 'spec') {
+      useSpecStore.getState().requestEditorFocus();
+      return;
+    }
+    const editor = useEditorStore.getState();
+    const activeTab = editor.tabs.find((tab) => tab.uri === editor.activeUri);
+    if (activeTab) editor.requestFocus();
   };
 
   const requestDelete = (task: ProjectTask) => {
@@ -613,12 +650,19 @@ export function TasksPanel() {
       return;
     }
 
+    if (key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      focusEditingArea();
+      return;
+    }
+
     if (key === 'Enter') {
       if (!currentRow) return;
       event.preventDefault();
       event.stopPropagation();
-      activateRow(currentRow);
-      if (speedSearchOpen) closeSpeedSearch();
+      const focusesEditor = openRowForEditing(currentRow);
+      if (speedSearchOpen) closeSpeedSearch(!focusesEditor);
       return;
     }
 
@@ -663,8 +707,8 @@ export function TasksPanel() {
     }
     if (event.key === 'Enter') {
       event.preventDefault();
-      activateRow(currentRow);
-      closeSpeedSearch();
+      const focusesEditor = openRowForEditing(currentRow);
+      closeSpeedSearch(!focusesEditor);
       return;
     }
     if (event.key === 'Escape') {
@@ -699,6 +743,7 @@ export function TasksPanel() {
 
   const query = speedSearch?.query ?? '';
   const displaySearchQuery = searchActive ? query : '';
+  const listActive = listFocused || speedSearchOpen;
 
   return (
     <div
@@ -815,7 +860,8 @@ export function TasksPanel() {
           <div className="flex flex-col gap-0.5">
             {rows.map((row) => {
               const isCursor = row.key === cursorKey;
-              const showCursor = isCursor && (listFocused || speedSearchOpen);
+              const cursorActive = isCursor && listActive;
+              const cursorDimmed = isCursor && !listActive;
 
               if (row.kind === 'section') {
                 const label = formatSpecDisplayName(row.section.name) || row.section.name;
@@ -836,9 +882,11 @@ export function TasksPanel() {
                       toggleNode(row.key);
                     }}
                     className={`flex cursor-pointer select-none items-center gap-1.5 rounded px-1.5 py-1 text-[12px] transition ${
-                      showCursor
+                      cursorActive
                         ? 'bg-[#2e436e] text-white ring-1 ring-inset ring-blue-400/70'
-                        : 'text-slate-200 hover:bg-white/5'
+                        : cursorDimmed
+                          ? 'bg-[#393b40] text-slate-100'
+                          : 'text-slate-200 hover:bg-white/5'
                     }`}
                   >
                     {row.expanded ? (
@@ -884,10 +932,14 @@ export function TasksPanel() {
                     }}
                     className={`relative flex cursor-pointer select-none items-center gap-1.5 rounded py-1 pl-8 pr-2 text-[12px] transition ${
                       isSelectedSpec
-                        ? 'bg-[#314d82] text-white'
-                        : showCursor
+                        ? listActive
+                          ? 'bg-[#314d82] text-white'
+                          : 'bg-[#393b40] text-slate-100'
+                        : cursorActive
                           ? 'bg-[#2e436e] text-white ring-1 ring-inset ring-blue-400/70'
-                          : 'text-slate-300 hover:bg-white/5 hover:text-white'
+                          : cursorDimmed
+                            ? 'bg-[#393b40] text-slate-100'
+                            : 'text-slate-300 hover:bg-white/5 hover:text-white'
                     }`}
                   >
                     <span
@@ -937,9 +989,11 @@ export function TasksPanel() {
                       toggleNode(row.key);
                     }}
                     className={`mt-1 flex cursor-pointer select-none items-center gap-1.5 rounded px-1.5 py-1 text-[12px] transition ${
-                      showCursor
+                      cursorActive
                         ? 'bg-[#2e436e] text-white ring-1 ring-inset ring-blue-400/70'
-                        : 'text-slate-200 hover:bg-white/5'
+                        : cursorDimmed
+                          ? 'bg-[#393b40] text-slate-100'
+                          : 'text-slate-200 hover:bg-white/5'
                     }`}
                   >
                     {row.expanded ? (
@@ -990,11 +1044,15 @@ export function TasksPanel() {
                   style={{ paddingLeft: indent }}
                   className={`relative flex cursor-pointer select-none items-center gap-1.5 rounded py-1 pr-2 text-[12px] transition ${
                     isSelectedTask
-                      ? 'bg-[#314d82] text-white'
-                      : showCursor
+                      ? listActive
+                        ? 'bg-[#314d82] text-white'
+                        : 'bg-[#393b40] text-slate-100'
+                      : cursorActive
                         ? 'bg-[#2e436e] text-white'
-                        : 'text-slate-300 hover:bg-white/5 hover:text-white'
-                  } ${showCursor ? 'ring-1 ring-inset ring-blue-400/70' : ''}`}
+                        : cursorDimmed
+                          ? 'bg-[#393b40] text-slate-100'
+                          : 'text-slate-300 hover:bg-white/5 hover:text-white'
+                  } ${cursorActive ? 'ring-1 ring-inset ring-blue-400/70' : ''}`}
                 >
                   {row.depth > 0 && (
                     <>
@@ -1090,10 +1148,10 @@ export function TasksPanel() {
       )}
 
       <div
-        title="Shift+Insert — создать задачу, Space — статус, Enter — открыть, Delete — удалить, F5 — обновить, Ctrl± — раскрыть/свернуть всё"
+        title="Shift+Insert — создать задачу, Space — статус, Enter — открыть в редакторе, ←/→ — свернуть/развернуть, Esc — вернуться в редактор, Delete — удалить, F5 — обновить, Ctrl± — раскрыть/свернуть всё"
         className="shrink-0 truncate border-t border-black/20 px-2.5 py-1 text-[10px] text-slate-500"
       >
-        Shift+Insert — новая · Space — статус · Enter — открыть · F5 — обновить
+        Shift+Insert — новая · Enter — открыть · ←/→ — свернуть · Esc — в редактор
       </div>
 
       {contextMenu && (() => {

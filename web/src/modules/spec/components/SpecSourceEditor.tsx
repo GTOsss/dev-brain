@@ -3,9 +3,12 @@ import { monaco, applyEditorTheme } from '@/modules/editor/monaco/setup';
 import { editorModelService } from '@/modules/editor/monaco/modelService';
 import { editorViewStates } from '@/modules/editor/monaco/viewStates';
 import { useEditorStore } from '@/modules/editor/store';
+import { useSpecStore } from '../store';
 
 interface SpecSourceEditorProps {
   uri: string;
+  /** Идентификатор запроса фокуса из дерева задач/спецификации (Enter/Esc). */
+  focusRequestId?: number | null;
 }
 
 /**
@@ -13,8 +16,12 @@ interface SpecSourceEditorProps {
  * `editorModelService`/`documentService` — с автосохранением, черновиками и
  * конфликтами редактора, без отдельной вкладки в общей области редактора.
  */
-export function SpecSourceEditor({ uri }: SpecSourceEditorProps) {
+export function SpecSourceEditor({
+  uri,
+  focusRequestId = null,
+}: SpecSourceEditorProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const editorRef = useRef<ReturnType<typeof monaco.editor.create> | null>(null);
 
   useEffect(() => {
     const container = containerRef.current;
@@ -51,6 +58,8 @@ export function SpecSourceEditor({ uri }: SpecSourceEditorProps) {
       },
     });
 
+    editorRef.current = editor;
+
     const viewState = editorViewStates.get(uri);
     if (viewState) editor.restoreViewState(viewState);
 
@@ -76,9 +85,18 @@ export function SpecSourceEditor({ uri }: SpecSourceEditorProps) {
       if (currentModel) {
         editorViewStates.set(uri, editor.saveViewState());
       }
+      editorRef.current = null;
       editor.dispose();
     };
   }, [uri]);
+
+  useEffect(() => {
+    if (focusRequestId === null) return;
+    const editor = editorRef.current;
+    if (!editor) return;
+    editor.focus();
+    useSpecStore.getState().consumeEditorFocusRequest(focusRequestId);
+  }, [focusRequestId, uri]);
 
   return (
     <div
