@@ -1,0 +1,768 @@
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+} from 'react';
+import {
+  ChevronDown,
+  ChevronRight,
+  CornerDownLeft,
+  FileText,
+  Folder,
+  FolderOpen,
+  Loader2,
+  Search,
+  Sparkles,
+  X,
+} from 'lucide-react';
+import { api } from '@/shared/api/client';
+import type {
+  ProjectFileContent,
+  ProjectSpecFile,
+  ProjectSpecSection,
+  ProjectSpecTree,
+} from '@/shared/types';
+import { getListPageStep, getPageTargetIndex } from '@/shared/ui/listKeyboard';
+import { MarkdownPreview } from '@/modules/editor/components/MarkdownPreview';
+
+interface SpecPickerProps {
+  projectId: string;
+  projectPath: string;
+  fullWidth?: boolean;
+  /** relativePath файла внутри spec/: `<раздел>/<файл>.md`. */
+  onSelect: (relativePath: string) => void;
+}
+
+interface SpeedSearchState {
+  query: string;
+  matchIndex: number;
+}
+
+interface SectionRow {
+  kind: 'section';
+  key: string;
+  section: ProjectSpecSection;
+}
+
+interface FileRow {
+  kind: 'file';
+  key: string;
+  section: ProjectSpecSection;
+  file: ProjectSpecFile;
+}
+
+type SpecRow = SectionRow | FileRow;
+
+function sectionKey(sectionName: string): string {
+  return `section:${sectionName}`;
+}
+
+function fileKey(filePath: string): string {
+  return `file:${filePath}`;
+}
+
+function focusComposerAtEnd() {
+  const focus = () => {
+    const textarea = document.querySelector<HTMLTextAreaElement>(
+      '[data-session-composer="true"]',
+    );
+    if (!textarea) return;
+    textarea.focus({ preventScroll: true });
+    const length = textarea.value.length;
+    textarea.setSelectionRange(length, length);
+  };
+  window.requestAnimationFrame(() => {
+    focus();
+    window.requestAnimationFrame(focus);
+  });
+}
+
+function HighlightedText({ text, query }: { text: string; query: string }) {
+  const needle = query.trim();
+  if (!needle) return <>{text}</>;
+  const index = text.toLowerCase().indexOf(needle.toLowerCase());
+  if (index === -1) return <>{text}</>;
+  return (
+    <>
+      {text.slice(0, index)}
+      <span className="rounded-sm bg-blue-500/50 text-white">
+        {text.slice(index, index + needle.length)}
+      </span>
+      {text.slice(index + needle.length)}
+    </>
+  );
+}
+
+export function SpecPicker({
+  projectId,
+  projectPath,
+  fullWidth = false,
+  onSelect,
+}: SpecPickerProps) {
+  const [sections, setSections] = useState<ProjectSpecSection[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+  const [cursor, setCursor] = useState<string | null>(null);
+  const [listFocused, setListFocused] = useState(false);
+  const [speedSearch, setSpeedSearch] = useState<SpeedSearchState | null>(null);
+  const [activeFile, setActiveFile] = useState<ProjectSpecFile | null>(null);
+  const [previewContent, setPreviewContent] = useState('');
+  const [previewLoading, setPreviewLoading] = useState(false);
+  const [previewError, setPreviewError] = useState<string | null>(null);
+  const listRef = useRef<HTMLDivElement | null>(null);
+  const rowRefs = useRef(new Map<string, HTMLDivElement>());
+  const speedSearchInputRef = useRef<HTMLInputElement | null>(null);
+  const speedSearchOpen = speedSearch !== null;
+
+  useEffect(() => {
+    let cancelled = false;
+    setLoading(true);
+    setError(null);
+    setActiveFile(null);
+    api<ProjectSpecTree>(`/projects/${projectId}/spec`)
+      .then((tree) => {
+        if (cancelled) return;
+        setSections(tree.sections);
+        setExpanded({});
+        const firstSectionWithFiles = tree.sections.find(
+          (section) => section.files.length > 0,
+        );
+        const firstFile = firstSectionWithFiles?.files[0];
+        setCursor(
+          firstFile
+            ? fileKey(firstFile.path)
+            : tree.sections[0]
+              ? sectionKey(tree.sections[0].name)
+              : null,
+        );
+        setLoading(false);
+      })
+      .catch((loadError) => {
+        if (cancelled) return;
+        setSections([]);
+        setError(
+          loadError instanceof Error
+            ? loadError.message
+            : 'Не удалось загрузить спецификацию',
+        );
+        setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [projectId]);
+
+  useEffect(() => {
+    if (loading) return;
+    window.requestAnimationFrame(() => {
+      listRef.current?.focus({ preventScroll: true });
+    });
+  }, [loading, projectId]);
+
+  useEffect(() => {
+    if (!speedSearchOpen) return;
+    const input = speedSearchInputRef.current;
+    if (!input) return;
+    input.focus({ preventScroll: true });
+    const length = input.value.length;
+    input.setSelectionRange(length, length);
+  }, [speedSearchOpen]);
+
+  const allFileRows = useMemo<FileRow[]>(
+    () =>
+      sections.flatMap((section) =>
+        section.files.map((file) => ({
+          kind: 'file' as const,
+          key: fileKey(file.path),
+          section,
+          file,
+        })),
+      ),
+    [sections],
+  );
+
+  // Курсор на файле — справа показываем его Markdown-превью.
+  useEffect(() => {
+    if (!cursor || !cursor.startsWith('file:')) return;
+    const row = allFileRows.find((item) => item.key === cursor);
+    if (row) setActiveFile(row.file);
+  }, [cursor, allFileRows]);
+
+  useEffect(() => {
+    if (!activeFile) {
+      setPreviewContent('');
+      setPreviewError(null);
+      setPreviewLoading(false);
+      return;
+    }
+    let cancelled = false;
+    setPreviewLoading(true);
+    setPreviewError(null);
+    api<ProjectFileContent>(
+      `/projects/${projectId}/file?path=${encodeURIComponent(activeFile.path)}`,
+    )
+      .then((data) => {
+        if (cancelled) return;
+        setPreviewContent(data.binary || !data.content ? '' : data.content);
+        setPreviewLoading(false);
+      })
+      .catch((loadError) => {
+        if (cancelled) return;
+        setPreviewContent('');
+        setPreviewError(
+          loadError instanceof Error
+            ? loadError.message
+            : 'Не удалось загрузить файл спецификации',
+        );
+        setPreviewLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [projectId, activeFile]);
+
+  const fileHaystack = (section: ProjectSpecSection, file: ProjectSpecFile) =>
+    `${section.name} ${file.name} ${file.path} ${file.relativePath} ${file.title} ${file.description}`.toLowerCase();
+
+  const findSpeedSearchMatches = (query: string): FileRow[] => {
+    const needle = query.trim().toLowerCase();
+    if (!needle) return [];
+    return allFileRows.filter((row) =>
+      fileHaystack(row.section, row.file).includes(needle),
+    );
+  };
+
+  const speedSearchMatches = useMemo(() => {
+    const query = speedSearch?.query ?? '';
+    return findSpeedSearchMatches(query);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [allFileRows, speedSearch?.query]);
+
+  const searchActive = speedSearch !== null && speedSearch.query.trim().length > 0;
+
+  const visibleRows = useMemo<SpecRow[]>(() => {
+    const rows: SpecRow[] = [];
+    if (searchActive) {
+      const matchedBySection = new Map<string, FileRow[]>();
+      for (const row of speedSearchMatches) {
+        const list = matchedBySection.get(row.section.name) ?? [];
+        list.push(row);
+        matchedBySection.set(row.section.name, list);
+      }
+      for (const section of sections) {
+        const files = matchedBySection.get(section.name);
+        if (!files || files.length === 0) continue;
+        rows.push({ kind: 'section', key: sectionKey(section.name), section });
+        rows.push(...files);
+      }
+      return rows;
+    }
+
+    for (const section of sections) {
+      rows.push({ kind: 'section', key: sectionKey(section.name), section });
+      if (expanded[section.name] === false) continue;
+      for (const file of section.files) {
+        rows.push({
+          kind: 'file',
+          key: fileKey(file.path),
+          section,
+          file,
+        });
+      }
+    }
+    return rows;
+  }, [sections, expanded, searchActive, speedSearchMatches]);
+
+  useEffect(() => {
+    if (!cursor) return;
+    rowRefs.current.get(cursor)?.scrollIntoView({ block: 'nearest' });
+  }, [cursor, visibleRows]);
+
+  const activeSpeedSearchIndex =
+    speedSearch && speedSearchMatches.length > 0
+      ? Math.min(Math.max(0, speedSearch.matchIndex), speedSearchMatches.length - 1)
+      : -1;
+
+  const startSpeedSearch = (initialKey: string) => {
+    const matches = findSpeedSearchMatches(initialKey);
+    let matchIndex = 0;
+    const currentFileIndex = allFileRows.findIndex((row) => row.key === cursor);
+    if (currentFileIndex >= 0) {
+      const currentMatch = matches.findIndex((row) => row.key === cursor);
+      if (currentMatch >= 0) {
+        matchIndex = currentMatch;
+      } else {
+        const after = matches.findIndex(
+          (row) => allFileRows.findIndex((item) => item.key === row.key) > currentFileIndex,
+        );
+        matchIndex = after >= 0 ? after : 0;
+      }
+    }
+    setSpeedSearch({ query: initialKey, matchIndex });
+    const match = matches[matchIndex];
+    if (match) setCursor(match.key);
+  };
+
+  const updateSpeedSearchQuery = (value: string) => {
+    const matches = findSpeedSearchMatches(value);
+    const currentMatch = matches.findIndex((row) => row.key === cursor);
+    const matchIndex = currentMatch >= 0 ? currentMatch : 0;
+    setSpeedSearch({ query: value, matchIndex });
+    if (matches[matchIndex]) setCursor(matches[matchIndex].key);
+  };
+
+  const moveSpeedSearch = (delta: number) => {
+    if (!speedSearch) return;
+    const matches = findSpeedSearchMatches(speedSearch.query);
+    if (matches.length === 0) return;
+    const base = Math.min(Math.max(0, speedSearch.matchIndex), matches.length - 1);
+    const matchIndex = (base + delta + matches.length) % matches.length;
+    setSpeedSearch({ ...speedSearch, matchIndex });
+    setCursor(matches[matchIndex].key);
+  };
+
+  const closeSpeedSearch = (refocusList = true) => {
+    setSpeedSearch(null);
+    if (refocusList) {
+      window.requestAnimationFrame(() => listRef.current?.focus({ preventScroll: true }));
+    }
+  };
+
+  const toggleSection = (section: ProjectSpecSection) => {
+    setExpanded((previous) => ({
+      ...previous,
+      [section.name]: previous[section.name] === false,
+    }));
+  };
+
+  const expandAllSections = () => {
+    setExpanded({});
+  };
+
+  const collapseAllSections = () => {
+    setExpanded(
+      Object.fromEntries(sections.map((section) => [section.name, false])),
+    );
+  };
+
+  /** Подставляет путь `/spec/...` в композер (превью при этом остаётся открытым). */
+  const chooseFile = (file: ProjectSpecFile) => {
+    setSpeedSearch(null);
+    setCursor(fileKey(file.path));
+    onSelect(file.relativePath);
+    window.requestAnimationFrame(() => listRef.current?.focus({ preventScroll: true }));
+  };
+
+  const moveCursorTo = (target: SpecRow | undefined) => {
+    if (!target) return;
+    setCursor(target.key);
+  };
+
+  const handleListKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (event.target !== event.currentTarget) return;
+    const key = event.key;
+    const currentIndex = cursor
+      ? visibleRows.findIndex((row) => row.key === cursor)
+      : -1;
+    const currentRow = currentIndex >= 0 ? visibleRows[currentIndex] : null;
+
+    if (
+      key === 'ArrowDown' ||
+      key === 'ArrowUp' ||
+      key === 'PageDown' ||
+      key === 'PageUp' ||
+      key === 'Home' ||
+      key === 'End'
+    ) {
+      event.preventDefault();
+      if (visibleRows.length === 0) return;
+      let nextIndex = 0;
+      if (key === 'Home') nextIndex = 0;
+      else if (key === 'End') nextIndex = visibleRows.length - 1;
+      else if (key === 'PageDown' || key === 'PageUp') {
+        const referenceRow = cursor ? rowRefs.current.get(cursor) : null;
+        const pageStep = getListPageStep(listRef.current, referenceRow ?? null);
+        nextIndex = getPageTargetIndex(
+          key === 'PageDown' ? 'down' : 'up',
+          currentIndex,
+          visibleRows.length,
+          pageStep,
+        );
+      } else if (currentIndex < 0) {
+        nextIndex = key === 'ArrowDown' ? 0 : visibleRows.length - 1;
+      } else {
+        const delta = key === 'ArrowDown' ? 1 : -1;
+        nextIndex = Math.min(
+          visibleRows.length - 1,
+          Math.max(0, currentIndex + delta),
+        );
+      }
+      moveCursorTo(visibleRows[nextIndex]);
+      return;
+    }
+
+    if (key === 'ArrowRight') {
+      if (!currentRow) return;
+      event.preventDefault();
+      if (currentRow.kind === 'section') {
+        if (expanded[currentRow.section.name] === false) {
+          toggleSection(currentRow.section);
+          return;
+        }
+        const nextRow = visibleRows[currentIndex + 1];
+        if (nextRow?.kind === 'file' && nextRow.section.name === currentRow.section.name) {
+          moveCursorTo(nextRow);
+        }
+      }
+      return;
+    }
+
+    if (key === 'ArrowLeft') {
+      if (!currentRow) return;
+      event.preventDefault();
+      if (currentRow.kind === 'section') {
+        if (expanded[currentRow.section.name] !== false) {
+          toggleSection(currentRow.section);
+        }
+        return;
+      }
+      const parentRow = visibleRows.find(
+        (row) =>
+          row.kind === 'section' && row.section.name === currentRow.section.name,
+      );
+      if (parentRow) moveCursorTo(parentRow);
+      return;
+    }
+
+    if (key === ' ' || key === 'Enter') {
+      if (!currentRow) return;
+      event.preventDefault();
+      if (currentRow.kind === 'file') {
+        chooseFile(currentRow.file);
+      } else {
+        toggleSection(currentRow.section);
+      }
+      return;
+    }
+
+    if (
+      key.length === 1 &&
+      !event.ctrlKey &&
+      !event.metaKey &&
+      !event.altKey
+    ) {
+      event.preventDefault();
+      startSpeedSearch(key);
+    }
+  };
+
+  const handleSpeedSearchKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
+    if (event.key === 'ArrowDown') {
+      event.preventDefault();
+      moveSpeedSearch(1);
+      return;
+    }
+    if (event.key === 'ArrowUp') {
+      event.preventDefault();
+      moveSpeedSearch(-1);
+      return;
+    }
+    if (event.key === ' ' || event.key === 'Enter') {
+      event.preventDefault();
+      const index = activeSpeedSearchIndex >= 0 ? activeSpeedSearchIndex : 0;
+      const match = speedSearchMatches[index];
+      if (match) chooseFile(match.file);
+      return;
+    }
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      closeSpeedSearch();
+    }
+  };
+
+  const handleRootKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    const isMod = event.ctrlKey || event.metaKey;
+
+    // Ctrl+Numpad+ / Ctrl+Numpad− — раскрыть/свернуть все разделы дерева.
+    if (isMod && !event.altKey && !event.shiftKey) {
+      if (event.code === 'NumpadAdd' || event.key === '+') {
+        event.preventDefault();
+        event.stopPropagation();
+        expandAllSections();
+        return;
+      }
+      if (event.code === 'NumpadSubtract' || event.key === '-') {
+        event.preventDefault();
+        event.stopPropagation();
+        collapseAllSections();
+        return;
+      }
+    }
+
+    if (
+      event.key === 'Tab' &&
+      !event.shiftKey &&
+      !isMod &&
+      !event.altKey
+    ) {
+      event.preventDefault();
+      event.stopPropagation();
+      focusComposerAtEnd();
+    }
+  };
+
+  const query = speedSearch?.query ?? '';
+  const searchQuery = searchActive ? query : '';
+
+  return (
+    <div
+      className="flex min-h-0 flex-1 flex-col overflow-hidden p-2"
+      onKeyDown={handleRootKeyDown}
+    >
+      <div
+        className={`mx-auto flex min-h-0 w-full flex-1 overflow-hidden rounded-lg border border-slate-700/60 bg-[#2b2d30] ${
+          fullWidth ? 'max-w-none' : 'max-w-6xl'
+        }`}
+      >
+        <div className="flex w-56 shrink-0 flex-col border-r border-black/30 bg-[#2b2d30] sm:w-64">
+          <div className="flex shrink-0 items-center gap-1.5 border-b border-black/30 px-2 py-1.5">
+            <Sparkles size={12} className="shrink-0 text-blue-400" />
+            <span className="min-w-0 flex-1 truncate text-[11px] font-semibold uppercase tracking-wide text-slate-200">
+              Спецификация проекта
+            </span>
+            <span
+              title="Ctrl+Numpad+ — раскрыть все разделы, Ctrl+Numpad− — свернуть все разделы"
+              className="shrink-0 rounded bg-white/5 px-1 font-mono text-[9px] leading-4 text-slate-500"
+            >
+              Ctrl+Num±
+            </span>
+          </div>
+          <div
+            title={projectPath}
+            className="shrink-0 truncate border-b border-black/20 px-2 py-0.5 font-mono text-[9px] text-slate-500"
+          >
+            {projectPath}
+          </div>
+
+          <div
+            ref={listRef}
+            data-spec-picker="true"
+            role="tree"
+            aria-label="Спецификация проекта"
+            tabIndex={0}
+            onFocus={() => setListFocused(true)}
+            onBlur={() => setListFocused(false)}
+            onKeyDown={handleListKeyDown}
+            className={`min-h-0 flex-1 overflow-y-auto p-1 outline-none ${
+              listFocused ? 'ring-1 ring-inset ring-blue-500/40' : ''
+            }`}
+          >
+            {loading ? (
+              <div className="flex items-center gap-1.5 px-2 py-3 text-[11px] text-slate-400">
+                <Loader2 size={12} className="animate-spin" />
+                Загрузка спецификации…
+              </div>
+            ) : error ? (
+              <div className="px-2 py-3 text-[11px] text-red-300">{error}</div>
+            ) : sections.length === 0 ? (
+              <div className="px-2 py-3 text-[11px] leading-relaxed text-slate-400">
+                В проекте нет папки <span className="font-mono text-slate-300">spec</span> со
+                спецификацией.
+              </div>
+            ) : visibleRows.length === 0 ? (
+              <div className="px-2 py-3 text-[11px] text-slate-500">
+                {searchActive ? 'Ничего не найдено' : 'Спецификация пуста'}
+              </div>
+            ) : (
+              <div className="flex flex-col">
+                {visibleRows.map((row) => {
+                  if (row.kind === 'section') {
+                    const isExpanded =
+                      searchActive || expanded[row.section.name] !== false;
+                    const isCursor = row.key === cursor;
+                    return (
+                      <div
+                        key={row.key}
+                        ref={(node) => {
+                          if (node) rowRefs.current.set(row.key, node);
+                          else rowRefs.current.delete(row.key);
+                        }}
+                        role="treeitem"
+                        aria-expanded={isExpanded}
+                        aria-selected={isCursor}
+                        onMouseDown={(event) => event.preventDefault()}
+                        onClick={() => {
+                          listRef.current?.focus({ preventScroll: true });
+                          setCursor(row.key);
+                          if (!searchActive) toggleSection(row.section);
+                        }}
+                        className={`flex cursor-pointer select-none items-center gap-1 rounded px-1.5 py-0.5 text-[11px] transition ${
+                          isCursor && listFocused
+                            ? 'bg-[#2e436e] text-white'
+                            : 'text-slate-200 hover:bg-white/5'
+                        }`}
+                      >
+                        {isExpanded ? (
+                          <ChevronDown size={12} className="shrink-0 text-slate-400" />
+                        ) : (
+                          <ChevronRight size={12} className="shrink-0 text-slate-400" />
+                        )}
+                        {isExpanded ? (
+                          <FolderOpen size={12} className="shrink-0 text-blue-400" />
+                        ) : (
+                          <Folder size={12} className="shrink-0 text-blue-400" />
+                        )}
+                        <span className="min-w-0 flex-1 truncate font-semibold">
+                          {row.section.name}
+                        </span>
+                        <span className="shrink-0 rounded bg-white/5 px-1 text-[9px] tabular-nums text-slate-400">
+                          {row.section.files.length}
+                        </span>
+                      </div>
+                    );
+                  }
+
+                  const isCursor = row.key === cursor;
+                  return (
+                    <div
+                      key={row.key}
+                      ref={(node) => {
+                        if (node) rowRefs.current.set(row.key, node);
+                        else rowRefs.current.delete(row.key);
+                      }}
+                      role="treeitem"
+                      aria-selected={isCursor}
+                      title={row.file.name}
+                      onMouseDown={(event) => event.preventDefault()}
+                      onClick={() => {
+                        listRef.current?.focus({ preventScroll: true });
+                        setCursor(row.key);
+                      }}
+                      className={`ml-2 flex cursor-pointer select-none items-center gap-1.5 rounded px-1.5 py-0.5 text-left transition ${
+                        isCursor && (listFocused || speedSearchOpen)
+                          ? 'bg-[#2e436e] text-white'
+                          : 'text-slate-300 hover:bg-white/5 hover:text-white'
+                      }`}
+                    >
+                      <FileText
+                        size={12}
+                        className={`shrink-0 ${
+                          isCursor ? 'text-blue-300' : 'text-blue-400/80'
+                        }`}
+                      />
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-[11px] font-medium leading-4">
+                          <HighlightedText text={row.file.title} query={searchQuery} />
+                        </span>
+                        {row.file.description && (
+                          <span className="block truncate text-[10px] leading-4 text-slate-500">
+                            <HighlightedText
+                              text={row.file.description}
+                              query={searchQuery}
+                            />
+                          </span>
+                        )}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          {speedSearchOpen && (
+            <div
+              data-spec-speed-search="true"
+              className="flex shrink-0 items-center gap-1 border-t border-blue-500/60 bg-[#2b2d30] px-1.5 py-1"
+            >
+              <Search size={11} className="shrink-0 text-blue-400" />
+              <input
+                ref={speedSearchInputRef}
+                value={speedSearch.query}
+                onChange={(event) => updateSpeedSearchQuery(event.target.value)}
+                onKeyDown={handleSpeedSearchKeyDown}
+                onBlur={(event) => {
+                  const next = event.relatedTarget as HTMLElement | null;
+                  if (!next || !next.closest('[data-spec-speed-search="true"]')) {
+                    setSpeedSearch(null);
+                  }
+                }}
+                placeholder="Поиск по спецификации…"
+                className="min-w-0 flex-1 bg-transparent text-[11px] text-slate-100 outline-none placeholder:text-slate-500"
+              />
+              <span className="shrink-0 text-[9px] tabular-nums text-slate-500">
+                {speedSearch.query.trim()
+                  ? speedSearchMatches.length > 0
+                    ? `${activeSpeedSearchIndex + 1}/${speedSearchMatches.length}`
+                    : 'нет'
+                  : ''}
+              </span>
+              <button
+                type="button"
+                title="Очистить и закрыть (Esc)"
+                aria-label="Закрыть поиск"
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={() => closeSpeedSearch()}
+                className="rounded p-0.5 text-slate-500 transition hover:bg-white/10 hover:text-white"
+              >
+                <X size={11} />
+              </button>
+            </div>
+          )}
+
+          <div className="shrink-0 truncate border-t border-black/20 px-2 py-0.5 text-[9px] text-slate-500">
+            ↑↓ выбор · Enter — вставить · Tab — в чат
+          </div>
+        </div>
+
+        <div
+          data-spec-preview="true"
+          className="flex min-h-0 min-w-0 flex-1 flex-col bg-[#1d1d26]"
+        >
+          {activeFile ? (
+            <>
+              <div className="flex shrink-0 items-center gap-1.5 border-b border-black/30 bg-[#2b2d30] px-2.5 py-1">
+                <FileText size={12} className="shrink-0 text-blue-400" />
+                <span className="min-w-0 truncate text-[11px] font-medium text-slate-200">
+                  {activeFile.title}
+                </span>
+                <span className="min-w-0 flex-1 truncate font-mono text-[9px] text-slate-500">
+                  {activeFile.relativePath}
+                </span>
+                <button
+                  type="button"
+                  title="Подставить путь файла в композер (Enter)"
+                  onClick={() => chooseFile(activeFile)}
+                  className="flex shrink-0 items-center gap-1 rounded border border-slate-700 px-1.5 py-0.5 text-[10px] text-slate-300 transition hover:border-blue-500/60 hover:bg-blue-600/20 hover:text-white"
+                >
+                  <CornerDownLeft size={10} />
+                  Вставить
+                </button>
+              </div>
+              <div className="min-h-0 flex-1 overflow-hidden">
+                {previewLoading ? (
+                  <div className="flex h-full items-center justify-center gap-1.5 text-[11px] text-slate-500">
+                    <Loader2 size={12} className="animate-spin" />
+                    Загрузка…
+                  </div>
+                ) : previewError ? (
+                  <div className="px-4 py-4 text-[11px] text-red-300">{previewError}</div>
+                ) : (
+                  <MarkdownPreview key={activeFile.path} content={previewContent} />
+                )}
+              </div>
+            </>
+          ) : (
+            <div className="flex h-full items-center justify-center px-4 text-center text-[11px] text-slate-500">
+              Выберите файл в оглавлении слева, чтобы посмотреть его спецификацию.
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

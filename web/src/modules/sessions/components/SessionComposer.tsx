@@ -1,8 +1,14 @@
-import { FormEvent, useLayoutEffect, useRef, useState } from 'react';
+import { FormEvent, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Loader2, Send, ShieldCheck } from 'lucide-react';
 import { SESSION_SAFE_MODE_SHORTCUT } from '@/shared/ui/shortcuts';
 import { useWorkspaceStore } from '@/modules/workspace/store';
 import { readSessionDraft, writeSessionDraft } from '../drafts';
+
+export interface ComposerInsertRequest {
+  id: number;
+  sessionId: string;
+  text: string;
+}
 
 interface SessionComposerProps {
   sessionId: string;
@@ -14,6 +20,8 @@ interface SessionComposerProps {
   showAltShortcut?: boolean;
   /** true — композер внутри фиксированного нижнего дока (безопасный режим). */
   docked?: boolean;
+  /** Внешняя вставка текста (например, выбор раздела спецификации). */
+  insertRequest?: ComposerInsertRequest | null;
 }
 
 const MAX_TEXTAREA_HEIGHT = 200;
@@ -26,12 +34,44 @@ export function SessionComposer({
   onToggleSafeMode,
   showAltShortcut = false,
   docked = true,
+  insertRequest = null,
 }: SessionComposerProps) {
   const [input, setInput] = useState(() => readSessionDraft(sessionId));
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const inputValueRef = useRef(input);
+  const lastInsertIdRef = useRef<number | null>(null);
   const fullWidth = useWorkspaceStore((s) => s.fullWidth);
+
+  const applyInput = (value: string) => {
+    inputValueRef.current = value;
+    setInput(value);
+    writeSessionDraft(sessionId, value);
+  };
+
+  useEffect(() => {
+    if (!insertRequest || insertRequest.sessionId !== sessionId) return;
+    if (lastInsertIdRef.current === insertRequest.id) return;
+    lastInsertIdRef.current = insertRequest.id;
+    const previous = inputValueRef.current;
+    const prefix = insertRequest.text;
+    let next: string;
+    const specToken = /^\s*\/spec\/\S*/;
+    if (specToken.test(previous)) {
+      const rest = previous.replace(specToken, '');
+      next = rest.trim()
+        ? rest.startsWith(' ') || rest.startsWith('\n')
+          ? `${prefix}${rest}`
+          : `${prefix} ${rest.trimStart()}`
+        : `${prefix} `;
+    } else if (previous.trim()) {
+      next = `${prefix} ${previous.trimStart()}`;
+    } else {
+      next = `${prefix} `;
+    }
+    applyInput(next);
+  }, [insertRequest, sessionId]);
 
   useLayoutEffect(() => {
     const textarea = textareaRef.current;
@@ -52,8 +92,7 @@ export function SessionComposer({
     setSending(true);
     try {
       await onSend(trimmed);
-      setInput('');
-      writeSessionDraft(sessionId, '');
+      applyInput('');
     } catch (error) {
       setSendError(error instanceof Error ? error.message : 'Не удалось отправить сообщение');
     } finally {
@@ -88,9 +127,7 @@ export function SessionComposer({
             data-session-composer="true"
             value={input}
             onChange={(e) => {
-              const value = e.target.value;
-              setInput(value);
-              writeSessionDraft(sessionId, value);
+              applyInput(e.target.value);
             }}
             placeholder="Сообщение для AI-сессии…"
             rows={2}

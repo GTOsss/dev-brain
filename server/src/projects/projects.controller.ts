@@ -76,6 +76,14 @@ export class ProjectsController {
     return this.projectFiles.listFileIndex(user.id, id);
   }
 
+  @Get(':id/spec')
+  specTree(
+    @CurrentUser() user: JwtUser,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    return this.projectFiles.listSpecTree(user.id, id);
+  }
+
   @Put(':id/file')
   saveFile(
     @CurrentUser() user: JwtUser,

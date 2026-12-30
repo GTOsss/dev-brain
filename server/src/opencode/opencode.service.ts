@@ -15,6 +15,7 @@ import type {
   OpencodeFormAnswer,
   OpencodeFormField,
   OpencodePermissionRequest,
+  OpencodeRecoveredAnswer,
   OpencodeResult,
   OpencodeRunOptions,
   OpencodeTimelineSegment,
@@ -161,6 +162,42 @@ export class OpencodeService {
     return path.join(this.serviceDir, '_temp');
   }
 
+  /**
+   * Постоянное хранилище OpenCode (SQLite-база сессий/сообщений, auth, repos).
+   * Раньше оно лежало в `_temp/data` — временном каталоге; для надёжности
+   * (как в OpenCode TUI) вынесено в постоянный `<DATA_DIR>/opencode/_data`.
+   */
+  private get persistentDataDir() {
+    return path.join(this.serviceDir, '_data');
+  }
+
+  /** Однократно переносит данные из старого `_temp/data` в постоянный каталог. */
+  private async migrateLegacyDataDir(): Promise<void> {
+    const target = this.persistentDataDir;
+    const legacy = path.join(this.tempDir, 'data');
+    const targetDb = path.join(target, 'opencode', 'opencode.db');
+    const legacyDb = path.join(legacy, 'opencode', 'opencode.db');
+    if (existsSync(targetDb) || !existsSync(legacyDb)) return;
+    try {
+      const targetEntries = await fs.readdir(target).catch(() => [] as string[]);
+      if (targetEntries.length === 0) {
+        await fs.mkdir(target, { recursive: true });
+        await fs.cp(legacy, target, { recursive: true });
+      } else {
+        // Каталог уже есть, но без базы OpenCode — переносим хотя бы её файлы.
+        await fs.mkdir(path.dirname(targetDb), { recursive: true });
+        for (const suffix of ['', '-wal', '-shm']) {
+          const from = `${legacyDb}${suffix}`;
+          if (existsSync(from)) {
+            await fs.copyFile(from, `${targetDb}${suffix}`);
+          }
+        }
+      }
+    } catch {
+      // Перенос не критичен для запуска: OpenCode создаст новую базу.
+    }
+  }
+
   private readPositiveNumber(key: string, fallback: number): number {
     const raw = this.config.get<string | number>(key);
     const value = Number(raw);
@@ -246,11 +283,23 @@ export class OpencodeService {
     cwd: string,
     env: NodeJS.ProcessEnv,
     input?: string,
+    timeoutMs?: number,
   ): Promise<{ code: number | null; stdout: string; stderr: string }> {
     return new Promise((resolve) => {
       let stdout = '';
       let stderr = '';
       let child;
+      let settled = false;
+      let timer: NodeJS.Timeout | null = null;
+      const finish = (result: { code: number | null; stdout: string; stderr: string }) => {
+        if (settled) return;
+        settled = true;
+        if (timer) {
+          clearTimeout(timer);
+          timer = null;
+        }
+        resolve(result);
+      };
       try {
         const isWindowsCmd = process.platform === 'win32' && bin.toLowerCase().endsWith('.cmd');
         if (isWindowsCmd) {
@@ -288,11 +337,24 @@ export class OpencodeService {
         stderr += chunk.toString('utf8');
       });
       child.on('error', (error) => {
-        resolve({ code: 1, stdout, stderr: stderr || error.message });
+        finish({ code: 1, stdout, stderr: stderr || error.message });
       });
       child.on('close', (code) => {
-        resolve({ code, stdout, stderr });
+        finish({ code, stdout, stderr });
       });
+
+      if (timeoutMs && timeoutMs > 0) {
+        timer = setTimeout(() => {
+          timer = null;
+          try {
+            child?.kill();
+          } catch {
+            // ignore
+          }
+          finish({ code: 1, stdout, stderr: stderr || 'timeout' });
+        }, timeoutMs);
+        timer.unref?.();
+      }
 
       if (input !== undefined) child.stdin?.end(input);
       else child.stdin?.end();
@@ -335,13 +397,21 @@ export class OpencodeService {
    */
   private async prepareEnvironment(
     projectPath: string,
-    options?: { config?: Record<string, unknown>; configPath?: string },
+    options?: {
+      config?: Record<string, unknown>;
+      configPath?: string;
+      warmLocalModels?: boolean;
+    },
   ) {
-    await this.harnessPresets.warmLocalModels();
-    const tempSubdirs = ['tmp', 'cache', 'data', 'state', 'config', 'appdata', 'localappdata'];
+    if (options?.warmLocalModels !== false) {
+      await this.harnessPresets.warmLocalModels();
+    }
+    await this.migrateLegacyDataDir();
+    const tempSubdirs = ['tmp', 'cache', 'state', 'config', 'appdata', 'localappdata'];
     await Promise.all([
       fs.mkdir(this.systemDir, { recursive: true }),
       fs.mkdir(this.tempDir, { recursive: true }),
+      fs.mkdir(this.persistentDataDir, { recursive: true }),
       ...tempSubdirs.map((sub) => fs.mkdir(path.join(this.tempDir, sub), { recursive: true })),
     ]);
     const configPath = options?.configPath ?? path.join(this.systemDir, 'opencode.json');
@@ -361,13 +431,190 @@ export class OpencodeService {
       TEMP: tmp,
       TMPDIR: tmp,
       XDG_CACHE_HOME: path.join(this.tempDir, 'cache'),
-      XDG_DATA_HOME: path.join(this.tempDir, 'data'),
+      XDG_DATA_HOME: this.persistentDataDir,
       XDG_STATE_HOME: path.join(this.tempDir, 'state'),
       XDG_CONFIG_HOME: path.join(this.tempDir, 'config'),
       APPDATA: path.join(this.tempDir, 'appdata'),
       LOCALAPPDATA: path.join(this.tempDir, 'localappdata'),
     };
     return { configPath, env };
+  }
+
+  /**
+   * Аварийное восстановление ответа ассистента из собственного хранилища
+   * OpenCode (`opencode session export <id> --standalone`). Используется, если
+   * наш detached-прогон потерялся (нет result.json/событий), а OpenCode успел
+   * сохранить сообщения сессии в своей базе.
+   */
+  async recoverSessionAnswer(
+    sessionId: string,
+    options: { projectPath?: string; prompt?: string } = {},
+  ): Promise<OpencodeRecoveredAnswer | null> {
+    if (!sessionId) return null;
+    try {
+      const cwd =
+        options.projectPath && existsSync(options.projectPath)
+          ? path.resolve(options.projectPath)
+          : process.cwd();
+      const prepared = await this.prepareEnvironment(cwd, { warmLocalModels: false });
+      const bin = this.resolveBinary();
+      const exported = await this.execCapture(
+        bin,
+        ['session', 'export', sessionId, '--standalone'],
+        cwd,
+        prepared.env,
+        undefined,
+        60000,
+      );
+      if (exported.code !== 0) return null;
+      const raw = exported.stdout.trim();
+      if (!raw) return null;
+      const start = raw.indexOf('{');
+      if (start < 0) return null;
+      const parsed = JSON.parse(raw.slice(start)) as {
+        messages?: Array<{
+          id?: string;
+          type?: string;
+          text?: string;
+          time?: { created?: number };
+          content?: Array<Record<string, unknown>>;
+        }>;
+      };
+      const messages = Array.isArray(parsed.messages) ? parsed.messages : [];
+      if (messages.length === 0) return null;
+
+      let userIndex = -1;
+      const prompt = options.prompt?.trim();
+      if (prompt) {
+        for (let i = messages.length - 1; i >= 0; i -= 1) {
+          const message = messages[i];
+          if (
+            message.type === 'user' &&
+            typeof message.text === 'string' &&
+            message.text.trim() === prompt
+          ) {
+            userIndex = i;
+            break;
+          }
+        }
+        if (userIndex === -1) return null;
+      } else {
+        for (let i = messages.length - 1; i >= 0; i -= 1) {
+          if (messages[i].type === 'user') {
+            userIndex = i;
+            break;
+          }
+        }
+      }
+
+      const actions: OpencodeAction[] = [];
+      const timeline: OpencodeTimelineSegment[] = [];
+      const appendSegment = (type: 'text' | 'reasoning', chunk: string) => {
+        if (!chunk) return;
+        const last = timeline[timeline.length - 1];
+        if (last && last.type === type) {
+          last.content += chunk;
+        } else {
+          timeline.push({ type, content: chunk });
+        }
+      };
+
+      let sawAssistant = false;
+      for (let i = userIndex + 1; i < messages.length; i += 1) {
+        const message = messages[i];
+        if (message.type === 'user') break;
+        if (message.type !== 'assistant') continue;
+        sawAssistant = true;
+        const parts = Array.isArray(message.content) ? message.content : [];
+        for (const part of parts) {
+          if (!part || typeof part !== 'object') continue;
+          const partType = typeof part.type === 'string' ? part.type : '';
+          if (partType === 'reasoning' || partType === 'text') {
+            const textValue = typeof part.text === 'string' ? stripNullChars(part.text) : '';
+            appendSegment(partType, textValue);
+          } else if (partType === 'tool') {
+            const state =
+              part.state && typeof part.state === 'object'
+                ? (part.state as Record<string, unknown>)
+                : {};
+            const rawStatus = typeof state.status === 'string' ? state.status : 'completed';
+            const status =
+              state.error || rawStatus === 'error' || rawStatus === 'failed'
+                ? 'error'
+                : rawStatus === 'running' || rawStatus === 'pending'
+                  ? 'running'
+                  : 'completed';
+            const id =
+              typeof part.id === 'string' && part.id
+                ? part.id
+                : `recovered-tool-${actions.length + 1}`;
+            const name = typeof part.name === 'string' && part.name ? part.name : 'tool';
+            const output =
+              this.contentToText(state.content) ??
+              (typeof state.output === 'string' ? stripNullChars(state.output) : undefined);
+            const errorValue = state.error
+              ? typeof state.error === 'string'
+                ? state.error
+                : JSON.stringify(state.error)
+              : undefined;
+            const time =
+              part.time && typeof part.time === 'object'
+                ? (part.time as Record<string, unknown>)
+                : {};
+            const startedAt = [time.start, time.created, time.begin].find(
+              (value): value is number => typeof value === 'number',
+            );
+            const finishedAt = [time.end, time.completed, time.finish].find(
+              (value): value is number => typeof value === 'number',
+            );
+            const action: OpencodeAction = {
+              id,
+              tool: name,
+              status,
+              title: name,
+              ...(state.input !== undefined ? { input: state.input } : {}),
+              ...(output ? { output } : {}),
+              ...(errorValue ? { error: errorValue } : {}),
+              ...(state.metadata &&
+              typeof state.metadata === 'object' &&
+              !Array.isArray(state.metadata)
+                ? { metadata: state.metadata as Record<string, unknown> }
+                : {}),
+              ...(startedAt !== undefined ? { startedAt } : {}),
+              ...(finishedAt !== undefined ? { finishedAt } : {}),
+            };
+            actions.push(action);
+            timeline.push({ type: 'action', actionId: id });
+          }
+        }
+      }
+      if (!sawAssistant) return null;
+
+      const text = timeline
+        .filter(
+          (segment): segment is Extract<OpencodeTimelineSegment, { type: 'text' }> =>
+            segment.type === 'text',
+        )
+        .map((segment) => segment.content)
+        .join('\n\n');
+      const reasoning = timeline
+        .filter(
+          (segment): segment is Extract<OpencodeTimelineSegment, { type: 'reasoning' }> =>
+            segment.type === 'reasoning',
+        )
+        .map((segment) => segment.content)
+        .join('\n\n');
+
+      return {
+        sessionId,
+        text,
+        reasoning,
+        actions,
+        timeline,
+      };
+    } catch {
+      return null;
+    }
   }
 
   /**

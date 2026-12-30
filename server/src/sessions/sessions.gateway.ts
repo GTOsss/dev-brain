@@ -12,6 +12,7 @@ import { createHash, randomUUID } from 'crypto';
 import { Server, Socket } from 'socket.io';
 import { SessionsService } from './sessions.service';
 import { HarnessRunnerService } from '../opencode/harness-runner.service';
+import { OpencodeService } from '../opencode/opencode.service';
 import { HarnessPresetsService } from '../harness/harness-presets.service';
 import { ActionCommentsService, resolveCliAction } from '../action-comments/action-comments.service';
 import { MessageRole } from '../entities/message.entity';
@@ -31,6 +32,7 @@ import type {
   OpencodeFormAnswer,
   OpencodePendingPermission,
   OpencodePermissionRequest,
+  OpencodeRecoveredAnswer,
   OpencodeTimelineSegment,
 } from '../opencode/opencode.types';
 
@@ -67,9 +69,11 @@ interface RunRef {
 }
 
 const LOST_RUN_ERROR =
-  'Не удалось синхронизировать запуск harness: данные прогона потеряны или не были созданы. Попробуйте отправить сообщение ещё раз.';
+  'Ответ от harness утерян: данные прогона потеряны до сохранения результата, восстановить его из сессии OpenCode не удалось. Попробуйте отправить сообщение ещё раз.';
 const WORKER_LOST_ERROR =
-  'Не удалось синхронизировать запуск harness: процесс OpenCode завершился, не сохранив результат. Попробуйте отправить сообщение ещё раз.';
+  'Ответ от harness утерян: процесс OpenCode завершился, не сохранив результат, восстановить его из сессии OpenCode не удалось. Попробуйте отправить сообщение ещё раз.';
+const LOST_ANSWER_ERROR =
+  'Ответ от harness утерян: прогон завершился без результата, восстановить его не удалось. Сохранённые фрагменты и действия (если есть) остались в чате. Попробуйте повторить запрос.';
 const SAFE_MODE_REJECT_MESSAGE =
   'Пользователь отклонил это действие в безопасном режиме. Не повторяй его без указаний пользователя. Спроси пользователя через форму вопроса (инструмент question), почему он отклонил действие и как следует действовать дальше, и учти его ответ.';
 
@@ -191,6 +195,7 @@ export class SessionsGateway implements OnGatewayConnection, OnModuleInit {
     private readonly jwt: JwtService,
     private readonly sessions: SessionsService,
     private readonly harnessRuns: HarnessRunnerService,
+    private readonly opencode: OpencodeService,
     private readonly harnessPresets: HarnessPresetsService,
     private readonly actionComments: ActionCommentsService,
   ) {}
@@ -213,15 +218,19 @@ export class SessionsGateway implements OnGatewayConnection, OnModuleInit {
             this.resumeRun(run.sessionId);
           }
         } else {
-          await this.failRun(
+          // Каталог прогона исчез, но OpenCode мог сохранить ответ в своей
+          // сессии — пробуем восстановить его, прежде чем сообщать об утере.
+          await this.recoverOrFailRun(
             {
               runId: run.id,
               sessionId: run.sessionId,
               assistantMessageId: run.assistantMessageId,
               persisted: true,
             },
-            LOST_RUN_ERROR,
+            run.opencodeSessionId,
+            { errorMessage: LOST_RUN_ERROR },
           );
+          await this.harnessRuns.cleanupRun(run.sessionId).catch(() => undefined);
         }
       } catch (error) {
         this.logger.error(
@@ -564,15 +573,26 @@ export class SessionsGateway implements OnGatewayConnection, OnModuleInit {
         const activeRun = await this.sessions.findActiveRunBySession(sessionId).catch(() => null);
         if (!job || !session) {
           if (activeRun) {
-            await this.failRun(
-              {
-                runId: activeRun.id,
-                sessionId: activeRun.sessionId,
-                assistantMessageId: activeRun.assistantMessageId,
-                persisted: true,
-              },
-              LOST_RUN_ERROR,
-            );
+            if (session) {
+              await this.recoverOrFailRun(
+                {
+                  runId: activeRun.id,
+                  sessionId: activeRun.sessionId,
+                  assistantMessageId: activeRun.assistantMessageId,
+                  persisted: true,
+                },
+                job?.opencodeSessionId ?? activeRun.opencodeSessionId,
+                {
+                  projectPath: job?.projectPath ?? null,
+                  prompt: job?.prompt ?? null,
+                  errorMessage: LOST_RUN_ERROR,
+                },
+              );
+            } else {
+              await this.sessions
+                .finishRun(activeRun.id, SessionRunStatus.FAILED, LOST_RUN_ERROR)
+                .catch(() => undefined);
+            }
           }
           await this.harnessRuns.cleanupRun(sessionId).catch(() => undefined);
           return;
@@ -643,12 +663,42 @@ export class SessionsGateway implements OnGatewayConnection, OnModuleInit {
       await this.flushPendingFormAnswer(sessionId, live);
     }
 
-    const full = live.text;
-    const actions = live.actions;
+    // Если наш результат/события потеряны, пробуем восстановить ответ из
+    // собственного хранилища OpenCode (как его хранит TUI).
+    let recovered: OpencodeRecoveredAnswer | null = null;
+    const needRecovery =
+      !result ||
+      (!result.error &&
+        !result.text.trim() &&
+        result.actions.length === 0 &&
+        result.timeline.length === 0 &&
+        !this.hasLiveContent(live));
+    if (needRecovery) {
+      const context = await this.sessions.findSessionContext(sessionId).catch(() => null);
+      const state = await this.harnessRuns.getRunState(sessionId).catch(() => null);
+      const opencodeSessionId =
+        result?.sessionId ??
+        state?.opencodeSessionId ??
+        job.opencodeSessionId ??
+        context?.session?.opencodeSessionId ??
+        null;
+      if (opencodeSessionId) {
+        const candidate = await this.tryRecoverFromOpencode(
+          opencodeSessionId,
+          job.projectPath,
+          job.prompt,
+        );
+        if (candidate && this.hasRecoveredContent(candidate)) {
+          recovered = candidate;
+        }
+      }
+    }
 
     let errorText: string | null = result?.error ?? null;
-    if (!result) {
+    let lost = false;
+    if (!result && !recovered) {
       errorText = WORKER_LOST_ERROR;
+      lost = true;
       this.emitToRoom(room, 'tool:event', {
         sessionId,
         type: 'error',
@@ -656,54 +706,100 @@ export class SessionsGateway implements OnGatewayConnection, OnModuleInit {
       });
     }
 
+    // result.json авторитетнее live-событий, но только если ответ не разрезался
+    // вопросом формы (иначе result содержит текст и сохранённого префикса).
+    const preferResultContent = Boolean(result) && !live.lastCommittedMessageId;
+    const full = recovered
+      ? recovered.text
+      : preferResultContent && result?.text
+        ? result.text
+        : live.text;
+    const reasoning = recovered
+      ? recovered.reasoning
+      : preferResultContent && result?.reasoning
+        ? result.reasoning
+        : live.reasoning;
+    const actions = recovered
+      ? recovered.actions
+      : preferResultContent && result && result.actions.length >= live.actions.length
+        ? result.actions
+        : live.actions;
+    const timeline = recovered
+      ? recovered.timeline
+      : preferResultContent && result && result.timeline.length >= live.timeline.length
+        ? result.timeline
+        : live.timeline;
+    const files = recovered ? [] : (result?.files ?? []);
+
     const hasFinalContent = Boolean(
       full.trim() ||
-        live.reasoning.trim() ||
-        live.actions.length > 0 ||
-        live.timeline.length > 0 ||
-        (result?.files.length ?? 0) > 0,
+        reasoning.trim() ||
+        actions.length > 0 ||
+        timeline.length > 0 ||
+        files.length > 0,
     );
 
+    if (!recovered && !errorText && !hasFinalContent) {
+      errorText = LOST_ANSWER_ERROR;
+      lost = true;
+      this.emitToRoom(room, 'tool:event', {
+        sessionId,
+        type: 'error',
+        content: LOST_ANSWER_ERROR,
+      });
+    }
+
     const meta: MessageMeta = {
-      ...(result
+      ...(recovered
         ? {
-            sessionId: result.sessionId,
-            usage: result.usage,
-            steps: result.steps,
-            reasoning: live.reasoning || null,
-            timeline: live.timeline.length > 0 ? live.timeline : null,
-            files: result.files.length > 0 ? result.files : null,
+            sessionId: recovered.sessionId,
+            reasoning: recovered.reasoning || null,
+            timeline: recovered.timeline.length > 0 ? recovered.timeline : null,
+            recoveredFrom: 'opencode' as const,
           }
-        : {
-            reasoning: live.reasoning || null,
-            timeline: live.timeline.length > 0 ? live.timeline : null,
-          }),
+        : result
+          ? {
+              sessionId: result.sessionId,
+              usage: result.usage,
+              steps: result.steps,
+              reasoning: reasoning || null,
+              timeline: timeline.length > 0 ? timeline : null,
+              files: files.length > 0 ? files : null,
+            }
+          : {
+              reasoning: reasoning || null,
+              timeline: timeline.length > 0 ? timeline : null,
+            }),
       ...(errorText ? { error: errorText } : {}),
+      ...(lost ? { lost: true } : {}),
     };
 
     try {
+      const content = full || (errorText ? '' : hasFinalContent ? '' : 'Пустой ответ');
       // Идемпотентность: если сообщение уже успели записать до падения
-      // сервера, повторно его не создаём (id выделен заранее в job.json).
-      let assistantMessage = await this.sessions.findMessageById(job.assistantMessageId);
+      // сервера, обновляем его с полным содержимым (id выделен заранее в job.json).
+      let assistantMessage = null as Awaited<
+        ReturnType<SessionsService['findMessageById']>
+      > | null;
+      if (!hasFinalContent && !errorText && live.lastCommittedMessageId) {
+        assistantMessage = await this.sessions.findMessageById(live.lastCommittedMessageId);
+      }
       if (!assistantMessage) {
-        if (!hasFinalContent && !errorText && live.lastCommittedMessageId) {
-          assistantMessage = await this.sessions.findMessageById(live.lastCommittedMessageId);
-        }
-        if (!assistantMessage) {
-          assistantMessage = await this.sessions.addMessage(
-            sessionId,
-            MessageRole.ASSISTANT,
-            full || (errorText ? '' : hasFinalContent ? '' : 'Пустой ответ'),
-            { id: job.assistantMessageId, actions, meta },
-          );
-        }
+        assistantMessage = await this.sessions.upsertAssistantMessage(
+          sessionId,
+          job.assistantMessageId,
+          content,
+          { actions, meta },
+        );
       }
       this.emitToRoom(room, 'message:done', assistantMessage);
 
       // Перед удалением каталога прогона гарантированно фиксируем id OpenCode-сессии
-      // и итоговый статус. Если это не удалось, каталог остаётся для повтора при старте.
+      // и итоговый статус (каталог архивируется в _history). Если это не удалось,
+      // каталог остаётся для повтора при старте.
       const state = await this.harnessRuns.getRunState(sessionId).catch(() => null);
-      const opencodeSessionId = result?.sessionId ?? state?.opencodeSessionId ?? null;
+      const opencodeSessionId =
+        recovered?.sessionId ?? result?.sessionId ?? state?.opencodeSessionId ?? null;
       if (opencodeSessionId) {
         await this.persistOpencodeSession(job, opencodeSessionId, true);
       }
@@ -714,7 +810,7 @@ export class SessionsGateway implements OnGatewayConnection, OnModuleInit {
       );
       await this.harnessRuns.cleanupRun(sessionId).catch((error) => {
         this.logger.warn(
-          `Не удалось удалить каталог прогона ${sessionId}: ${errorMessage(error)}`,
+          `Не удалось архивировать/удалить каталог прогона ${sessionId}: ${errorMessage(error)}`,
         );
       });
     } catch (error) {
@@ -740,7 +836,7 @@ export class SessionsGateway implements OnGatewayConnection, OnModuleInit {
   }
 
   private async persistOpencodeSession(
-    job: HarnessJob,
+    job: { runId: string; sessionId: string },
     opencodeSessionId: string,
     strict: boolean,
   ): Promise<boolean> {
@@ -760,8 +856,103 @@ export class SessionsGateway implements OnGatewayConnection, OnModuleInit {
     }
   }
 
+  private hasRecoveredContent(answer: OpencodeRecoveredAnswer): boolean {
+    return Boolean(
+      answer.text.trim() ||
+        answer.reasoning.trim() ||
+        answer.actions.length > 0 ||
+        answer.timeline.length > 0,
+    );
+  }
+
+  private async tryRecoverFromOpencode(
+    opencodeSessionId: string,
+    projectPath: string | null | undefined,
+    prompt?: string | null,
+  ): Promise<OpencodeRecoveredAnswer | null> {
+    try {
+      return await this.opencode.recoverSessionAnswer(opencodeSessionId, {
+        ...(projectPath ? { projectPath } : {}),
+        ...(prompt ? { prompt } : {}),
+      });
+    } catch (error) {
+      this.logger.warn(
+        `Не удалось восстановить ответ из сессии OpenCode ${opencodeSessionId}: ${errorMessage(error)}`,
+      );
+      return null;
+    }
+  }
+
+  /**
+   * Восстанавливает потерянный прогон из сессии OpenCode, а если ответа там
+   * нет — фиксирует в чате явное сообщение об утере ответа harness.
+   */
+  private async recoverOrFailRun(
+    run: RunRef,
+    opencodeSessionId: string | null,
+    options: {
+      projectPath?: string | null;
+      prompt?: string | null;
+      errorMessage?: string;
+    } = {},
+  ): Promise<boolean> {
+    const context = await this.sessions.findSessionContext(run.sessionId).catch(() => null);
+    const targetOpencodeSessionId =
+      opencodeSessionId ?? context?.session?.opencodeSessionId ?? null;
+    const projectPath = options.projectPath ?? context?.project?.path ?? null;
+    const recovered = targetOpencodeSessionId
+      ? await this.tryRecoverFromOpencode(
+          targetOpencodeSessionId,
+          projectPath,
+          options.prompt ?? undefined,
+        )
+      : null;
+    if (recovered && this.hasRecoveredContent(recovered)) {
+      try {
+        const meta: MessageMeta = {
+          sessionId: recovered.sessionId,
+          reasoning: recovered.reasoning || null,
+          timeline: recovered.timeline.length > 0 ? recovered.timeline : null,
+          recoveredFrom: 'opencode',
+        };
+        const assistantMessage = await this.sessions.upsertAssistantMessage(
+          run.sessionId,
+          run.assistantMessageId,
+          recovered.text,
+          { actions: recovered.actions, meta },
+        );
+        if (recovered.sessionId) {
+          await this.persistOpencodeSession(
+            { runId: run.runId, sessionId: run.sessionId },
+            recovered.sessionId,
+            false,
+          );
+        }
+        if (run.persisted) {
+          await this.sessions
+            .finishRun(run.runId, SessionRunStatus.COMPLETED, null)
+            .catch(() => undefined);
+        }
+        if (assistantMessage) {
+          this.emitToRoom(`session:${run.sessionId}`, 'message:done', assistantMessage);
+        }
+        return true;
+      } catch (error) {
+        this.logger.warn(
+          `Не удалось сохранить восстановленный ответ сессии ${run.sessionId}: ${errorMessage(error)}`,
+        );
+      }
+    }
+    await this.failRun(run, options.errorMessage ?? LOST_RUN_ERROR, { lost: true });
+    return false;
+  }
+
   /** Фиксирует провал/потерю прогона и гарантирует сообщение об ошибке в чате. */
-  private async failRun(run: RunRef, message: string): Promise<void> {
+  private async failRun(
+    run: RunRef,
+    message: string,
+    options: { lost?: boolean } = {},
+  ): Promise<void> {
     const room = `session:${run.sessionId}`;
     let assistantMessage = null as Awaited<
       ReturnType<SessionsService['findMessageById']>
@@ -773,7 +964,10 @@ export class SessionsGateway implements OnGatewayConnection, OnModuleInit {
           run.sessionId,
           MessageRole.ASSISTANT,
           message,
-          { id: run.assistantMessageId, meta: { error: message } },
+          {
+            id: run.assistantMessageId,
+            meta: { error: message, ...(options.lost ? { lost: true } : {}) },
+          },
         );
       }
     } catch (error) {
@@ -1123,7 +1317,6 @@ export class SessionsGateway implements OnGatewayConnection, OnModuleInit {
     live.pendingFormAnswer = null;
     const room = `session:${sessionId}`;
     const { form, answer } = pending;
-    const now = new Date();
     let prefixCommitted = false;
     let prefixMessage: Awaited<ReturnType<SessionsService['addMessage']>> | null = null;
 
@@ -1136,11 +1329,14 @@ export class SessionsGateway implements OnGatewayConnection, OnModuleInit {
       try {
         let message = await this.sessions.findMessageById(id);
         if (!message) {
+          // createdAt не передаём: колонка messages.created_at — timestamp без
+          // таймзоны, и JS Date (локальное время) разъезжался с DB now() (UTC),
+          // из-за чего ответы после вопроса сортировались не по порядку.
           message = await this.sessions.addMessage(
             sessionId,
             MessageRole.ASSISTANT,
             live.text,
-            { id, actions: live.actions, meta, createdAt: now },
+            { id, actions: live.actions, meta },
           );
         }
         prefixMessage = message;
@@ -1165,16 +1361,7 @@ export class SessionsGateway implements OnGatewayConnection, OnModuleInit {
       if (prefixMessage) this.emitToRoom(room, 'message:created', prefixMessage);
     }
 
-    const answerCreatedAt = new Date(
-      prefixCommitted ? Math.max(Date.now(), now.getTime() + 1) : Date.now(),
-    );
-    const answerMessage = await this.recordFormAnswer(
-      room,
-      sessionId,
-      form,
-      answer,
-      answerCreatedAt,
-    );
+    const answerMessage = await this.recordFormAnswer(room, sessionId, form, answer);
     if (!live.lastCommittedMessageId && answerMessage) {
       live.lastCommittedMessageId = answerMessage.id;
     }
@@ -1189,7 +1376,6 @@ export class SessionsGateway implements OnGatewayConnection, OnModuleInit {
     sessionId: string,
     form: OpencodeForm,
     answer: OpencodeFormAnswer,
-    createdAt?: Date,
   ): Promise<Awaited<ReturnType<SessionsService['addMessage']>> | null> {
     const formAnswers = buildFormAnswers(form, answer);
     const id = deterministicUuid(`form-answer:${sessionId}:${form.id}`);
@@ -1206,7 +1392,6 @@ export class SessionsGateway implements OnGatewayConnection, OnModuleInit {
         {
           id,
           meta: { formAnswers },
-          ...(createdAt ? { createdAt } : {}),
         },
       );
       this.emitToRoom(room, 'message:created', message);

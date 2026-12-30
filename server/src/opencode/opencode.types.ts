@@ -182,6 +182,22 @@ export interface MessageMeta {
   formAnswers?: MessageFormAnswers | null;
   /** Ошибка прогона, сохранённая вместе с сообщением (чтобы не терять её после F5). */
   error?: string | null;
+  /**
+   * Ответ не был сохранён штатно (прогон/воркер потерян) и восстановлен из
+   * собственного хранилища OpenCode (`opencode session export`).
+   */
+  recoveredFrom?: 'opencode' | null;
+  /** Прогон потерян: ответ harness не получен и не восстановлен. */
+  lost?: boolean | null;
+}
+
+/** Ответ ассистента, восстановленный из `opencode session export`. */
+export interface OpencodeRecoveredAnswer {
+  sessionId: string | null;
+  text: string;
+  reasoning: string;
+  actions: OpencodeAction[];
+  timeline: OpencodeTimelineSegment[];
 }
 
 export type OpencodeEvent =

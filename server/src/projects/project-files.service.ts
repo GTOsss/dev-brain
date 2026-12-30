@@ -29,6 +29,71 @@ export interface ProjectFileContent {
   mtimeMs: number;
 }
 
+export interface ProjectSpecFile {
+  name: string;
+  /** Путь относительно корня проекта: `spec/<раздел>/<файл>.md`. */
+  path: string;
+  /** Путь относительно каталога `spec/`: `<раздел>/<файл>.md`. */
+  relativePath: string;
+  title: string;
+  description: string;
+}
+
+export interface ProjectSpecSection {
+  name: string;
+  path: string;
+  files: ProjectSpecFile[];
+}
+
+export interface ProjectSpecTree {
+  sections: ProjectSpecSection[];
+}
+
+const MAX_SPEC_FILE_BYTES = 256 * 1024;
+const MAX_SPEC_DESCRIPTION_LENGTH = 240;
+
+function parseSpecMarkdownSummary(content: string): { title: string; description: string } {
+  const lines = content.replace(/\r\n?/g, '\n').split('\n');
+  let title = '';
+  let index = 0;
+  for (; index < lines.length; index += 1) {
+    const line = lines[index].trim();
+    if (line.startsWith('# ')) {
+      title = line.slice(2).trim();
+      index += 1;
+      break;
+    }
+  }
+
+  const paragraph: string[] = [];
+  for (; index < lines.length; index += 1) {
+    const line = lines[index].trim();
+    if (!line) {
+      if (paragraph.length > 0) break;
+      continue;
+    }
+    if (
+      line.startsWith('#') ||
+      line.startsWith('```') ||
+      line.startsWith('|') ||
+      line.startsWith('---')
+    ) {
+      break;
+    }
+    paragraph.push(line);
+  }
+  const rawDescription = paragraph.join(' ').replace(/\s+/g, ' ').trim();
+  const description =
+    rawDescription.length > MAX_SPEC_DESCRIPTION_LENGTH
+      ? `${rawDescription.slice(0, MAX_SPEC_DESCRIPTION_LENGTH - 1).trimEnd()}…`
+      : rawDescription;
+  return { title, description };
+}
+
+function compareNaturalNames(a: string, b: string): number {
+  return a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' });
+}
+
 const MAX_FILE_SIZE = 2 * 1024 * 1024;
 const MAX_DIRECTORY_ENTRIES = 5000;
 const BINARY_PROBE_BYTES = 8192;
@@ -305,6 +370,80 @@ export class ProjectFilesService {
     };
     await walk(root, '');
     return { files };
+  }
+
+  /**
+   * Дерево живой спецификации проекта: разделы — каталоги в `spec/`,
+   * подразделы — `.md`-файлы внутри них (заголовок H1 и первый абзац).
+   */
+  async listSpecTree(ownerId: string, projectId: string): Promise<ProjectSpecTree> {
+    const project = await this.projects.findOne(ownerId, projectId);
+    let specTarget: { absolute: string; relative: string };
+    try {
+      specTarget = await this.resolveTarget(project.path, 'spec');
+    } catch (error) {
+      if (error instanceof NotFoundException) return { sections: [] };
+      throw error;
+    }
+    const specStat = await fs.stat(specTarget.absolute).catch(() => null);
+    if (!specStat?.isDirectory()) return { sections: [] };
+
+    let rootEntries;
+    try {
+      rootEntries = await fs.readdir(specTarget.absolute, { withFileTypes: true });
+    } catch {
+      return { sections: [] };
+    }
+
+    const sectionDirections = rootEntries
+      .filter((entry) => entry.isDirectory() && !entry.isSymbolicLink())
+      .sort((a, b) => compareNaturalNames(a.name, b.name));
+
+    const sections: ProjectSpecSection[] = [];
+    for (const sectionDir of sectionDirections) {
+      const sectionAbsolute = path.join(specTarget.absolute, sectionDir.name);
+      let sectionEntries;
+      try {
+        sectionEntries = await fs.readdir(sectionAbsolute, { withFileTypes: true });
+      } catch {
+        continue;
+      }
+      const fileDirections = sectionEntries
+        .filter(
+          (entry) =>
+            entry.isFile() &&
+            !entry.isSymbolicLink() &&
+            entry.name.toLowerCase().endsWith('.md'),
+        )
+        .sort((a, b) => compareNaturalNames(a.name, b.name));
+
+      const files: ProjectSpecFile[] = [];
+      for (const fileEntry of fileDirections) {
+        const relativePath = `${sectionDir.name}/${fileEntry.name}`;
+        let content = '';
+        try {
+          const raw = await fs.readFile(path.join(sectionAbsolute, fileEntry.name));
+          content = raw.subarray(0, MAX_SPEC_FILE_BYTES).toString('utf8');
+        } catch {
+          content = '';
+        }
+        const summary = parseSpecMarkdownSummary(content);
+        files.push({
+          name: fileEntry.name,
+          path: `${specTarget.relative}/${relativePath}`,
+          relativePath,
+          title: summary.title || fileEntry.name.replace(/\.md$/i, ''),
+          description: summary.description,
+        });
+      }
+      sections.push({
+        name: sectionDir.name,
+        path: `${specTarget.relative}/${sectionDir.name}`,
+        files,
+      });
+    }
+
+    return { sections };
   }
 
   async writeFile(

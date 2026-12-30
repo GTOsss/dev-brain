@@ -4,7 +4,8 @@
 потоковая синхронизация сообщений/рассуждений/действий/форм/подтверждений через Socket.IO,
 восстановление состояния и список созданных/изменённых файлов. Безопасный режим выделен в
 `spec/8-ai-сессии/8-2-безопасный-режим.md`; LLM-комментарии к действиям — в
-`spec/8-ai-сессии/8-3-комментарии-к-действиям.md`.
+`spec/8-ai-сессии/8-3-комментарии-к-действиям.md`; обзорщик спецификации в пустом чате —
+в `spec/8-ai-сессии/8-4-обзорщик-спецификации.md`.
 
 Связанные спеки: `spec/4-рабочая-область/4-рабочая-область.md`, `spec/2-архитектура-и-запуск/2-архитектура-и-запуск.md`.
 
@@ -30,6 +31,9 @@
 - Панель «AI-сессии» (`Alt+2`): список чатов, создание (`+` или `Ctrl+Alt+N`/`Ctrl+N` при
   активной панели `ai`), удаление, выбор, Speed Search по заголовку (набор символов, `↑/↓`,
   `Enter`, `Esc`), спиннер у активной сессии при `pending`.
+- Новый пустой чат вместо заглушки «Сессия готова» показывает обзорщик спецификации
+  (`SpecPicker`) — дерево `spec/` слева и Markdown-превью выбранного файла справа; подробно
+  см. `spec/8-ai-сессии/8-4-обзорщик-спецификации.md`.
 
 ### Запуск harness и потоковый ответ
 
@@ -39,9 +43,11 @@
 - Если у сессии ещё нет `opencodeSessionId`, в промпт подмешивается контекст последних 10
   сообщений (каждое обрезается до 2000 символов).
 - OpenCode запускается как локальный сервер `opencode serve --hostname 127.0.0.1 --port 0` с
-  `cwd = project.path`, конфигом и XDG/TMP в `<DATA_DIR>/opencode/_system` и `_temp`,
-  basic-auth паролем из stdout. Для моделей `opencode-go/*` выполняется одноразовый импорт
-  глобальной авторизации.
+  `cwd = project.path`, basic-auth паролем из stdout. Конфиг лежит в
+  `<DATA_DIR>/opencode/_system`, временные TMP/cache/state — в `_temp`, а постоянное хранилище
+  OpenCode (`opencode.db` с сессиями/сообщениями, auth) — в `<DATA_DIR>/opencode/_data` (старый
+  `_temp/data` однократно мигрируется в `_data`). Для моделей `opencode-go/*` выполняется
+  одноразовый импорт глобальной авторизации.
 - Обрабатываемые события SSE `/api/event`: текст (`session.text.*`), рассуждения
   (`session.reasoning.*`), инструменты (`session.tool.input/called/progress/success/failed`),
   формы (`form.created/replied/cancelled`), разрешения (`permission.asked/replied`), шаги/usage
@@ -50,7 +56,9 @@
   60 мин, до 5 retry (`OPENCODE_*_TIMEOUT_MS`, `OPENCODE_MAX_RETRIES`).
 - UI: лента сообщений (история + live), `ReasoningBlock` (раскрываемые рассуждения, запоминает
   раскрытие), `ActionTimeline` (действия harness), Markdown-текст ответа, блок «Созданные и
-  изменённые файлы (N)», ошибка, структурированные ответы формы (`meta.formAnswers`).
+  изменённые файлы (N)», ошибка, структурированные ответы формы (`meta.formAnswers`). Особые
+  метки сообщений: `meta.recoveredFrom='opencode'` — жёлтая плашка «ответ восстановлен из сессии
+  OpenCode»; `meta.lost=true` + `meta.error` — явный блок «Ответ от harness утерян».
 - `ActionTimeline`: статус-иконка, tool-бейдж, сводка (`shell · команда`), длительность,
   раскрываемый `<details>` с запоминанием состояния (`actionFolding.ts`), режим «Все вызовы
   раскрыты», читаемый вид (поля/команда/результат/ошибка/метаданные плитками) и raw JSON, кнопка
@@ -62,6 +70,10 @@
 - Композер (`SessionComposer`): черновик на сессию в
   `localStorage['ai-ide:session-draft:<id>']`, `Enter` — отправить, `Shift+Enter` — перенос,
   `Esc` — фокус в ленту, тумблер безопасного режима, disabled при `pending || !connected`.
+  Внешняя вставка через `insertRequest { id, sessionId, text }` (выбор файла в `SpecPicker`,
+  см. 8-4): `/spec/<путь>` подставляется в начало текста (существующий `/spec/...` заменяется),
+  черновик сохраняется; фокус остаётся в области спецификации, `Tab` переводит его в конец
+  текста композера.
 - Вопросы harness (`SessionFormPanel`): поля `string / number / integer / boolean / multiselect /
   external`, условия `when`, `required / pattern / min-max / options / custom-ввод`, валидация,
   отправка `session:form-reply`, отмена `session:form-cancel`, клавиатура (`1…9`, `Ctrl+Enter`,
@@ -70,6 +82,24 @@
   после рестарта сервера `onModuleInit` подхватывает активные `session_runs` и незавершённые
   прогоны на диске (`_runs/<sessionId>/job.json`). Черновики композера удаляются при удалении
   сессии.
+- Надёжность ответа harness (многоуровневая):
+  1. Итоговый ответ сохраняется в `messages` идемпотентно (`upsertAssistantMessage` по заранее
+     выделенному `assistantMessageId`); `created_at` всех сообщений задаётся только `now()` БД
+     (JS `createdAt` не передаётся), а клиент сортирует ленту при каждом `message:created` /
+     `message:done` — порядок сообщений после формы/реконнекта не ломается.
+  2. Артефакты каждого прогона (`job.json`, `state.json`, `events.jsonl`, `result.json`) при
+     очистке `_runs/<sessionId>` архивируются в
+     `<DATA_DIR>/opencode/_history/<sessionId>/<runId>/` — след прогона остаётся даже после
+     удаления рабочего каталога; `startRun` тоже архивирует предыдущий каталог, а не удаляет
+     молча.
+  3. Если `result.json`/воркер потеряны, но `opencodeSessionId` известен, gateway восстанавливает
+     ответ ассистента из постоянной базы OpenCode через
+     `opencode session export <id> --standalone` (`OpencodeService.recoverSessionAnswer`):
+     берутся assistant-сообщения после соответствующего user-промпта, собираются
+     `text/reasoning/actions/timeline`; сообщение сохраняется с `meta.recoveredFrom='opencode'`.
+  4. Если восстановить не удалось (крайний случай), в чат сохраняется сообщение об ошибке с
+     `meta.lost=true` и текстом «Ответ от harness утерян…»; прогон помечается `failed` в
+     `session_runs`, а UI показывает явный красный блок «Ответ от harness утерян».
 
 ### Изменённые файлы
 
@@ -87,13 +117,13 @@
 | Файл | Роль |
 | --- | --- |
 | `server/src/sessions/sessions.controller.ts` | REST сессий/сообщений + endpoint комментария к действию |
-| `server/src/sessions/sessions.service.ts` | CRUD сессий/сообщений, `session_runs`, `setActionComment` под pessimistic-блокировкой, `findOwnedWithProject`, `touchTitle` |
-| `server/src/sessions/sessions.gateway.ts` | Socket.IO: join/leave/send/form/permission, live-состояние, трансляция событий, фиксация результатов/ошибок, recovery, broadcast комментариев |
+| `server/src/sessions/sessions.service.ts` | CRUD сессий/сообщений, `session_runs`, `setActionComment` под pessimistic-блокировкой, `findOwnedWithProject`, `findSessionContext`, `updateMessage`/`upsertAssistantMessage`, `touchTitle` |
+| `server/src/sessions/sessions.gateway.ts` | Socket.IO: join/leave/send/form/permission, live-состояние, трансляция событий, фиксация результатов/ошибок, восстановление потерянных прогонов (`recoverOrFailRun`), broadcast комментариев |
 | `server/src/sessions/sessions.module.ts` | Модуль |
 | `server/src/sessions/dto/create-session.dto.ts`, `update-session.dto.ts` | DTO (`title`, `harnessEnabled`, `safeMode`, `harnessPresetId`) |
-| `server/src/opencode/opencode.service.ts` | Запуск OpenCode-сервера в проекте, обработка SSE, сборка результата (text/reasoning/timeline/usage/files), `completeText`, `streamText`, окружение/авторизация |
-| `server/src/opencode/opencode.types.ts` | Контракт `OpencodeEvent/Action/Form/Permission/Result/ActionComment/Assessment`, `MessageMeta` |
-| `server/src/opencode/harness-runner.service.ts` | Управление detached-прогонами на диске (`_runs/<sessionId>`), `followRun`, control-очередь |
+| `server/src/opencode/opencode.service.ts` | Запуск OpenCode-сервера в проекте, обработка SSE, сборка результата (text/reasoning/timeline/usage/files), `recoverSessionAnswer` (экспорт сессии OpenCode), `completeText`, `streamText`, окружение (`_data`/`_temp`/`_system`)/авторизация |
+| `server/src/opencode/opencode.types.ts` | Контракт `OpencodeEvent/Action/Form/Permission/Result/ActionComment/Assessment/RecoveredAnswer`, `MessageMeta` (`recoveredFrom`, `lost`, `error`) |
+| `server/src/opencode/harness-runner.service.ts` | Управление detached-прогонами на диске (`_runs/<sessionId>`), архивирование прогонов в `_history`, `followRun`, control-очередь |
 | `server/src/opencode/harness-worker.ts` | Detached-воркер одного прогона: `events.jsonl`, `state.json`, `result.json`, `worker.pid`, опрос `control/*.json` |
 | `server/src/opencode/harness-launcher.ts`, `harness-runner.types.ts`, `opencode.module.ts` | Запуск воркера-сироты, типы, модуль |
 | `server/src/harness/harness-presets.service.ts` | Пресеты, модель (автодетект LM Studio), провайдеры для `opencode.json` |
@@ -130,6 +160,7 @@
 | `PATCH /sessions/:id { title?, harnessEnabled?, safeMode?, harnessPresetId? }` | Обновить сессию |
 | `DELETE /sessions/:id` | Удалить сессию (каскадно сообщения/прогоны) |
 | `GET /sessions/:id/messages` | История сообщений |
+| `GET /projects/:id/spec` | Дерево `spec/`: `{ sections: [{ name, path, files: [{ name, path, relativePath, title, description }] }] }` (см. `spec/6-проекты-и-файлы/6-проекты-и-файлы.md`) |
 | `POST /sessions/:id/messages/:messageId/actions/:actionId/comment` | Комментарий к действию (см. 8-3) |
 | `GET /harness/presets` | Пресеты harness |
 
@@ -185,19 +216,29 @@ reasoning → actions → content.
 
 ### Detached-прогон (`harness-runner.service.ts` / `harness-worker.ts`)
 
-- `startRun`: каталог `<DATA_DIR>/opencode/_runs/<sessionId>` (`job.json`); спавн
+- `startRun`: прежний каталог прогона архивируется в `_history`, затем создаётся
+  `<DATA_DIR>/opencode/_runs/<sessionId>` (`job.json`); спавн
   `node harness-launcher.js harness-worker.js job.json` в detached-режиме. Воркер пишет
   `events.jsonl`, `state.json`, `result.json`, `worker.pid` и слушает control-файлы
   (`form-reply`, `form-cancel`, `permission-reply`).
 - `followRun`: polling `events.jsonl` каждые 120 мс; ждёт `result.json` или смерти pid (20 с
-  ожидания); события `session` (новый `opencodeSessionId`) → `onSessionId`, остальные →
-  `onEvent`.
-- `onModuleInit`: активные `session_runs` без job помечаются ошибкой `LOST_RUN_ERROR`; с job —
-  `resumeRun`; плюс `listPendingSessions()` с диска.
+  ожидания); при готовом результате дочитывает и последнюю строку `events.jsonl` без `\n`;
+  события `session` (новый `opencodeSessionId`) → `onSessionId`, остальные → `onEvent`.
+- `onModuleInit`: активные `session_runs` без job → `recoverOrFailRun` (попытка восстановления из
+  `opencode session export`, иначе `LOST_RUN_ERROR` с `meta.lost`), с job — `resumeRun`; плюс
+  `listPendingSessions()` с диска. `cleanupRun` архивирует каталог в `_history` и удаляет `_runs`.
+- `consumeRun`: если `result.json` есть, его `text/reasoning/actions/timeline` приоритетнее live
+  событий (кроме случая разрезания ответа формой, когда `live` содержит только продолжение после
+  `live:reset`); если результата нет или он пустой — сначала пробует
+  `OpencodeService.recoverSessionAnswer(opencodeSessionId, { projectPath, prompt })`, затем
+  сохраняет ответ/ошибку через `upsertAssistantMessage`. При потере ответа ставит `meta.lost=true`
+  и шлёт `tool:event` error.
 - Идемпотентность сохранения: заранее выделенные `assistantMessageId`, детерминированные UUID
   для префикса ответа до формы (`assistant-before-form:<session>:<form>`) и ответа формы
-  (`form-answer:<session>:<form>`); каталог прогона удаляется только после сохранения результата
-  и фиксации `opencodeSessionId`/статуса.
+  (`form-answer:<session>:<form>`); `created_at` этих сообщений больше не задаётся из JS (только
+  `now()` БД), поэтому порядок «префикс → ответ пользователя → продолжение ответа» корректен.
+  Каталог прогона архивируется/удаляется только после сохранения результата и фиксации
+  `opencodeSessionId`/статуса.
 
 ### Формы вопросов
 
@@ -240,7 +281,13 @@ reasoning → actions → content.
 - Удалённые файлы в `meta.files` не определяются; при недоступности манифеста список пуст.
 - При отсутствии `opencodeSessionId` контекст — грубая склейка последних 10 сообщений, а не
   полноценная история.
-- Удаление сессии не останавливает detached-воркер и не чистит `_runs/<sessionId>`.
+- Удаление сессии не останавливает detached-воркер и не чистит `_runs/<sessionId>` и
+  архив `_history/<sessionId>`.
+- Восстановление из OpenCode (`recoverSessionAnswer`) не восстанавливает `meta.files`, `usage`,
+  `steps` и привязанные комментарии LLM к действиям; промпт ищется в экспорте по точному тексту
+  `job.prompt`, иначе (если промпта нет) берётся последний user-промпт сессии.
+- Архив `_history/<sessionId>/<runId>/` и база OpenCode `_data` не ротируются и автоматически не
+  чистятся (растут по мере работы).
 
 ## Где менять
 
@@ -253,7 +300,12 @@ reasoning → actions → content.
   `harness-runner.service.ts`, событие/ack в `sessions.gateway.ts`, action в `store.ts` и кнопка
   в `WorkspacePage.tsx`/`SessionComposer.tsx`.
 - Логика OpenCode/события/таймауты/файлы: `server/src/opencode/opencode.service.ts`
-  (`run`, `handleEvent`, `collectProjectManifest`, `completeText`, `streamText`).
+  (`run`, `handleEvent`, `collectProjectManifest`, `completeText`, `streamText`,
+  `recoverSessionAnswer`, `prepareEnvironment`/`migrateLegacyDataDir`).
+- Надёжность сохранения/восстановление потерянного прогона: `consumeRun`, `recoverOrFailRun`,
+  `failRun` в `sessions.gateway.ts`; `archiveRun`/`cleanupRun`/`followRun` в
+  `harness-runner.service.ts`; `upsertAssistantMessage` в `sessions.service.ts`; плашки
+  `recoveredFrom`/`lost` в `SessionMessageList.tsx`.
 - UI таймлайна/форматирования/рассуждений: `SessionMessageList.tsx`, `ActionTimeline.tsx`,
   `toolDisplay.ts`, `ReasoningBlock.tsx`.
 - Формы вопросов: `SessionFormPanel.tsx`, `normalizeForm` в `opencode.service.ts`,

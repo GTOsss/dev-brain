@@ -42,6 +42,24 @@ export interface ProjectDirectoryListing {
   entries: ProjectEntry[];
 }
 
+export interface ProjectSpecFile {
+  name: string;
+  path: string;
+  relativePath: string;
+  title: string;
+  description: string;
+}
+
+export interface ProjectSpecSection {
+  name: string;
+  path: string;
+  files: ProjectSpecFile[];
+}
+
+export interface ProjectSpecTree {
+  sections: ProjectSpecSection[];
+}
+
 export interface ProjectFileContent {
   path: string;
   name: string;
@@ -313,6 +331,10 @@ export interface MessageMeta {
   files?: string[] | null;
   formAnswers?: MessageFormAnswers | null;
   error?: string | null;
+  /** Ответ восстановлен из собственной сессии OpenCode после потери прогона. */
+  recoveredFrom?: 'opencode' | null;
+  /** Ответ harness утерян: прогон завершился без результата, восстановить не удалось. */
+  lost?: boolean | null;
 }
 
 export interface Message {

@@ -18,10 +18,11 @@ import {
 } from '@/modules/projects';
 import { setAllHarnessActionsOpen } from '@/modules/sessions/actionFolding';
 import { useSessionsStore } from '@/modules/sessions';
-import { SessionComposer } from '@/modules/sessions/components/SessionComposer';
+import { SessionComposer, type ComposerInsertRequest } from '@/modules/sessions/components/SessionComposer';
 import { SessionFormPanel } from '@/modules/sessions/components/SessionFormPanel';
 import { SessionMessageList } from '@/modules/sessions/components/SessionMessageList';
 import { SessionPermissionPanel } from '@/modules/sessions/components/SessionPermissionPanel';
+import { SpecPicker } from '@/modules/sessions/components/SpecPicker';
 import { CommitMainView } from '@/modules/git';
 import { useWorkspaceStore } from '@/modules/workspace/store';
 import {
@@ -137,8 +138,11 @@ export function WorkspacePage() {
   const [folderPickerOpen, setFolderPickerOpen] = useState(false);
   const [altHeld, setAltHeld] = useState(false);
   const [presetMenuOpen, setPresetMenuOpen] = useState(false);
+  const [specInsertRequest, setSpecInsertRequest] =
+    useState<ComposerInsertRequest | null>(null);
   const presetMenuRef = useRef<HTMLDivElement | null>(null);
   const previousSessionRef = useRef<string | null>(null);
+  const specInsertCounterRef = useRef(0);
 
   useEffect(() => {
     if (!presetMenuOpen) return;
@@ -164,6 +168,11 @@ export function WorkspacePage() {
     if (!activeSessionId || previous === activeSessionId) return;
     if (activePanel !== 'ai' || !sidebarVisible) return;
     const focus = () => {
+      const specPicker = document.querySelector<HTMLElement>('[data-spec-picker="true"]');
+      if (specPicker) {
+        specPicker.focus({ preventScroll: true });
+        return;
+      }
       document
         .querySelector<HTMLTextAreaElement>('[data-session-composer="true"]')
         ?.focus({ preventScroll: true });
@@ -553,22 +562,20 @@ export function WorkspacePage() {
           rawTools={rawTools}
         />
       ) : (
-        <div
-          data-chat-scroll="true"
-          tabIndex={-1}
-          className="min-h-0 flex-1 overflow-y-auto p-5 outline-none"
-        >
-          <div
-            className={`mx-auto rounded-xl border border-slate-700/60 bg-[#2b2d30] p-5 text-sm leading-relaxed text-slate-400 ${
-              fullWidth ? 'max-w-none' : 'max-w-xl'
-            }`}
-          >
-            <div className="mb-2 font-medium text-slate-200">Сессия готова</div>
-            Опишите задачу ниже — OpenCode harness выполнит её в корне проекта
-            <span className="mx-1 font-mono text-xs text-slate-500">{activeProject.path}</span>
-            и покажет рассуждения, действия и список созданных или изменённых файлов.
-          </div>
-        </div>
+        <SpecPicker
+          key={activeProject.id}
+          projectId={activeProject.id}
+          projectPath={activeProject.path}
+          fullWidth={fullWidth}
+          onSelect={(relativePath) => {
+            specInsertCounterRef.current += 1;
+            setSpecInsertRequest({
+              id: specInsertCounterRef.current,
+              sessionId: activeSession.id,
+              text: `/spec/${relativePath}`,
+            });
+          }}
+        />
       )}
 
       <div
@@ -615,6 +622,7 @@ export function WorkspacePage() {
             showAltShortcut={altHeld}
             onSend={sendMessage}
             docked={dockFixed}
+            insertRequest={specInsertRequest}
           />
         )}
       </div>

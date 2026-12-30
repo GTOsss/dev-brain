@@ -57,6 +57,10 @@ export class HarnessRunnerService {
     return path.join(this.harnessPresets.getDataDir(), 'opencode', '_runs');
   }
 
+  private get historyDir() {
+    return path.join(this.harnessPresets.getDataDir(), 'opencode', '_history');
+  }
+
   private runDirName(sessionId: string) {
     return sessionId.replace(/[^a-zA-Z0-9._-]/g, '_');
   }
@@ -87,6 +91,8 @@ export class HarnessRunnerService {
     safeMode?: boolean;
   }): Promise<HarnessJob> {
     const dir = this.runDir(input.sessionId);
+    // Не удаляем молча незавершённый/предыдущий прогон: сохраняем его след в архиве.
+    await this.archiveRun(input.sessionId).catch(() => undefined);
     await fs.rm(dir, { recursive: true, force: true });
     await fs.mkdir(dir, { recursive: true });
 
@@ -166,8 +172,52 @@ export class HarnessRunnerService {
     return result;
   }
 
+  /**
+   * Копирует артефакты активного прогона (job/state/result/events) в
+   * `<DATA_DIR>/opencode/_history/<sessionId>/<runId>/`, чтобы после очистки
+   * рабочего каталога оставался след прогона для разбора и восстановления.
+   */
+  async archiveRun(sessionId: string): Promise<string | null> {
+    const dir = this.runDir(sessionId);
+    let entries: string[];
+    try {
+      entries = await fs.readdir(dir);
+    } catch {
+      return null;
+    }
+    if (entries.length === 0) return null;
+    const job = await this.getJob(sessionId);
+    const runId = job?.runId ?? `unknown-${Date.now()}`;
+    const target = path.join(this.historyDir, this.runDirName(sessionId), runId);
+    try {
+      await fs.mkdir(path.dirname(target), { recursive: true });
+      await fs.cp(dir, target, { recursive: true, force: true });
+      return target;
+    } catch {
+      return null;
+    }
+  }
+
+  /** Архивирует прогон и удаляет рабочий каталог `_runs/<sessionId>`. */
   async cleanupRun(sessionId: string): Promise<void> {
+    await this.archiveRun(sessionId).catch(() => null);
     await fs.rm(this.runDir(sessionId), { recursive: true, force: true });
+  }
+
+  /** Читает сохранённый в архиве результат прогона (если он там есть). */
+  async readArchivedResult(
+    sessionId: string,
+    runId: string,
+  ): Promise<OpencodeResult | null> {
+    try {
+      const raw = await fs.readFile(
+        path.join(this.historyDir, this.runDirName(sessionId), runId, 'result.json'),
+        'utf8',
+      );
+      return JSON.parse(raw) as OpencodeResult;
+    } catch {
+      return null;
+    }
   }
 
   private controlDir(sessionId: string) {
@@ -238,7 +288,7 @@ export class HarnessRunnerService {
     const createdAt = job?.createdAt ?? Date.now();
     let processedLines = 0;
 
-    const drain = async () => {
+    const drain = async (final = false) => {
       let text: string;
       try {
         text = await fs.readFile(eventsPath, 'utf8');
@@ -246,7 +296,13 @@ export class HarnessRunnerService {
         return;
       }
       const lines = text.split('\n');
-      const complete = lines.slice(0, -1);
+      // В обычном режиме последняя незавершённая строка может ещё дописываться;
+      // когда результат уже готов (final=true), дочитываем и её.
+      const complete = text.endsWith('\n')
+        ? lines.slice(0, -1)
+        : final
+          ? lines
+          : lines.slice(0, -1);
       for (let i = processedLines; i < complete.length; i += 1) {
         const line = complete[i].trim();
         if (!line) continue;
@@ -280,7 +336,7 @@ export class HarnessRunnerService {
 
       const ready = await tryReadResult();
       if (ready !== undefined) {
-        await drain();
+        await drain(true);
         return ready;
       }
 
@@ -296,13 +352,13 @@ export class HarnessRunnerService {
       if (pid !== null) {
         if (!isPidAlive(pid)) {
           // Даём шанс дочитать result, который мог появиться в последний момент.
-          await drain();
+          await drain(true);
           const finalResult = await tryReadResult();
           if (finalResult !== undefined) return finalResult;
           return null;
         }
       } else if (Date.now() - createdAt > PID_WAIT_TIMEOUT_MS) {
-        await drain();
+        await drain(true);
         const finalResult = await tryReadResult();
         if (finalResult !== undefined) return finalResult;
         return null;

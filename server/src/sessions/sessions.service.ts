@@ -1,6 +1,7 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, Repository } from 'typeorm';
+import type { QueryDeepPartialEntity } from 'typeorm/query-builder/QueryPartialEntity';
 import { Session } from '../entities/session.entity';
 import { Message, MessageRole } from '../entities/message.entity';
 import { SessionRun, SessionRunStatus } from '../entities/session-run.entity';
@@ -46,6 +47,69 @@ export class SessionsService {
 
   findMessageById(id: string) {
     return this.messages.findOne({ where: { id } });
+  }
+
+  /** Сессия и её проект без проверки владельца (для внутреннего восстановления прогонов). */
+  async findSessionContext(sessionId: string) {
+    const session = await this.sessions.findOne({ where: { id: sessionId } });
+    if (!session) return null;
+    const project = await this.projects.findOne({ where: { id: session.projectId } });
+    return { session, project };
+  }
+
+  async updateMessage(
+    id: string,
+    patch: {
+      content?: string;
+      actions?: OpencodeAction[] | null;
+      meta?: MessageMeta | null;
+    },
+  ) {
+    const update: QueryDeepPartialEntity<Message> = {};
+    if (patch.content !== undefined) update.content = stripNullChars(patch.content);
+    if (patch.actions !== undefined) {
+      // В OpencodeAction есть поле `input?: unknown`, из-за которого массив
+      // действий не совпадает с рекурсивным QueryDeepPartialEntity<Message>
+      // (JSONB пишется целиком), поэтому приводим тип явно.
+      update.actions = (patch.actions?.length
+        ? sanitizeForStorage(patch.actions)
+        : null) as QueryDeepPartialEntity<Message>['actions'];
+    }
+    if (patch.meta !== undefined) {
+      update.meta = (patch.meta
+        ? sanitizeForStorage(patch.meta)
+        : null) as QueryDeepPartialEntity<Message>['meta'];
+    }
+    if (Object.keys(update).length > 0) {
+      await this.messages.update({ id }, update);
+    }
+    return this.messages.findOne({ where: { id } });
+  }
+
+  /**
+   * Идемпотентно сохраняет итоговый ответ ассистента: создаёт сообщение с
+   * заранее выделенным id или обновляет уже существующее (например, после
+   * повторного восстановления прогона).
+   */
+  async upsertAssistantMessage(
+    sessionId: string,
+    assistantMessageId: string,
+    content: string,
+    extra?: { actions?: OpencodeAction[] | null; meta?: MessageMeta | null },
+  ) {
+    const existing = await this.findMessageById(assistantMessageId);
+    if (existing) {
+      return this.updateMessage(assistantMessageId, {
+        content,
+        actions: extra?.actions ?? null,
+        meta: extra?.meta ?? null,
+      });
+    }
+    return this.addMessage(sessionId, MessageRole.ASSISTANT, content, {
+      id: assistantMessageId,
+      actions: extra?.actions ?? null,
+      meta: extra?.meta ?? null,
+    });
   }
 
   /**
@@ -174,7 +238,6 @@ export class SessionsService {
       id?: string;
       actions?: OpencodeAction[] | null;
       meta?: MessageMeta | null;
-      createdAt?: Date;
     },
   ) {
     const actions = extra?.actions?.length
@@ -183,7 +246,6 @@ export class SessionsService {
     const meta = extra?.meta ? sanitizeForStorage(extra.meta) : null;
     const message = this.messages.create({
       ...(extra?.id ? { id: extra.id } : {}),
-      ...(extra?.createdAt ? { createdAt: extra.createdAt } : {}),
       sessionId,
       role,
       content: stripNullChars(content),

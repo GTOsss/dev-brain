@@ -490,9 +490,7 @@ export const useSessionsStore = create<SessionsState>((set, get) => ({
     currentSocket.on('message:created', (message: Message) => {
       if (message.sessionId !== get().activeSessionId) return;
       set((state) => ({
-        messages: state.messages.some((item) => item.id === message.id)
-          ? state.messages
-          : [...state.messages, message],
+        messages: mergeMessages(state.messages, [message]),
       }));
     });
 
@@ -522,9 +520,7 @@ export const useSessionsStore = create<SessionsState>((set, get) => ({
     currentSocket.on('message:done', (message: Message) => {
       if (message.sessionId !== get().activeSessionId) return;
       set((state) => ({
-        messages: state.messages.some((item) => item.id === message.id)
-          ? state.messages
-          : [...state.messages, message],
+        messages: mergeMessages(state.messages, [message]),
         error: null,
         ...EMPTY_LIVE,
         pending: false,

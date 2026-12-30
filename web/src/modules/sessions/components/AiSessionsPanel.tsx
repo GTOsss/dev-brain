@@ -15,8 +15,13 @@ interface SpeedSearchState {
   matchIndex: number;
 }
 
-function focusComposerTextarea() {
+function focusSessionContent() {
   const focus = () => {
+    const specPicker = document.querySelector<HTMLElement>('[data-spec-picker="true"]');
+    if (specPicker) {
+      specPicker.focus({ preventScroll: true });
+      return;
+    }
     document
       .querySelector<HTMLTextAreaElement>('[data-session-composer="true"]')
       ?.focus({ preventScroll: true });
@@ -133,7 +138,7 @@ export function AiSessionsPanel() {
     setSpeedSearch(null);
     setCursorId(id);
     void select(id);
-    focusComposerTextarea();
+    focusSessionContent();
   };
 
   const handleListKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {

@@ -175,6 +175,8 @@ function MessageBubble({
   const generatedFiles = message.meta?.files ?? [];
   const actions = message.actions ?? [];
   const messageError = (message.meta?.error ?? '').trim();
+  const recoveredFrom = message.meta?.recoveredFrom ?? null;
+  const answerLost = message.meta?.lost === true;
   const contentMatchesError =
     Boolean(messageError) && message.content.trim() === messageError;
   const showBody =
@@ -204,8 +206,18 @@ function MessageBubble({
       <div className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
         {role === 'assistant' ? 'AI' : message.role}
       </div>
+      {recoveredFrom && (
+        <div className="mb-3 rounded-lg border border-amber-500/40 bg-amber-950/30 px-3 py-2 text-xs leading-relaxed text-amber-200">
+          Штатное сохранение ответа было потеряно — ответ восстановлен из сессии OpenCode.
+        </div>
+      )}
       {messageError && (
         <div className="mb-3 rounded-lg border border-red-500/40 bg-red-950/40 px-3 py-2 text-xs leading-relaxed text-red-300">
+          {answerLost && (
+            <div className="mb-1 font-semibold uppercase tracking-wide text-red-200">
+              Ответ от harness утерян
+            </div>
+          )}
           {messageError}
         </div>
       )}
