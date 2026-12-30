@@ -219,7 +219,7 @@ export class WorktreesService {
     for (const status of ['todo', 'done']) {
       const sourceDir = path.join(sourceTaskRoot, status);
       const targetDir = path.join(targetTaskRoot, status);
-      let sourceEntries;
+      let sourceEntries: Dirent[] = [];
       try {
         sourceEntries = await fs.readdir(sourceDir, { withFileTypes: true });
       } catch {

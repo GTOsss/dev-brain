@@ -143,7 +143,7 @@
   2. проверяет, что сессия не выполняется (`session_runs` без завершения);
   3. `SessionsService.mergeWorktree` собирает сообщение коммита по шаблону
      `git.worktreeCommitMessageTemplate` из `.dev-brain/settings.json` (по умолчанию
-     `{{type}}({{scope}}): {{taskTitle}} ({{taskId}})`) и снимку метаданных worktree;
+     `{{type}}({{scope}}): {{taskTitle|lowerFirst}} ({{taskId}})`) и снимку метаданных worktree;
      `WorktreesService.merge`: проверяет наличие ветки; если в worktree есть
      незакоммиченные изменения (`git status --porcelain`), делает `git add -A` и
      `git commit -m <commitMessage>`;
@@ -204,7 +204,7 @@
 | `server/src/worktrees/worktrees.service.ts` | Создание worktree/ветки (`createForSession`: снимок метаданных задачи, slug-имя ветки, синхронизация `.task-manager`), сверка с git (`inspect`), идемпотентный squash-мерж с авто-коммитом (`merge`), очистка (`cleanup`), вызовы `git` |
 | `server/src/worktrees/worktree.types.ts` | `SessionWorktree` (`baseCommit`, `missingAt`, `taskTitle`/`taskType`/`taskScope`/`sessionTitle`), `WorktreeCreateInput`, `WorktreeMergeInput`, `WorktreeMergeResult` (`alreadyMerged`), `WorktreeInspection` |
 | `server/src/worktrees/worktree-names.ts` | Транслитерация кириллицы, slug для ветки/scope (`slugifyWorktreePart`), безопасная часть ветки (`safeBranchPart`) |
-| `server/src/worktrees/worktree-commit-message.ts` | Дефолтный шаблон сообщения мержа, подстановки `{{type}}`/`{{scope}}`/`{{taskTitle}}`/`{{taskId}}`/`{{sessionTitle}}`/`{{branch}}`, очистка пустых скобок |
+| `server/src/worktrees/worktree-commit-message.ts` | Дефолтный шаблон сообщения мержа, подстановки `{{type}}`/`{{scope}}`/`{{taskTitle}}`/`{{taskId}}`/`{{sessionTitle}}`/`{{branch}}` с трансформациями `|lowerFirst`/`|lower`/`|upper`, очистка пустых скобок |
 | `server/src/worktrees/dev-brain-cli.ts` | CLI `dev-brain worktree merge` для harness-агента: разбор аргументов, `POST /api/worktrees/merge` |
 | `server/src/worktrees/worktrees.controller.ts`, `dto/merge-worktree.dto.ts` | `POST /api/worktrees/merge` (`MergeWorktreeDto`: `sessionId`/`branch`/`cwd`) + broadcast `session:updated` |
 | `server/src/worktrees/worktrees.module.ts` | Модуль `WorktreesModule` (импортирует `HarnessModule`, экспортирует `WorktreesService`) |
@@ -273,13 +273,17 @@ scope: string | null; // допустимые символы [a-z0-9._-]; отс
 ```json
 {
   "git": {
-    "worktreeCommitMessageTemplate": "{{type}}({{scope}}): {{taskTitle}} ({{taskId}})"
+    "worktreeCommitMessageTemplate": "{{type}}({{scope}}): {{taskTitle|lowerFirst}} ({{taskId}})"
   }
 }
 ```
 
-Дефолт `{{type}}({{scope}}): {{taskTitle}} ({{taskId}})`; подстановки: `{{type}}`,
-`{{scope}}`, `{{taskTitle}}`, `{{taskId}}`, `{{sessionTitle}}`, `{{branch}}`. Для ручного
+Дефолт `{{type}}({{scope}}): {{taskTitle|lowerFirst}} ({{taskId}})`; подстановки: `{{type}}`,
+`{{scope}}`, `{{taskTitle}}`, `{{taskId}}`, `{{sessionTitle}}`, `{{branch}}`.
+К любой подстановке можно применить трансформацию через `|`: `lowerFirst` (первая буква
+в нижний регистр, остальное без изменений — для конвенции Conventional Commits),
+`lower` (всё в нижний регистр), `upper` (всё в верхний регистр); неизвестная
+трансформация оставляет значение как есть. Для ручного
 worktree без задачи: `type: chore`, `scope` = slug имени проекта, `taskId` = короткий
 `sessionId` (первые 8 символов), `taskTitle` = очищенный заголовок сессии или читаемый текст
 первого сообщения (`origin.text` без токенов-ссылок), иначе «Изменения сессии»;
@@ -405,7 +409,7 @@ worktree без задачи: `type: chore`, `scope` = slug имени прое�
 - `SessionsService.mergeWorktree` перед вызовом `WorktreesService.merge` читает
   `ProjectSettingsService.getEffective(project.path)` (`git.worktreeCommitMessageTemplate`,
   при ошибке/пустом значении — дефолт
-  `{{type}}({{scope}}): {{taskTitle}} ({{taskId}})`) и рендерит сообщение
+  `{{type}}({{scope}}): {{taskTitle|lowerFirst}} ({{taskId}})`) и рендерит сообщение
   `renderWorktreeCommitMessage(buildWorktreeCommitMessageVars(worktree, session, project.name))`:
   тип/scope/title/id берутся из снимка `SessionWorktree`, `sessionTitle` — из снимка или
   очищенного `session.title`, ручной worktree получает `taskId` = `sessionId.slice(0, 8)`,

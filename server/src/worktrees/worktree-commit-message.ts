@@ -11,7 +11,7 @@ import { slugifyWorktreePart } from './worktree-names';
 
 /** Дефолтный шаблон сообщения squash-коммита мержа worktree (русский Conventional Commits). */
 export const WORKTREE_COMMIT_MESSAGE_TEMPLATE =
-  '{{type}}({{scope}}): {{taskTitle}} ({{taskId}})';
+  '{{type}}({{scope}}): {{taskTitle|lowerFirst}} ({{taskId}})';
 
 export const WORKTREE_COMMIT_PLACEHOLDERS = [
   'type',
@@ -21,6 +21,17 @@ export const WORKTREE_COMMIT_PLACEHOLDERS = [
   'sessionTitle',
   'branch',
 ] as const;
+
+const PLACEHOLDER_TRANSFORMS: Record<string, (value: string) => string> = {
+  lowerFirst: (value) =>
+    value.replace(
+      /^(\P{L}*)(\p{L})/u,
+      (_match, prefix: string, letter: string) =>
+        `${prefix}${letter.toLocaleLowerCase('ru-RU')}`,
+    ),
+  lower: (value) => value.toLocaleLowerCase('ru-RU'),
+  upper: (value) => value.toLocaleUpperCase('ru-RU'),
+};
 
 export interface WorktreeCommitMessageVars {
   type: string;
@@ -51,8 +62,12 @@ export function renderWorktreeCommitMessage(
   };
   const apply = (source: string): string => {
     let result = source.replace(
-      /\{\{\s*(type|scope|taskTitle|taskId|sessionTitle|branch)\s*\}\}/g,
-      (_match, key: string) => replacements[key] ?? '',
+      /\{\{\s*(type|scope|taskTitle|taskId|sessionTitle|branch)(?:\s*\|\s*([a-zA-Z]+))?\s*\}\}/g,
+      (_match, key: string, transform?: string) => {
+        const value = replacements[key] ?? '';
+        const applyTransform = transform ? PLACEHOLDER_TRANSFORMS[transform] : undefined;
+        return applyTransform ? applyTransform(value) : value;
+      },
     );
     if (!vars.scope) result = result.replace(/\(\s*\)/g, '');
     return result
