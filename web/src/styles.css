@@ -148,3 +148,116 @@
     transparent 8px
   );
 }
+
+/* Инлайн-чипы путей `.spec/` в композере и сообщениях пользователя */
+
+.spec-chip {
+  display: inline-flex;
+  max-width: 24rem;
+  align-items: center;
+  gap: 0.2rem;
+  vertical-align: middle;
+  margin: 0 0.05rem;
+  padding: 0.05rem 0.35rem;
+  border: 1px solid rgba(59, 130, 246, 0.4);
+  border-radius: 0.375rem;
+  background: rgba(59, 130, 246, 0.15);
+  color: #bfdbfe;
+  font-size: 0.75rem;
+  font-weight: 500;
+  line-height: 1.25rem;
+  white-space: nowrap;
+  user-select: none;
+}
+
+.spec-chip svg {
+  width: 0.75rem;
+  height: 0.75rem;
+  flex-shrink: 0;
+  color: #93c5fd;
+}
+
+.spec-chip-dir {
+  display: inline-flex;
+  min-width: 0;
+  align-items: center;
+  gap: 0.15rem;
+  color: #7dd3fc;
+}
+
+.spec-chip-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.spec-chip-dir .spec-chip-text {
+  max-width: 8rem;
+}
+
+.spec-chip-sep {
+  color: rgba(147, 197, 253, 0.55);
+  margin: 0 0.05rem;
+}
+
+.spec-chip-remove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 0.9rem;
+  height: 0.9rem;
+  margin-left: 0.1rem;
+  padding: 0;
+  border: 0;
+  border-radius: 0.2rem;
+  background: transparent;
+  color: rgba(147, 197, 253, 0.8);
+  font: inherit;
+  font-size: 0.8rem;
+  line-height: 1;
+  cursor: pointer;
+  user-select: none;
+}
+
+.spec-chip-remove:hover {
+  background: rgba(59, 130, 246, 0.35);
+  color: #fff;
+}
+
+/* Редактор композера с инлайн-чипами */
+
+.composer-editor {
+  white-space: pre-wrap;
+  word-break: break-word;
+  caret-color: #93c5fd;
+}
+
+.composer-editor:empty::before {
+  content: attr(data-placeholder);
+  color: #64748b;
+  pointer-events: none;
+}
+
+/* Курсор, оставшийся в композере после ухода фокуса в дерево спецификации */
+
+.spec-ghost-caret {
+  display: inline-block;
+  width: 0;
+  height: 1.15em;
+  margin: 0 -0.75px;
+  border-left: 1.5px solid rgba(148, 163, 184, 0.75);
+  vertical-align: text-bottom;
+  pointer-events: none;
+  animation: spec-ghost-caret-blink 1.15s steps(1, end) infinite;
+}
+
+@keyframes spec-ghost-caret-blink {
+  0%,
+  55% {
+    opacity: 1;
+  }
+  56%,
+  100% {
+    opacity: 0.12;
+  }
+}

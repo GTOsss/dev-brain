@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type CSSProperties } from 'react';
+import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react';
 import {
   Check,
   FileCode2,
@@ -147,6 +147,7 @@ export function WorkspacePage() {
   const [presetMenuOpen, setPresetMenuOpen] = useState(false);
   const [specInsertRequest, setSpecInsertRequest] =
     useState<ComposerInsertRequest | null>(null);
+  const [composerSpecPaths, setComposerSpecPaths] = useState<string[]>([]);
   const presetMenuRef = useRef<HTMLDivElement | null>(null);
   const previousSessionRef = useRef<string | null>(null);
   const specInsertCounterRef = useRef(0);
@@ -169,6 +170,32 @@ export function WorkspacePage() {
     };
   }, [presetMenuOpen]);
 
+  const handleComposerSpecPathsChange = useCallback((relativePaths: string[]) => {
+    setComposerSpecPaths((previous) => {
+      if (
+        previous.length === relativePaths.length &&
+        previous.every((path, index) => path === relativePaths[index])
+      ) {
+        return previous;
+      }
+      return relativePaths;
+    });
+  }, []);
+
+  const requestSpecChange = useCallback(
+    (change: { insert?: string[]; remove?: string[] }) => {
+      if (!activeSessionId) return;
+      specInsertCounterRef.current += 1;
+      setSpecInsertRequest({
+        id: specInsertCounterRef.current,
+        sessionId: activeSessionId,
+        insert: change.insert,
+        remove: change.remove,
+      });
+    },
+    [activeSessionId],
+  );
+
   useEffect(() => {
     const previous = previousSessionRef.current;
     previousSessionRef.current = activeSessionId;
@@ -181,7 +208,7 @@ export function WorkspacePage() {
         return;
       }
       document
-        .querySelector<HTMLTextAreaElement>('[data-session-composer="true"]')
+        .querySelector<HTMLElement>('[data-session-composer="true"]')
         ?.focus({ preventScroll: true });
     };
     window.requestAnimationFrame(() => {
@@ -603,18 +630,17 @@ export function WorkspacePage() {
         />
       ) : (
         <SpecPicker
-          key={activeProject.id}
+          key={`${activeProject.id}:${activeSession.id}`}
           projectId={activeProject.id}
           projectPath={activeProject.path}
           fullWidth={fullWidth}
-          onSelect={(relativePath) => {
-            specInsertCounterRef.current += 1;
-            setSpecInsertRequest({
-              id: specInsertCounterRef.current,
-              sessionId: activeSession.id,
-              text: `/.spec/${relativePath}`,
-            });
-          }}
+          selectedPaths={composerSpecPaths}
+          onInsertPaths={(relativePaths) =>
+            requestSpecChange({ insert: relativePaths })
+          }
+          onRemovePaths={(relativePaths) =>
+            requestSpecChange({ remove: relativePaths })
+          }
         />
       )}
 
@@ -663,6 +689,7 @@ export function WorkspacePage() {
             onSend={sendMessage}
             docked={dockFixed}
             insertRequest={specInsertRequest}
+            onSpecTokensChange={handleComposerSpecPathsChange}
           />
         )}
       </div>

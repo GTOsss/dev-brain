@@ -1,13 +1,22 @@
-import { FormEvent, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { FormEvent, useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { Loader2, Send, ShieldCheck } from 'lucide-react';
+import {
+  extractSpecRelativePaths,
+  insertSpecTokenAt,
+  removeSpecTokenOccurrences,
+} from '@/shared/specPaths';
 import { SESSION_SAFE_MODE_SHORTCUT } from '@/shared/ui/shortcuts';
 import { useWorkspaceStore } from '@/modules/workspace/store';
 import { readSessionDraft, writeSessionDraft } from '../drafts';
+import { SpecTokenInput, type SpecTokenInputHandle } from './SpecTokenInput';
 
 export interface ComposerInsertRequest {
   id: number;
   sessionId: string;
-  text: string;
+  /** Пути внутри `.spec/`, чипы которых нужно вставить в позицию последнего курсора. */
+  insert?: string[];
+  /** Пути внутри `.spec/`, чипы которых нужно убрать из черновика. */
+  remove?: string[];
 }
 
 interface SessionComposerProps {
@@ -20,11 +29,11 @@ interface SessionComposerProps {
   showAltShortcut?: boolean;
   /** true — композер внутри фиксированного нижнего дока (безопасный режим). */
   docked?: boolean;
-  /** Внешняя вставка текста (например, выбор раздела спецификации). */
+  /** Внешняя вставка/удаление путей `.spec/` (выбор в SpecPicker). */
   insertRequest?: ComposerInsertRequest | null;
+  /** Синхронизация отмеченных в дереве спецификации путей с чипами черновика. */
+  onSpecTokensChange?: (relativePaths: string[]) => void;
 }
-
-const MAX_TEXTAREA_HEIGHT = 200;
 
 export function SessionComposer({
   sessionId,
@@ -35,11 +44,12 @@ export function SessionComposer({
   showAltShortcut = false,
   docked = true,
   insertRequest = null,
+  onSpecTokensChange,
 }: SessionComposerProps) {
   const [input, setInput] = useState(() => readSessionDraft(sessionId));
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
-  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const editorRef = useRef<SpecTokenInputHandle>(null);
   const inputValueRef = useRef(input);
   const lastInsertIdRef = useRef<number | null>(null);
   const fullWidth = useWorkspaceStore((s) => s.fullWidth);
@@ -54,38 +64,35 @@ export function SessionComposer({
     if (!insertRequest || insertRequest.sessionId !== sessionId) return;
     if (lastInsertIdRef.current === insertRequest.id) return;
     lastInsertIdRef.current = insertRequest.id;
-    const previous = inputValueRef.current;
-    const prefix = insertRequest.text;
-    let next: string;
-    const specToken = /^\s*\/\.spec\/\S*/;
-    if (specToken.test(previous)) {
-      const rest = previous.replace(specToken, '');
-      next = rest.trim()
-        ? rest.startsWith(' ') || rest.startsWith('\n')
-          ? `${prefix}${rest}`
-          : `${prefix} ${rest.trimStart()}`
-        : `${prefix} `;
-    } else if (previous.trim()) {
-      next = `${prefix} ${previous.trimStart()}`;
-    } else {
-      next = `${prefix} `;
+    const editor = editorRef.current;
+    let next = inputValueRef.current;
+    let caret = editor?.getCaretOffset() ?? next.length;
+    for (const relativePath of insertRequest.remove ?? []) {
+      const token = `/.spec/${relativePath}`;
+      const result = removeSpecTokenOccurrences(next, caret, token);
+      next = result.value;
+      caret = result.caret;
     }
-    applyInput(next);
+    for (const relativePath of insertRequest.insert ?? []) {
+      const token = `/.spec/${relativePath}`;
+      const result = insertSpecTokenAt(next, caret, token);
+      next = result.value;
+      caret = result.caret;
+    }
+    editor?.setCaretOffset(caret);
+    if (next !== inputValueRef.current) {
+      applyInput(next);
+    }
   }, [insertRequest, sessionId]);
 
-  useLayoutEffect(() => {
-    const textarea = textareaRef.current;
-    if (!textarea) return;
-    textarea.style.height = 'auto';
-    const nextHeight = Math.min(textarea.scrollHeight, MAX_TEXTAREA_HEIGHT);
-    textarea.style.height = `${nextHeight}px`;
-    textarea.style.overflowY = textarea.scrollHeight > MAX_TEXTAREA_HEIGHT ? 'auto' : 'hidden';
-  }, [input]);
+  useEffect(() => {
+    onSpecTokensChange?.(extractSpecRelativePaths(input));
+  }, [input, onSpecTokensChange]);
 
   const busy = disabled || sending;
 
-  const submit = async (e: FormEvent) => {
-    e.preventDefault();
+  const submit = async (e?: FormEvent) => {
+    e?.preventDefault();
     const trimmed = input.trim();
     if (!trimmed || busy) return;
     setSendError(null);
@@ -97,6 +104,32 @@ export function SessionComposer({
       setSendError(error instanceof Error ? error.message : 'Не удалось отправить сообщение');
     } finally {
       setSending(false);
+    }
+  };
+
+  const handleEditorKeyDown = (e: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (e.key === 'Tab' && e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      const specPicker = document.querySelector<HTMLElement>(
+        '[data-spec-picker="true"]',
+      );
+      if (specPicker) {
+        e.preventDefault();
+        e.stopPropagation();
+        specPicker.focus({ preventScroll: true });
+      }
+      return;
+    }
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      document
+        .querySelector<HTMLElement>('[data-chat-scroll="true"]')
+        ?.focus({ preventScroll: true });
+      return;
+    }
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault();
+      void submit();
     }
   };
 
@@ -122,43 +155,21 @@ export function SessionComposer({
           </div>
         )}
         <div className="flex shrink-0 items-end gap-3">
-          <textarea
-            ref={textareaRef}
-            data-session-composer="true"
-            value={input}
-            onChange={(e) => {
-              applyInput(e.target.value);
-            }}
-            placeholder="Сообщение для AI-сессии…"
-            rows={2}
-            onKeyDown={(e) => {
-              if (e.key === 'Tab' && e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) {
-                const specPicker = document.querySelector<HTMLElement>(
-                  '[data-spec-picker="true"]',
-                );
-                if (specPicker) {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  specPicker.focus({ preventScroll: true });
-                }
-                return;
-              }
-              if (e.key === 'Escape') {
-                e.preventDefault();
-                e.stopPropagation();
-                document
-                  .querySelector<HTMLElement>('[data-chat-scroll="true"]')
-                  ?.focus({ preventScroll: true });
-                return;
-              }
-              if (e.key === 'Enter' && !e.shiftKey) {
-                e.preventDefault();
-                void submit(e as unknown as FormEvent);
-              }
-            }}
-            className="max-h-[200px] min-h-[56px] flex-1 resize-none overflow-y-hidden rounded-xl border border-slate-700 bg-[#1e1f22] px-3.5 py-2.5 text-sm leading-6 text-slate-200 outline-none transition placeholder:text-slate-500 focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 disabled:cursor-default disabled:opacity-60"
-            disabled={busy}
-          />
+          <div
+            data-session-composer-box="true"
+            className={`flex min-w-0 flex-1 flex-col gap-1.5 rounded-xl border border-slate-700 bg-[#1e1f22] px-3.5 py-2.5 transition focus-within:border-blue-500 focus-within:ring-2 focus-within:ring-blue-500/20 ${
+              busy ? 'opacity-60' : ''
+            }`}
+          >
+            <SpecTokenInput
+              ref={editorRef}
+              value={input}
+              onChange={applyInput}
+              onKeyDown={handleEditorKeyDown}
+              disabled={busy}
+              placeholder="Сообщение для AI-сессии…"
+            />
+          </div>
           <button
             type="button"
             role="switch"

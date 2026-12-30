@@ -12,6 +12,7 @@ import { useWorkspaceStore } from '@/modules/workspace/store';
 import { setAllHarnessActionsOpen } from '../actionFolding';
 import { ActionTimeline } from './ActionTimeline';
 import { ReasoningBlock } from './ReasoningBlock';
+import { SpecTokenText } from './SpecChips';
 
 interface SessionMessageListProps {
   sessionId: string | null;
@@ -195,9 +196,12 @@ function MessageBubble({
         <div className="mb-1 text-[11px] font-semibold uppercase tracking-wider text-blue-300">
           Вы
         </div>
-        <div className="whitespace-pre-wrap break-words text-sm leading-relaxed">
-          {message.content}
-        </div>
+        {message.content && (
+          <SpecTokenText
+            value={message.content}
+            className="whitespace-pre-wrap break-words text-sm leading-relaxed"
+          />
+        )}
       </div>
     );
   }

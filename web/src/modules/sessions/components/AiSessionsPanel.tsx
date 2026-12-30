@@ -23,7 +23,7 @@ function focusSessionContent() {
       return;
     }
     document
-      .querySelector<HTMLTextAreaElement>('[data-session-composer="true"]')
+      .querySelector<HTMLElement>('[data-session-composer="true"]')
       ?.focus({ preventScroll: true });
   };
   window.requestAnimationFrame(() => {

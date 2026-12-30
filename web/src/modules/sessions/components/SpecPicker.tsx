@@ -6,6 +6,7 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
 } from 'react';
 import {
+  Check,
   ChevronDown,
   ChevronRight,
   CornerDownLeft,
@@ -24,6 +25,7 @@ import type {
   ProjectSpecSection,
   ProjectSpecTree,
 } from '@/shared/types';
+import { formatSpecDisplayName, formatSpecPath } from '@/shared/specPaths';
 import { getListPageStep, getPageTargetIndex } from '@/shared/ui/listKeyboard';
 import { getTreeFoldAllShortcut } from '@/shared/ui/shortcuts';
 import { MarkdownPreview } from '@/modules/editor/components/MarkdownPreview';
@@ -33,8 +35,15 @@ interface SpecPickerProps {
   projectId: string;
   projectPath: string;
   fullWidth?: boolean;
-  /** Путь внутри .spec/: `<раздел>/<файл>.md` для файла или `<раздел>` для каталога. */
-  onSelect: (relativePath: string) => void;
+  /**
+   * Пути внутри `.spec/` (`<раздел>/<файл>.md` для файла или `<раздел>` для
+   * каталога), чипы которых сейчас есть в черновике композера.
+   */
+  selectedPaths: string[];
+  /** Вставить пути `.spec/` в позицию последнего курсора композера. */
+  onInsertPaths: (relativePaths: string[]) => void;
+  /** Убрать чипы путей `.spec/` из черновика композера. */
+  onRemovePaths: (relativePaths: string[]) => void;
 }
 
 interface SpeedSearchState {
@@ -65,35 +74,19 @@ function fileKey(filePath: string): string {
   return `file:${filePath}`;
 }
 
-/**
- * Чистое отображаемое имя раздела/файла спецификации:
- * без `.md`, ведущей нумерации (`8-`, `8-4-`) и дефисов/подчёркиваний.
- */
-function formatSpecDisplayName(rawName: string): string {
-  return rawName
-    .replace(/\.md$/i, '')
-    .replace(/^\s*\d+(?:[._-]\d+)*[._\s-]+/, '')
-    .replace(/[-_]+/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-}
-
-function formatSpecPath(relativePath: string): string {
-  return relativePath
-    .split('/')
-    .map((part) => formatSpecDisplayName(part) || part)
-    .join(' / ');
-}
-
 function focusComposerAtEnd() {
   const focus = () => {
-    const textarea = document.querySelector<HTMLTextAreaElement>(
+    const editor = document.querySelector<HTMLElement>(
       '[data-session-composer="true"]',
     );
-    if (!textarea) return;
-    textarea.focus({ preventScroll: true });
-    const length = textarea.value.length;
-    textarea.setSelectionRange(length, length);
+    if (!editor) return;
+    editor.focus({ preventScroll: true });
+    const range = document.createRange();
+    range.selectNodeContents(editor);
+    range.collapse(false);
+    const selection = window.getSelection();
+    selection?.removeAllRanges();
+    selection?.addRange(range);
   };
   window.requestAnimationFrame(() => {
     focus();
@@ -121,7 +114,9 @@ export function SpecPicker({
   projectId,
   projectPath,
   fullWidth = false,
-  onSelect,
+  selectedPaths,
+  onInsertPaths,
+  onRemovePaths,
 }: SpecPickerProps) {
   const [sections, setSections] = useState<ProjectSpecSection[]>([]);
   const [loading, setLoading] = useState(true);
@@ -207,6 +202,32 @@ export function SpecPicker({
       ),
     [sections],
   );
+
+  /** Ключ строки дерева → путь внутри `.spec/` для вставки в композер. */
+  const relativePathByKey = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const section of sections) {
+      map.set(sectionKey(section.name), section.name);
+      for (const file of section.files) {
+        map.set(fileKey(file.path), file.relativePath);
+      }
+    }
+    return map;
+  }, [sections]);
+
+  /** Отмеченные в дереве пункты определяются чипами, реально присутствующими в черновике. */
+  const selectedKeySet = useMemo(() => {
+    const set = new Set<string>();
+    for (const relativePath of selectedPaths) {
+      for (const [key, path] of relativePathByKey) {
+        if (path === relativePath) {
+          set.add(key);
+          break;
+        }
+      }
+    }
+    return set;
+  }, [selectedPaths, relativePathByKey]);
 
   // Курсор на файле — справа показываем его Markdown-превью.
   useEffect(() => {
@@ -372,20 +393,31 @@ export function SpecPicker({
     );
   };
 
-  /** Подставляет путь `/.spec/...` в композер (превью при этом остаётся открытым). */
-  const chooseFile = (file: ProjectSpecFile) => {
+  /** Space / Ctrl+клик: вставить чип в позицию курсора или убрать его из черновика. */
+  const toggleRowSelection = (row: SpecRow) => {
+    const relativePath = relativePathByKey.get(row.key);
+    if (!relativePath) return;
+    if (selectedKeySet.has(row.key)) onRemovePaths([relativePath]);
+    else onInsertPaths([relativePath]);
+  };
+
+  /** Enter / кнопка «Вставить» / Speed Search: вставить путь в позицию последнего курсора. */
+  const insertRowKey = (key: string) => {
+    const relativePath = relativePathByKey.get(key);
+    if (relativePath) onInsertPaths([relativePath]);
     setSpeedSearch(null);
-    setCursor(fileKey(file.path));
-    onSelect(file.relativePath);
+    setCursor(key);
     window.requestAnimationFrame(() => listRef.current?.focus({ preventScroll: true }));
+  };
+
+  /** Подставляет путь `/.spec/...` в композер в позицию курсора (превью остаётся открытым). */
+  const chooseFile = (file: ProjectSpecFile) => {
+    insertRowKey(fileKey(file.path));
   };
 
   /** Подставляет путь каталога `/.spec/<раздел>` в композер (раскрытие — только ←/→). */
   const chooseSection = (section: ProjectSpecSection) => {
-    setSpeedSearch(null);
-    setCursor(sectionKey(section.name));
-    onSelect(section.name);
-    window.requestAnimationFrame(() => listRef.current?.focus({ preventScroll: true }));
+    insertRowKey(sectionKey(section.name));
   };
 
   const moveCursorTo = (target: SpecRow | undefined) => {
@@ -518,15 +550,25 @@ export function SpecPicker({
       return;
     }
 
-    if (key === ' ' || key === 'Enter') {
+    if (key === ' ') {
+      if (!currentRow) return;
+      event.preventDefault();
+      event.stopPropagation();
+      // WebStorm-логика множественного выбора: Space отмечает/снимает фокусный
+      // пункт (файл или каталог), сохраняя уже отмеченные другие.
+      toggleRowSelection(currentRow);
+      return;
+    }
+
+    if (key === 'Enter') {
       if (!currentRow) return;
       event.preventDefault();
       event.stopPropagation();
       if (currentRow.kind === 'file') {
         chooseFile(currentRow.file);
       } else {
-        // Enter/Space на разделе подставляют путь каталога в композер;
-        // раскрытие/сворачивание раздела — стрелками ←/→.
+        // Enter на разделе подставляет путь каталога в композер (одиночный выбор);
+        // раскрытие/сворачивание раздела — стрелками ←/→ или кликом.
         chooseSection(currentRow.section);
       }
       return;
@@ -635,6 +677,7 @@ export function SpecPicker({
             data-spec-picker="true"
             role="tree"
             aria-label="Спецификация проекта"
+            aria-multiselectable="true"
             tabIndex={0}
             onFocus={() => setListFocused(true)}
             onBlur={() => setListFocused(false)}
@@ -666,6 +709,8 @@ export function SpecPicker({
                     const isExpanded =
                       searchActive || expanded[row.section.name] !== false;
                     const isCursor = row.key === cursor;
+                    const isSelected = selectedKeySet.has(row.key);
+                    const showCursor = isCursor && listFocused;
                     const sectionLabel =
                       formatSpecDisplayName(row.section.name) || row.section.name;
                     return (
@@ -677,19 +722,28 @@ export function SpecPicker({
                         }}
                         role="treeitem"
                         aria-expanded={isExpanded}
-                        aria-selected={isCursor}
+                        aria-selected={isSelected}
+                        data-spec-cursor={isCursor ? 'true' : undefined}
+                        data-spec-selected={isSelected ? 'true' : undefined}
                         title={sectionLabel}
                         onMouseDown={(event) => event.preventDefault()}
-                        onClick={() => {
+                        onClick={(event) => {
                           listRef.current?.focus({ preventScroll: true });
                           setCursor(row.key);
+                          if (event.ctrlKey || event.metaKey) {
+                            // Ctrl/Cmd+клик — добавить/убрать раздел из выбора без раскрытия.
+                            toggleRowSelection(row);
+                            return;
+                          }
                           if (!searchActive) toggleSection(row.section);
                         }}
                         className={`flex cursor-pointer select-none items-center gap-1 rounded px-1.5 py-0.5 text-[11px] transition ${
-                          isCursor && listFocused
-                            ? 'bg-[#2e436e] text-white'
-                            : 'text-slate-200 hover:bg-white/5'
-                        }`}
+                          isSelected
+                            ? 'bg-[#314d82] text-white'
+                            : showCursor
+                              ? 'bg-[#2e436e] text-white'
+                              : 'text-slate-200 hover:bg-white/5'
+                        } ${showCursor ? 'ring-1 ring-inset ring-blue-400/70' : ''}`}
                       >
                         {isExpanded ? (
                           <ChevronDown size={12} className="shrink-0 text-slate-400" />
@@ -704,6 +758,9 @@ export function SpecPicker({
                         <span className="min-w-0 flex-1 truncate font-semibold">
                           {sectionLabel}
                         </span>
+                        {isSelected && (
+                          <Check size={11} className="shrink-0 text-emerald-300" />
+                        )}
                         <span className="shrink-0 rounded bg-white/5 px-1 text-[9px] tabular-nums text-slate-400">
                           {row.section.files.length}
                         </span>
@@ -712,6 +769,8 @@ export function SpecPicker({
                   }
 
                   const isCursor = row.key === cursor;
+                  const isSelected = selectedKeySet.has(row.key);
+                  const showCursor = isCursor && (listFocused || speedSearchOpen);
                   return (
                     <div
                       key={row.key}
@@ -720,18 +779,26 @@ export function SpecPicker({
                         else rowRefs.current.delete(row.key);
                       }}
                       role="treeitem"
-                      aria-selected={isCursor}
+                      aria-selected={isSelected}
+                      data-spec-cursor={isCursor ? 'true' : undefined}
+                      data-spec-selected={isSelected ? 'true' : undefined}
                       title={formatSpecPath(row.file.relativePath)}
                       onMouseDown={(event) => event.preventDefault()}
-                      onClick={() => {
+                      onClick={(event) => {
                         listRef.current?.focus({ preventScroll: true });
                         setCursor(row.key);
+                        if (event.ctrlKey || event.metaKey) {
+                          // Ctrl/Cmd+клик — добавить/убрать файл из выбора.
+                          toggleRowSelection(row);
+                        }
                       }}
                       className={`relative ml-3 flex cursor-pointer select-none items-center gap-1.5 rounded py-0.5 pl-4 pr-1.5 text-left transition ${
-                        isCursor && (listFocused || speedSearchOpen)
-                          ? 'bg-[#2e436e] text-white'
-                          : 'text-slate-300 hover:bg-white/5 hover:text-white'
-                      }`}
+                        isSelected
+                          ? 'bg-[#314d82] text-white'
+                          : showCursor
+                            ? 'bg-[#2e436e] text-white'
+                            : 'text-slate-300 hover:bg-white/5 hover:text-white'
+                      } ${showCursor ? 'ring-1 ring-inset ring-blue-400/70' : ''}`}
                     >
                       <span
                         aria-hidden="true"
@@ -744,7 +811,7 @@ export function SpecPicker({
                       <FileText
                         size={12}
                         className={`shrink-0 ${
-                          isCursor ? 'text-blue-300' : 'text-blue-400/80'
+                          isCursor || isSelected ? 'text-blue-300' : 'text-blue-400/80'
                         }`}
                       />
                       <span className="min-w-0 flex-1">
@@ -760,6 +827,9 @@ export function SpecPicker({
                           </span>
                         )}
                       </span>
+                      {isSelected && (
+                        <Check size={11} className="shrink-0 text-emerald-300" />
+                      )}
                     </div>
                   );
                 })}
@@ -808,10 +878,10 @@ export function SpecPicker({
           )}
 
           <div
-            title="↑↓ — выбор, Enter — вставить путь, ←/→ — свернуть/развернуть, Tab — в чат, Shift+Tab — назад, Shift+стрелки — прокрутка превью, Ctrl+Shift+Alt+←/→ — ширина"
+            title="↑↓/Ctrl+↑↓ — фокус, Space — вставить/убрать чип в позиции курсора, Enter — вставить в позицию курсора, ←/→ — свернуть/развернуть, Tab — в чат, Shift+Tab — назад, Shift+стрелки — прокрутка превью, Ctrl+Shift+Alt+←/→ — ширина"
             className="shrink-0 truncate border-t border-black/20 px-2 py-0.5 text-[9px] text-slate-500"
           >
-            ↑↓ · Enter — вставить · ←/→ — свернуть/развернуть · Shift+стрелки — скролл
+            ↑↓/Ctrl+↑↓ — фокус · Space — вставить/убрать · Enter — вставить · ←/→ — свернуть
           </div>
         </div>
 
