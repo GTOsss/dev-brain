@@ -492,7 +492,7 @@ export const useFileTreeStore = create<FileTreeState>((set, get) => ({
       dirs.push(segments.slice(0, index).join('/'));
     }
 
-    const expanded = { ...get().expanded, [ROOT_PATH]: true };
+    const expanded: Record<string, boolean> = { ...get().expanded, [ROOT_PATH]: true };
     for (const dir of dirs) expanded[dir] = true;
     set({ expanded });
     savePersisted(get());

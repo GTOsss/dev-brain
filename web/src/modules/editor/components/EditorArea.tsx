@@ -494,7 +494,7 @@ export function EditorArea({ hideTabs = false }: { hideTabs?: boolean } = {}) {
       quickSuggestions: { other: true, comments: false, strings: true },
       parameterHints: { enabled: true, cycle: true },
       lightbulb: { enabled: 'on' as any },
-      inlayHints: { enabled: 'on' as any, fontSize: 11, padding: 2 },
+      inlayHints: { enabled: 'on' as any, fontSize: 11, padding: true },
       stickyTabStops: true,
       formatOnPaste: false,
       formatOnType: true,
@@ -1422,7 +1422,10 @@ export function EditorArea({ hideTabs = false }: { hideTabs?: boolean } = {}) {
   const activeError = activeUri ? errors[activeUri] : undefined;
   const activeLoading = tabs.length === 0 && openedFilePath ? Boolean(editorState.loading[openedFilePath]) : false;
   const serverStatus = languageDto?.servers
-    .map((server) => providerStatuses[`${server.packId}:${server.id}`] ?? server)
+    .map((server) => {
+      const live = providerStatuses[`${server.packId}:${server.id}`];
+      return live ? { ...server, status: live.status, message: live.message } : server;
+    })
     .find((server) => server.status !== 'stopped');
   const serverStatusLabel = serverStatus
     ? `${serverStatus.name}: ${serverStatus.status}${serverStatus.message ? ` (${serverStatus.message})` : ''}`

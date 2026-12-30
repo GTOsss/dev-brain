@@ -70,10 +70,7 @@ export function fireCodeLensChanged(languageId?: string) {
 }
 
 function toLspPosition(position: Monaco.Position | Monaco.IPosition) {
-  if ('lineNumber' in position) {
-    return { line: position.lineNumber - 1, character: position.column - 1 };
-  }
-  return { line: position.line, character: position.character };
+  return { line: position.lineNumber - 1, character: position.column - 1 };
 }
 
 function toLspRange(range: Monaco.IRange) {

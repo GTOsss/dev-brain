@@ -31,7 +31,7 @@ export type SpecTaskTreeVariant = 'compact' | 'full';
 export interface SpecTaskTreeProps {
   rows: SpecTreeRow[];
   variant: SpecTaskTreeVariant;
-  listRef: RefObject<HTMLDivElement | null>;
+  listRef: RefObject<HTMLDivElement>;
   rowRefs: MutableRefObject<Map<string, HTMLDivElement>>;
   cursorKey: string | null;
   listFocused: boolean;

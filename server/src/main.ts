@@ -31,7 +31,10 @@ async function bootstrap() {
     console.error('[api] Не удалось подключить языковой WebSocket-шлюз:', error);
   }
 
-  if (config.get<string>('NODE_ENV') === 'production') {
+  const staticWebEnabled = !['0', 'false', 'off'].includes(
+    (config.get<string>('DEV_BRAIN_STATIC_WEB') ?? '1').trim().toLowerCase(),
+  );
+  if (config.get<string>('NODE_ENV') === 'production' && staticWebEnabled) {
     await startWebServer(webPort, apiPort);
   }
 }

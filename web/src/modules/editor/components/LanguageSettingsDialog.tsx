@@ -91,7 +91,7 @@ export function LanguageSettingsDialog() {
     setMessage(null);
     setError(null);
     setAssociationsError(null);
-    setAssociationsText(JSON.stringify(snapshot?.settings.files?.associations ?? {}, null, 2));
+    setAssociationsText(JSON.stringify(snapshot?.settings?.files?.associations ?? {}, null, 2));
   }, [open, snapshot?.version]);
 
   useEffect(() => {

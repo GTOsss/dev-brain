@@ -43,22 +43,30 @@ class EditorModelService {
 
   onDidOpenModel(listener: ModelListener) {
     this.openListeners.add(listener);
-    return () => this.openListeners.delete(listener);
+    return () => {
+      this.openListeners.delete(listener);
+    };
   }
 
   onDidCloseModel(listener: (uri: string) => void) {
     this.closeListeners.add(listener);
-    return () => this.closeListeners.delete(listener);
+    return () => {
+      this.closeListeners.delete(listener);
+    };
   }
 
   onDidChangeContent(listener: (event: ModelChangeEvent) => void) {
     this.changeListeners.add(listener);
-    return () => this.changeListeners.delete(listener);
+    return () => {
+      this.changeListeners.delete(listener);
+    };
   }
 
   onDidChangeDirty(listener: (uri: string, dirty: boolean) => void) {
     this.stateListeners.add(listener);
-    return () => this.stateListeners.delete(listener);
+    return () => {
+      this.stateListeners.delete(listener);
+    };
   }
 
   getMeta(uri: string): EditorModelMeta | undefined {

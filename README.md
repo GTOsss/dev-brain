@@ -54,13 +54,32 @@ PostgreSQL доступен с хоста на порту `5433` (внутри D
 psql -h localhost -p 5433 -U dev_brain -d dev_brain
 ```
 
-## Продакшн-режим
+## Продакшн-режим (сборка и запуск desktop-приложения из собранных файлов)
 
 ```bash
-npm run prod           # Postgres в Docker + сборка + NestJS API :3001 + WebUI :5173
+npm run build          # language-core + сервер + WebUI + Tauri-приложение (target/release)
+npm run start          # Postgres в Docker + NestJS API :3001 + окно Tauri (собранный exe)
+npm run prod           # всё вместе: build, затем start
 ```
 
-В production NestJS слушает `API_PORT` (3001), а собранный WebUI раздаётся статическим сервером на `WEB_PORT` (5173) с проксированием API и WebSocket.
+Сборка и запуск управляются из корня проекта:
+
+- `npm run build:back` — только сервер (`nest build` → `server/dist`);
+- `npm run build:front` — только WebUI (`tsc --noEmit && vite build` → `web/dist`);
+- `npm run build:tauri` — только Tauri-бинарник (`tauri build --no-bundle`) из уже собранного
+  `web/dist`; Tauri не пересобирает фронтенд повторно (`beforeBuildCommand` пустой);
+- `npm run build` — `language-core`, бэкенд, WebUI и Tauri-бинарник (фронтенд собирается один раз);
+- `npm run build:desk` — полная desktop-сборка с бандлами/инсталляторами Tauri.
+
+`npm run start` не пересобирает проект: он поднимает PostgreSQL, запускает собранный
+NestJS API на `API_PORT` (3001) без браузерной раздачи WebUI (`DEV_BRAIN_STATIC_WEB=0`) и
+открывает собранное Tauri-приложение (`web/src-tauri/target/release/dev-brain-desktop.exe`).
+Tauri-окно использует встроенный `web/dist` и ходит напрямую в API на `127.0.0.1:3001`.
+При закрытии окна бэкенд останавливается. Перед первым запуском (или после изменений кода)
+выполните `npm run build`.
+
+Браузерный production-режим (NestJS API + раздача WebUI на :5173) остался доступен отдельно:
+`npm run start:web`.
 
 ## Переменные окружения
 

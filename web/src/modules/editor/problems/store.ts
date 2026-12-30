@@ -75,9 +75,10 @@ export function diagnosticToProblem(uri: string, diagnostic: Diagnostic, project
   return {
     uri,
     relativePath,
-    message: diagnostic.message,
+    message:
+      typeof diagnostic.message === 'string' ? diagnostic.message : diagnostic.message.value,
     severity: severityToString(diagnostic.severity),
-    code: typeof diagnostic.code === 'object' && diagnostic.code ? diagnostic.code.value : diagnostic.code ?? null,
+    code: diagnostic.code ?? null,
     source: diagnostic.source,
     line: diagnostic.range.start.line,
     character: diagnostic.range.start.character,
