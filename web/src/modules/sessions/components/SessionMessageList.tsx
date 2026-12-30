@@ -28,9 +28,9 @@ interface SessionMessageListProps {
   rawTools?: boolean;
 }
 
-function ChangedFiles({ files }: { files: string[] }) {
+function ChangedFiles({ files, inline = false }: { files: string[]; inline?: boolean }) {
   return (
-    <div className="mt-3 border-t border-slate-700/60 pt-2.5">
+    <div className={inline ? '' : 'mt-3 border-t border-slate-700/60 pt-2.5'}>
       <div className="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-slate-500">
         Созданные и изменённые файлы ({files.length})
       </div>
@@ -51,6 +51,14 @@ function ChangedFiles({ files }: { files: string[] }) {
   );
 }
 
+function FinalAnswer({ content }: { content: string }) {
+  return (
+    <div className="rounded-lg border border-emerald-600/50 border-l-2 border-l-emerald-400/80 bg-emerald-500/[0.03] px-3.5 py-2.5">
+      <MarkdownContent content={content} />
+    </div>
+  );
+}
+
 function TimelineContent({
   segments,
   actions,
@@ -59,6 +67,7 @@ function TimelineContent({
   rawTools = false,
   sessionId,
   messageId,
+  files = [],
 }: {
   segments: MessageTimelineSegment[];
   actions: MessageAction[];
@@ -67,10 +76,19 @@ function TimelineContent({
   rawTools?: boolean;
   sessionId?: string | null;
   messageId?: string | null;
+  files?: string[];
 }) {
   const actionsById = new Map(actions.map((action) => [action.id, action]));
   const nodes: ReactNode[] = [];
   let pendingActions: MessageAction[] = [];
+
+  // Последний непустой текстовый сегмент — окончательный ответ LLM:
+  // выделяем его и показываем изменённые файлы прямо перед ним.
+  let finalTextIndex = -1;
+  segments.forEach((segment, index) => {
+    if (segment.type === 'text' && segment.content.trim()) finalTextIndex = index;
+  });
+  let filesRendered = false;
 
   const flushActions = (key: number) => {
     if (pendingActions.length === 0) return;
@@ -104,11 +122,22 @@ function TimelineContent({
       );
     } else {
       if (!segment.content.trim()) return;
-      nodes.push(<MarkdownContent key={`text-${index}`} content={segment.content} />);
+      if (index === finalTextIndex) {
+        if (files.length > 0) {
+          nodes.push(<ChangedFiles key="files" files={files} inline />);
+          filesRendered = true;
+        }
+        nodes.push(<FinalAnswer key={`text-${index}`} content={segment.content} />);
+      } else {
+        nodes.push(<MarkdownContent key={`text-${index}`} content={segment.content} />);
+      }
     }
   });
 
   flushActions(segments.length);
+  if (files.length > 0 && !filesRendered) {
+    nodes.push(<ChangedFiles key="files" files={files} inline />);
+  }
   if (nodes.length === 0) return null;
   return <div className="flex flex-col gap-3">{nodes}</div>;
 }
@@ -240,6 +269,7 @@ function MessageBubble({
             rawTools={rawTools}
             sessionId={sessionId}
             messageId={message.id}
+            files={generatedFiles}
           />
         ) : (
           <div className="flex flex-col gap-3">
@@ -254,15 +284,21 @@ function MessageBubble({
               />
             )}
             {role === 'assistant' ? (
-              <MarkdownContent content={message.content} />
+              <>
+                {generatedFiles.length > 0 && <ChangedFiles files={generatedFiles} inline />}
+                <FinalAnswer content={message.content} />
+              </>
             ) : (
-              <div className="whitespace-pre-wrap break-words text-sm leading-relaxed text-slate-200">
-                {message.content}
-              </div>
+              <>
+                {generatedFiles.length > 0 && <ChangedFiles files={generatedFiles} inline />}
+                <div className="whitespace-pre-wrap break-words text-sm leading-relaxed text-slate-200">
+                  {message.content}
+                </div>
+              </>
             )}
           </div>
         ))}
-      {generatedFiles.length > 0 && <ChangedFiles files={generatedFiles} />}
+      {!showBody && generatedFiles.length > 0 && <ChangedFiles files={generatedFiles} />}
     </div>
   );
 }
