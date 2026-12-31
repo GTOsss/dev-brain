@@ -25,7 +25,8 @@
   frontmatter `.md`-файла задачи через `PATCH /api/projects/:id/tasks/:taskId`.
 - Поле `worktree` хранится в `ProjectTask` и в frontmatter задачи (`worktree: true` /
   `worktree: false`; отсутствие = `false`). В списке и дереве задач задача с флагом
-  помечается иконкой ветки (в компактном дереве — подписью «отдельная ветка»).
+  помечается иконкой ветки `GitBranch` (в том числе в компактном дереве `SpecPicker`, без
+  текстовой подписи; см. 8-4).
 - Флаг означает: сессия, сообщение которой ссылается на эту задачу
   (`/.task-manager/...`), должна выполняться в отдельной ветке, а не в рабочей копии
   основной ветки.
@@ -255,7 +256,7 @@
 | `web/src/modules/tasks/taskMeta.ts` | Клиентский разбор `worktree`/`type`/`scope` из frontmatter, `applyTaskContentToMeta` |
 | `web/src/modules/tasks/store.ts` | `setTaskWorktree`/`updateTaskMeta`: сохранение буфера, `PATCH`, перечитывание модели из диска, обновление стора |
 | `web/src/modules/tasks/components/TaskCardHeader.tsx` | Чекбокс «Отдельная ветка» (`data-task-worktree`), выбор `type` и поле `scope` (`data-task-type`/`data-task-scope`) |
-| `web/src/modules/tasks/components/SpecTaskTree.tsx` | Иконка/подпись отдельной ветки у задачи с `worktree: true` |
+| `web/src/modules/tasks/components/SpecTaskTree.tsx` | Бейдж приоритета и иконка `GitBranch` у задачи с `worktree: true` (в компактном варианте — без чекбокса) |
 | `web/src/modules/sessions/sessionPresentation.ts` | `SessionDotKind` с `worktree`, `getSessionWorktreeOrigin`, `describeSession`: `worktree`/`worktreeOrigin`/`worktreeActive`/`worktreeMerged`/`worktreeMissing`, точка `worktree` (фиолетовая/розовая) |
 | `web/src/modules/sessions/components/AiSessionsPanel.tsx` | Строка ветки/статуса в списке (`data-session-worktree`: `active`/`missing`/`merged`, `data-session-worktree-origin`: `task`/`manual`) |
 | `web/src/modules/sessions/components/SessionPreview.tsx` | Секция «Отдельная ветка (worktree)» в preview (включая «ветка потеряна» и источник включения) |
@@ -510,9 +511,9 @@ worktree без задачи: `type: chore`, `scope` = slug имени прое�
   `setTaskWorktree(task.id, !task.worktree)`. Рядом — `select` типа (`data-task-type`,
   `updateTaskMeta(task.id, { type })`) и `input` scope (`data-task-scope`, сохранение по
   blur/Enter, очистка сбрасывает поле).
-- `SpecTaskTree`: в полном дереве у задачи с `worktree` — фиолетовая иконка `GitBranch`
-  с подсказкой; в компактном `TasksPanel`/`session` дереве в подписи добавляется
-  «· отдельная ветка».
+- `SpecTaskTree`: у задачи с `worktree` — фиолетовая иконка `GitBranch` с подсказкой, рядом
+  с названием — бейдж приоритета (`priorityToneClass`). В компактном варианте (`SpecPicker`)
+  текстовой подписи «отдельная ветка» и чекбокса `TaskCheckbox` нет.
 - `sessionPresentation.ts`: `DOT_WORKTREE` (фиолетовая точка `bg-violet-400`,
   label «Отдельная ветка (не вмержена)») добавляется в `dots` при активном worktree;
   `DOT_WORKTREE_MISSING` (розовая `bg-rose-400`, label «Отдельная ветка (ветка
