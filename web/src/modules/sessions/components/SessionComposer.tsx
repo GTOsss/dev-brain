@@ -1,6 +1,6 @@
 import { FormEvent, useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { GitBranch, Loader2, Send, ShieldCheck } from 'lucide-react';
-import type { SessionWorktree } from '@/shared/types';
+import type { OpencodeContextUsage, SessionWorktree } from '@/shared/types';
 import {
   extractSpecRelativePaths,
   extractTaskRelativePaths,
@@ -11,6 +11,7 @@ import {
 import { SESSION_SAFE_MODE_SHORTCUT } from '@/shared/ui/shortcuts';
 import { useWorkspaceStore } from '@/modules/workspace/store';
 import { readSessionDraft, writeSessionDraft } from '../drafts';
+import { ContextUsageBadge } from './ContextUsageBadge';
 import { SpecTokenInput, type SpecTokenInputHandle } from './SpecTokenInput';
 
 export interface ComposerInsertRequest {
@@ -34,6 +35,8 @@ interface SessionComposerProps {
   enablingWorktree?: boolean;
   /** true — показывать подсказку Alt-связки (пользователь удерживает Alt). */
   showAltShortcut?: boolean;
+  /** Снимок контекстного окна активной сессии для компактного бейджа рядом с отправкой. */
+  contextUsage?: OpencodeContextUsage | null;
   /** true — композер внутри фиксированного нижнего дока (безопасный режим). */
   docked?: boolean;
   /** Внешняя вставка/удаление путей `.spec/` (выбор в SpecPicker). */
@@ -56,6 +59,7 @@ export function SessionComposer({
   onEnableWorktree,
   enablingWorktree = false,
   showAltShortcut = false,
+  contextUsage = null,
   docked = true,
   insertRequest = null,
   onInsertRequestApplied,
@@ -288,6 +292,7 @@ export function SessionComposer({
             </span>
             <span className="whitespace-nowrap text-[11px] font-medium">Ветка</span>
           </button>
+          <ContextUsageBadge usage={contextUsage} />
           <button
             type="submit"
             disabled={!canSend}

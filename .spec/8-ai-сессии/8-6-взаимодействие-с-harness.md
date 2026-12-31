@@ -65,8 +65,9 @@
   `GET /api/experimental/session/:id/context/usage` (`usedTokens` = `window.measured` или
   `estimatedTotal`, `contextWindow` = `window.limit`, при 0 — `limit.context` модели из
   `GET /api/model?types=chat`), шлёт live-событие `context` → gateway `context:usage`, а итог
-  сохраняет в `meta.contextUsage`. В тулбаре показывается бейдж `ContextUsageBadge`:
-  процент, занятые/размер окна токенов, прогресс-бар и подробный tooltip.
+  сохраняет в `meta.contextUsage`. В композере (`SessionComposer`), вплотную к кнопке
+  отправки, показывается компактный бейдж `ContextUsageBadge` без статического текста
+  «Контекст:»: иконка, процент, занятые/размер окна токенов, прогресс-бар и подробный tooltip.
 - UI: лента сообщений (история + live), `ReasoningBlock` (раскрываемые рассуждения, запоминает
   раскрытие), `ActionTimeline` (действия harness), Markdown-текст ответа, блок «Созданные и
   изменённые файлы (N)» (показывается перед окончательным ответом LLM; окончательный ответ —
@@ -168,8 +169,8 @@
 | `web/src/modules/sessions/components/SessionFormPanel.tsx` | Форма вопроса harness + валидация/клавиатура |
 | `web/src/modules/sessions/components/SessionPermissionPanel.tsx` | Карточка подтверждения безопасного режима с подсказкой/оценкой |
 | `web/src/modules/sessions/components/HintMarkdown.tsx` | Компактный Markdown-рендер подсказки |
-| `web/src/modules/sessions/components/ContextUsageBadge.tsx` | Бейдж контекста: процент, токены/окно, прогресс-бар, tooltip |
-| `web/src/modules/workspace/pages/WorkspacePage.tsx` | Панель AI-сессии: тулбар (меню пресета, бейдж контекста, кнопка Stop), лента, нижний док, `SESSION_DOCK_HEIGHT`, Alt-хоткеи |
+| `web/src/modules/sessions/components/ContextUsageBadge.tsx` | Компактный бейдж контекста в композере: иконка, процент, токены/окно, прогресс-бар, tooltip; без статического текста «Контекст:» |
+| `web/src/modules/workspace/pages/WorkspacePage.tsx` | Панель AI-сессии: тулбар (меню пресета, кнопка Stop), лента, нижний док, `SESSION_DOCK_HEIGHT`, Alt-хоткеи; передаёт `contextUsage` в `SessionComposer` |
 | `web/src/shared/types.ts` | Типы `Message`, `MessageAction`, `OpencodeContextUsage`, `OpencodeForm*`, `SessionPermission`, `HarnessPreset` |
 
 Композер, черновики, инлайн-чипы спецификации (`SessionComposer`, `SpecTokenInput`,
@@ -335,7 +336,9 @@ reasoning → actions → content.
   кладётся в `result.contextUsage`. Gateway транслирует `context:usage`, хранит
   `live.contextUsage`, пишет его в `meta.contextUsage` итогового/промежуточного сообщения. Клиент
   в `WorkspacePage` берёт live-снимок при `pending`, иначе последний `meta.contextUsage` из
-  истории, и рендерит `ContextUsageBadge`; при отсутствии данных показывает «Контекст: —».
+  истории, и передаёт `contextUsage` в `SessionComposer`, где `ContextUsageBadge` рендерится
+  рядом с кнопкой отправки; при отсутствии данных показывает компактный значок `Gauge` с
+  пояснением в tooltip (без текстовой заглушки).
 
 ### Формы вопросов
 
@@ -388,7 +391,8 @@ reasoning → actions → content.
   `WorkspacePage.tsx`.
 - Контекстное окно/токены: `readContextUsage`/`resolveContextWindow` в `opencode.service.ts`,
   `context`-событие и `meta.contextUsage` в `sessions.gateway.ts`, `liveContextUsage`/событие
-  `context:usage` в `store.ts`, `ContextUsageBadge.tsx` и тулбар `WorkspacePage.tsx`.
+  `context:usage` в `store.ts`, `ContextUsageBadge.tsx`, `SessionComposer.tsx` и передача
+  `contextUsage` из `WorkspacePage.tsx`.
 - Логика OpenCode/события/таймауты/файлы: `server/src/opencode/opencode.service.ts`
   (`run`, `handleEvent`, `collectProjectManifest`, `completeText`, `streamText`,
   `recoverSessionAnswer`, `prepareEnvironment`/`migrateLegacyDataDir`).

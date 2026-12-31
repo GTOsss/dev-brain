@@ -27,10 +27,10 @@ export function ContextUsageBadge({ usage }: { usage?: OpencodeContextUsage | nu
     return (
       <div
         title="Данные о контексте появятся после первого шага OpenCode"
-        className="flex shrink-0 items-center gap-1.5 rounded-md border border-slate-700 bg-[#1e1f22] px-2 py-1 text-xs text-slate-500"
+        aria-label="Данные о контексте появятся после первого шага OpenCode"
+        className="mb-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-slate-700 bg-[#1e1f22] text-slate-500"
       >
-        <Gauge size={13} className="shrink-0" />
-        <span className="whitespace-nowrap">Контекст: —</span>
+        <Gauge size={15} className="shrink-0" />
       </div>
     );
   }
@@ -64,11 +64,13 @@ export function ContextUsageBadge({ usage }: { usage?: OpencodeContextUsage | nu
   return (
     <div
       title={titleLines.join('\n')}
-      className={`flex shrink-0 items-center gap-1.5 rounded-md border px-2 py-1 text-xs ${tone}`}
+      aria-label={titleLines.join('; ')}
+      className={`mb-0.5 flex h-10 shrink-0 items-center gap-1.5 rounded-xl border px-2 text-xs ${tone}`}
     >
-      <Gauge size={13} className="shrink-0" />
+      <Gauge size={15} className="shrink-0" />
       <span className="whitespace-nowrap">
-        Контекст: {percent !== null ? `${formatPercent(percent)}%` : '—'} ·{' '}
+        {percent !== null ? `${formatPercent(percent)}%` : null}
+        {percent !== null ? ' · ' : null}
         {formatCompactTokens(usage.usedTokens)}
         {hasWindow ? ` / ${formatCompactTokens(usage.contextWindow)}` : ''}
       </span>

@@ -21,7 +21,6 @@ import {
 } from '@/modules/projects';
 import { setAllHarnessActionsOpen } from '@/modules/sessions/actionFolding';
 import { useSessionsStore } from '@/modules/sessions';
-import { ContextUsageBadge } from '@/modules/sessions/components/ContextUsageBadge';
 import { SessionComposer, type ComposerInsertRequest } from '@/modules/sessions/components/SessionComposer';
 import { SessionFormPanel } from '@/modules/sessions/components/SessionFormPanel';
 import { SessionMessageList } from '@/modules/sessions/components/SessionMessageList';
@@ -552,8 +551,6 @@ export function WorkspacePage() {
               );
             })()}
 
-          <ContextUsageBadge usage={contextUsage} />
-
           {pending && (
             <button
               type="button"
@@ -826,6 +823,7 @@ export function WorkspacePage() {
             }}
             enablingWorktree={enablingWorktree}
             showAltShortcut={altHeld}
+            contextUsage={contextUsage}
             onSend={sendMessage}
             docked={dockFixed}
             insertRequest={
