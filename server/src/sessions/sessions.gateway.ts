@@ -634,6 +634,10 @@ export class SessionsGateway implements OnGatewayConnection, OnModuleInit {
     const content = (body.content ?? '').trim();
     if (!content) return;
 
+    // Пока вручную создаётся worktree, ждём его сохранения: иначе сессия
+    // прочитается без ветки и harness запустится в основном каталоге.
+    await this.sessions.waitForWorktreeCreation(sessionId);
+
     let session: Awaited<ReturnType<SessionsService['findOwnedWithProject']>>['session'];
     let project: Awaited<ReturnType<SessionsService['findOwnedWithProject']>>['project'];
     try {

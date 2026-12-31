@@ -29,6 +29,13 @@ import { ProjectSettingsService } from '../languages/registry/project-settings.s
 
 @Injectable()
 export class SessionsService {
+  /**
+   * Идущие ручные создания worktree по сессии: отправка сообщения ждёт их
+   * завершения, чтобы harness не стартовал в основном каталоге, пока ветка
+   * ещё создаётся.
+   */
+  private readonly pendingWorktreeCreations = new Map<string, Promise<unknown>>();
+
   constructor(
     @InjectRepository(Session) private readonly sessions: Repository<Session>,
     @InjectRepository(Message) private readonly messages: Repository<Message>,
@@ -100,6 +107,28 @@ export class SessionsService {
    * (в том числе вмержен или потерян), повторное создание запрещено.
    */
   async enableWorktree(
+    ownerId: string,
+    sessionId: string,
+  ): Promise<{ session: Session; worktree: SessionWorktree }> {
+    const pending = this.performEnableWorktree(ownerId, sessionId);
+    this.pendingWorktreeCreations.set(sessionId, pending);
+    try {
+      return await pending;
+    } finally {
+      if (this.pendingWorktreeCreations.get(sessionId) === pending) {
+        this.pendingWorktreeCreations.delete(sessionId);
+      }
+    }
+  }
+
+  /** Дожидается идущего ручного создания worktree сессии, если оно есть. */
+  async waitForWorktreeCreation(sessionId: string): Promise<void> {
+    const pending = this.pendingWorktreeCreations.get(sessionId);
+    if (!pending) return;
+    await pending.catch(() => undefined);
+  }
+
+  private async performEnableWorktree(
     ownerId: string,
     sessionId: string,
   ): Promise<{ session: Session; worktree: SessionWorktree }> {

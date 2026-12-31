@@ -613,6 +613,14 @@ export function SpecTaskTree({
                         isSelected ? 'text-amber-200' : 'text-amber-400/90'
                       }`}
                     />
+                    <span
+                      className={`shrink-0 rounded border px-1 text-[9px] font-semibold tabular-nums ${priorityToneClass(
+                        row.task.priority,
+                      )}`}
+                      title={`Приоритет ${row.task.priority} из 10`}
+                    >
+                      {row.task.priority}
+                    </span>
                     <span className="min-w-0 flex-1">
                       <span
                         className={`block truncate text-[11px] font-medium leading-4 ${
@@ -622,10 +630,17 @@ export function SpecTaskTree({
                         <HighlightedText text={label} query={searchQuery} />
                       </span>
                       <span className="block truncate text-[9px] leading-3 text-slate-500">
-                        Задача · приоритет {row.task.priority} · {row.task.status}
-                        {row.task.worktree ? ' · отдельная ветка' : ''}
+                        Задача · {row.task.status}
                       </span>
                     </span>
+                    {row.task.worktree && (
+                      <span
+                        title="Выполнять в отдельной ветке (worktree)"
+                        className="shrink-0 text-violet-300"
+                      >
+                        <GitBranch size={11} />
+                      </span>
+                    )}
                     {isSelected && (
                       <Check size={11} className="shrink-0 text-emerald-300" />
                     )}

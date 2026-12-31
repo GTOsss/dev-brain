@@ -113,7 +113,7 @@ export function SessionComposer({
     onTaskTokensChange?.(extractTaskRelativePaths(input));
   }, [input, onSpecTokensChange, onTaskTokensChange]);
 
-  const busy = disabled || sending;
+  const busy = disabled || sending || enablingWorktree;
   const worktreeActive = Boolean(worktree && !worktree.mergedAt && !worktree.missingAt);
   const worktreeState = worktreeActive
     ? 'active'
@@ -122,8 +122,7 @@ export function SessionComposer({
       : worktree
         ? 'missing'
         : 'off';
-  const canEnableWorktree =
-    Boolean(onEnableWorktree) && !worktree && !busy && !enablingWorktree;
+  const canEnableWorktree = Boolean(onEnableWorktree) && !worktree && !busy;
   const worktreeTitle = worktreeActive
     ? worktree?.taskId
       ? `Отдельная ветка включена задачей ${worktree.taskId} (флаг «Отдельная ветка»): ветка ${worktree?.branch} ещё не вмержена. Вмерживание — кнопкой в тулбаре.`
@@ -292,8 +291,20 @@ export function SessionComposer({
           <button
             type="submit"
             disabled={!canSend}
-            aria-label={busy ? 'Отправка…' : 'Отправить сообщение'}
-            title={busy ? 'Идёт отправка или генерация ответа' : 'Отправить (Enter)'}
+            aria-label={
+              enablingWorktree
+                ? 'Создаём отдельную ветку (worktree)…'
+                : busy
+                  ? 'Отправка…'
+                  : 'Отправить сообщение'
+            }
+            title={
+              enablingWorktree
+                ? 'Дождитесь создания отдельной ветки (worktree)'
+                : busy
+                  ? 'Идёт отправка или генерация ответа'
+                  : 'Отправить (Enter)'
+            }
             className="mb-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-blue-600 text-white shadow-md shadow-blue-900/40 transition hover:bg-blue-500 active:scale-95 disabled:cursor-default disabled:bg-slate-600 disabled:shadow-none"
           >
             {busy ? <Loader2 size={17} className="animate-spin" /> : <Send size={17} />}

@@ -22,7 +22,9 @@
 
 ### Запуск harness и потоковый ответ
 
-- `session:send { sessionId, content }`: сохраняется сообщение пользователя, создаётся запись
+- `session:send { sessionId, content }`: перед чтением сессии дожидается идущего ручного
+  создания worktree (`waitForWorktreeCreation`, чтобы не запустить прогон в основном каталоге
+  вместо создаваемой ветки, см. 8-7); сохраняется сообщение пользователя, создаётся запись
   `session_runs` (`id`, `assistantMessageId`, `opencodeSessionId`, `status`), запускается
   detached-воркер с `cwd = projectPath` (`project.path` или worktree-каталог сессии, см. 8-7),
   `PWD`/`INIT_CWD = projectPath`, моделью пресета, `safeMode` и `opencodeSessionId`.
