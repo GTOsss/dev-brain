@@ -4,6 +4,7 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
   type MutableRefObject,
+  type ReactNode,
   type RefObject,
 } from 'react';
 import {
@@ -63,17 +64,25 @@ export interface SpecTaskTreeProps {
 export function HighlightedText({ text, query }: { text: string; query: string }) {
   const needle = query.trim();
   if (!needle) return <>{text}</>;
-  const index = text.toLowerCase().indexOf(needle.toLowerCase());
+  const lowerText = text.toLowerCase();
+  const lowerNeedle = needle.toLowerCase();
+  let from = 0;
+  let index = lowerText.indexOf(lowerNeedle, from);
   if (index === -1) return <>{text}</>;
-  return (
-    <>
-      {text.slice(0, index)}
-      <span className="rounded-sm bg-blue-500/50 text-white">
+  const parts: ReactNode[] = [];
+  let partKey = 0;
+  while (index !== -1) {
+    if (index > from) parts.push(text.slice(from, index));
+    parts.push(
+      <span key={partKey++} className="rounded-sm bg-blue-500/50">
         {text.slice(index, index + needle.length)}
-      </span>
-      {text.slice(index + needle.length)}
-    </>
-  );
+      </span>,
+    );
+    from = index + needle.length;
+    index = lowerText.indexOf(lowerNeedle, from);
+  }
+  if (from < text.length) parts.push(text.slice(from));
+  return <>{parts}</>;
 }
 
 function TaskCheckbox({
@@ -297,7 +306,7 @@ export function SpecTaskTree({
                       compact ? 'text-[11px]' : 'text-[12px]'
                     }`}
                   >
-                    {label}
+                    <HighlightedText text={label} query={searchQuery} />
                   </span>
                   {isSelected && compact && (
                     <Check size={11} className="shrink-0 text-emerald-300" />

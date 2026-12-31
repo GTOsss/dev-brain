@@ -36,9 +36,10 @@ import { parseTaskFrontmatter } from '@/modules/tasks/taskMeta';
 import { sortTasks } from '@/modules/tasks/taskView';
 import {
   buildSpecTreeRows,
+  collectSpecTreeAncestorKeys,
   collectSpecTreeKeys,
   fileRowKey,
-  findSpecSearchMatches,
+  findSpecSearchRowKeys,
   type SpecTreeRow,
 } from '@/modules/tasks/specTree';
 import { SpecTaskTree } from '@/modules/tasks/components/SpecTaskTree';
@@ -67,10 +68,6 @@ interface SpeedSearchState {
   query: string;
   matchIndex: number;
 }
-
-type SpeedSearchMatch =
-  | { kind: 'file'; file: ProjectSpecFile }
-  | { kind: 'task'; task: ProjectTask };
 
 function focusComposerAtEnd() {
   const focus = () => {
@@ -151,14 +148,6 @@ export function SpecPicker({
     input.setSelectionRange(length, length);
   }, [speedSearchOpen]);
 
-  const allFileRows = useMemo(
-    () =>
-      sections.flatMap((section) =>
-        section.files.map((file) => ({ section, file })),
-      ),
-    [sections],
-  );
-
   const sortedTasks = useMemo(() => sortTasks(tasks, 'priority'), [tasks]);
   /** В режиме «Всё» завершённые задачи скрываются, в «Задачи» — остаются отдельной группой. */
   const activeTasks = useMemo(
@@ -194,79 +183,24 @@ export function SpecPicker({
     });
   }, [loading, allTreeRows, pickerView]);
 
-  const findSpeedSearchMatches = (query: string): SpeedSearchMatch[] => {
-    const { files, tasks: matchedTasks } = findSpecSearchMatches(
-      sections,
-      pickerTasks,
-      pickerView,
-      query,
-    );
-    return [
-      ...files.map(({ file }) => ({ kind: 'file' as const, file })),
-      ...matchedTasks.map((task) => ({ kind: 'task' as const, task })),
-    ];
-  };
-
-  const speedSearchMatches = useMemo(() => {
-    const query = speedSearch?.query ?? '';
-    return findSpeedSearchMatches(query);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sections, pickerTasks, pickerView, speedSearch?.query]);
-
   const searchActive = speedSearch !== null && speedSearch.query.trim().length > 0;
 
-  const visibleRows = useMemo<SpecTreeRow[]>(() => {
-    if (!searchActive) {
-      return buildSpecTreeRows({
+  const speedSearchMatchKeys = useMemo(
+    () => findSpecSearchRowKeys(allTreeRows, speedSearch?.query ?? ''),
+    [allTreeRows, speedSearch?.query],
+  );
+
+  const visibleRows = useMemo<SpecTreeRow[]>(
+    () =>
+      buildSpecTreeRows({
         sections,
         tasks: pickerTasks,
         view: pickerView,
         groupTasksByStatus: pickerView === 'tasks',
         isCollapsed: (key) => expanded[key] === false,
-      });
-    }
-    const matchedFiles = new Set<string>();
-    const matchedTaskIds = new Set<string>();
-    for (const match of speedSearchMatches) {
-      if (match.kind === 'file') matchedFiles.add(match.file.relativePath);
-      else matchedTaskIds.add(match.task.id);
-    }
-    const matchedTasks = pickerTasks.filter((task) => matchedTaskIds.has(task.id));
-    if (pickerView === 'tasks') {
-      return buildSpecTreeRows({
-        sections,
-        tasks: matchedTasks,
-        view: 'tasks',
-        groupTasksByStatus: true,
-        isCollapsed: (key) => expanded[key] === false,
-        searchActive: true,
-      });
-    }
-    if (pickerView === 'spec') {
-      return buildSpecTreeRows({
-        sections,
-        view: 'spec',
-        isCollapsed: (key) => expanded[key] === false,
-        searchActive: true,
-        fileFilter: (_section, file) => matchedFiles.has(file.relativePath),
-      });
-    }
-    return buildSpecTreeRows({
-      sections,
-      tasks: matchedTasks,
-      view: 'all',
-      isCollapsed: (key) => expanded[key] === false,
-      searchActive: true,
-      fileFilter: (_section, file) => matchedFiles.has(file.relativePath),
-    });
-  }, [
-    sections,
-    pickerTasks,
-    expanded,
-    searchActive,
-    speedSearchMatches,
-    pickerView,
-  ]);
+      }),
+    [sections, pickerTasks, expanded, pickerView],
+  );
 
   // Курсор на файле спецификации или задаче — справа показываем его Markdown-превью.
   useEffect(() => {
@@ -318,67 +252,77 @@ export function SpecPicker({
     };
   }, [projectId, previewPath, previewKind]);
 
-  const cursorKeyForMatch = (match: SpeedSearchMatch): string => {
-    if (match.kind === 'file') return fileRowKey(match.file.relativePath);
-    return (
-      allTreeRows.find((row) => row.kind === 'task' && row.task.id === match.task.id)?.key ??
-      `task:unbound:${match.task.id}`
-    );
-  };
-
-  const orderedSearchKeys = useMemo(
-    () => [
-      ...pickerTasks.map((task) =>
-        cursorKeyForMatch({ kind: 'task', task }),
-      ),
-      ...allFileRows.map(({ file }) => fileRowKey(file.relativePath)),
-    ],
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [pickerTasks, allFileRows, allTreeRows],
+  const treeRowByKey = useMemo(
+    () => new Map(allTreeRows.map((row) => [row.key, row])),
+    [allTreeRows],
+  );
+  const treeRowIndexByKey = useMemo(
+    () => new Map(allTreeRows.map((row, index) => [row.key, index])),
+    [allTreeRows],
   );
   const activeSpeedSearchIndex =
-    speedSearch && speedSearchMatches.length > 0
-      ? Math.min(Math.max(0, speedSearch.matchIndex), speedSearchMatches.length - 1)
+    speedSearch && speedSearchMatchKeys.length > 0
+      ? Math.min(Math.max(0, speedSearch.matchIndex), speedSearchMatchKeys.length - 1)
       : -1;
 
+  const revealTreeRow = (key: string) => {
+    const ancestors = collectSpecTreeAncestorKeys(allTreeRows, key);
+    if (ancestors.length === 0) return;
+    setExpanded((previous) => {
+      let changed = false;
+      const next = { ...previous };
+      for (const ancestor of ancestors) {
+        if (next[ancestor] !== true) {
+          next[ancestor] = true;
+          changed = true;
+        }
+      }
+      return changed ? next : previous;
+    });
+  };
+
+  const jumpToSearchMatch = (matchKeys: string[], matchIndex: number) => {
+    const key = matchKeys[matchIndex];
+    if (!key) return;
+    revealTreeRow(key);
+    setCursor(key);
+  };
+
   const startSpeedSearch = (initialKey: string) => {
-    const matches = findSpeedSearchMatches(initialKey);
-    const matchKeys = matches.map(cursorKeyForMatch);
+    const matchKeys = findSpecSearchRowKeys(allTreeRows, initialKey);
     let matchIndex = 0;
-    const currentIndex = cursor ? orderedSearchKeys.indexOf(cursor) : -1;
+    const currentIndex = cursor ? treeRowIndexByKey.get(cursor) ?? -1 : -1;
     if (currentIndex >= 0) {
       const currentMatch = cursor ? matchKeys.indexOf(cursor) : -1;
       if (currentMatch >= 0) {
         matchIndex = currentMatch;
       } else {
         const after = matchKeys.findIndex(
-          (key) => orderedSearchKeys.indexOf(key) > currentIndex,
+          (key) => (treeRowIndexByKey.get(key) ?? -1) > currentIndex,
         );
         matchIndex = after >= 0 ? after : 0;
       }
     }
     setSpeedSearch({ query: initialKey, matchIndex });
-    if (matchKeys[matchIndex]) setCursor(matchKeys[matchIndex]);
+    jumpToSearchMatch(matchKeys, matchIndex);
   };
 
   const updateSpeedSearchQuery = (value: string) => {
-    const matches = findSpeedSearchMatches(value);
-    const matchKeys = matches.map(cursorKeyForMatch);
+    const matchKeys = findSpecSearchRowKeys(allTreeRows, value);
     const currentMatch = cursor ? matchKeys.indexOf(cursor) : -1;
     const matchIndex = currentMatch >= 0 ? currentMatch : 0;
     setSpeedSearch({ query: value, matchIndex });
-    if (matchKeys[matchIndex]) setCursor(matchKeys[matchIndex]);
+    jumpToSearchMatch(matchKeys, matchIndex);
   };
 
   const moveSpeedSearch = (delta: number) => {
     if (!speedSearch) return;
-    const matches = findSpeedSearchMatches(speedSearch.query);
-    if (matches.length === 0) return;
-    const matchKeys = matches.map(cursorKeyForMatch);
-    const base = Math.min(Math.max(0, speedSearch.matchIndex), matches.length - 1);
-    const matchIndex = (base + delta + matches.length) % matches.length;
+    const matchKeys = findSpecSearchRowKeys(allTreeRows, speedSearch.query);
+    if (matchKeys.length === 0) return;
+    const base = Math.min(Math.max(0, speedSearch.matchIndex), matchKeys.length - 1);
+    const matchIndex = (base + delta + matchKeys.length) % matchKeys.length;
     setSpeedSearch({ ...speedSearch, matchIndex });
-    setCursor(matchKeys[matchIndex]);
+    jumpToSearchMatch(matchKeys, matchIndex);
   };
 
   const closeSpeedSearch = (refocusList = true) => {
@@ -467,7 +411,7 @@ export function SpecPicker({
     setCursor(row.key);
     const modifier = event.ctrlKey || event.metaKey;
     if (row.kind === 'unbound' || row.kind === 'task-group') {
-      if (!searchActive) toggleNode(row.key);
+      toggleNode(row.key);
       return;
     }
     if (modifier) {
@@ -475,11 +419,11 @@ export function SpecPicker({
       return;
     }
     if (row.kind === 'section') {
-      if (!searchActive) toggleNode(row.key);
+      toggleNode(row.key);
       return;
     }
     if (row.kind === 'file') {
-      if (row.hasChildren && !searchActive) toggleNode(row.key);
+      if (row.hasChildren) toggleNode(row.key);
     }
   };
   const handleListKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
@@ -517,7 +461,7 @@ export function SpecPicker({
       ) {
         const expandable = currentRow.kind !== 'file' || currentRow.hasChildren;
         if (!currentRow.expanded) {
-          if (expandable && !searchActive) toggleNode(currentRow.key);
+          if (expandable) toggleNode(currentRow.key);
           return;
         }
         const nextRow = visibleRows[currentIndex + 1];
@@ -536,7 +480,7 @@ export function SpecPicker({
         currentRow.kind === 'task-group'
       ) {
         const expandable = currentRow.kind !== 'file' || currentRow.hasChildren;
-        if (currentRow.expanded && expandable && !searchActive) {
+        if (currentRow.expanded && expandable) {
           toggleNode(currentRow.key);
           return;
         }
@@ -553,7 +497,7 @@ export function SpecPicker({
       event.preventDefault();
       event.stopPropagation();
       if (currentRow.kind === 'unbound' || currentRow.kind === 'task-group') {
-        if (!searchActive) toggleNode(currentRow.key);
+        toggleNode(currentRow.key);
         return;
       }
       // WebStorm-логика множественного выбора: Space отмечает/снимает фокусный
@@ -567,7 +511,7 @@ export function SpecPicker({
       event.preventDefault();
       event.stopPropagation();
       if (currentRow.kind === 'unbound' || currentRow.kind === 'task-group') {
-        if (!searchActive) toggleNode(currentRow.key);
+        toggleNode(currentRow.key);
         return;
       }
       // Enter на файле/разделе/задаче подставляет путь в композер (одиночный
@@ -601,11 +545,9 @@ export function SpecPicker({
     if (event.key === ' ' || event.key === 'Enter') {
       event.preventDefault();
       const index = activeSpeedSearchIndex >= 0 ? activeSpeedSearchIndex : 0;
-      const match = speedSearchMatches[index];
-      if (match) {
-        if (match.kind === 'file') chooseFile(match.file);
-        else chooseTask(match.task);
-      }
+      const key = speedSearchMatchKeys[index];
+      const row = key ? treeRowByKey.get(key) : undefined;
+      if (row && (row.kind === 'file' || row.kind === 'task')) insertRow(row);
       return;
     }
     if (event.key === 'Escape') {
@@ -721,13 +663,11 @@ export function SpecPicker({
             loading={loading}
             error={error}
             emptyMessage={
-              searchActive
-                ? 'Ничего не найдено'
-                : pickerView === 'tasks'
-                  ? 'Задач пока нет'
-                  : sections.length === 0
-                    ? 'В проекте нет папки spec со спецификацией.'
-                    : 'Спецификация пуста'
+              pickerView === 'tasks'
+                ? 'Задач пока нет'
+                : sections.length === 0
+                  ? 'В проекте нет папки spec со спецификацией.'
+                  : 'Спецификация пуста'
             }
           />
 
@@ -753,8 +693,8 @@ export function SpecPicker({
               />
               <span className="shrink-0 text-[9px] tabular-nums text-slate-500">
                 {speedSearch.query.trim()
-                  ? speedSearchMatches.length > 0
-                    ? `${activeSpeedSearchIndex + 1}/${speedSearchMatches.length}`
+                  ? speedSearchMatchKeys.length > 0
+                    ? `${activeSpeedSearchIndex + 1}/${speedSearchMatchKeys.length}`
                     : 'нет'
                   : ''}
               </span>

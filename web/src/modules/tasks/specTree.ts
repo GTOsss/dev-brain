@@ -162,7 +162,7 @@ export interface SpecSearchMatches {
   tasks: ProjectTask[];
 }
 
-/** Совпадения Speed Search с учётом текущего режима «Всё / Спека / Задачи». */
+/** Совпадения Speed Search по метаданным с учётом режима «Всё / Спека / Задачи». */
 export function findSpecSearchMatches(
   sections: ProjectSpecSection[],
   tasks: ProjectTask[],
@@ -192,20 +192,58 @@ export function findSpecSearchMatches(
   return { files, tasks: matchedTasks };
 }
 
+/** Подходит ли видимая строка дерева/списка под запрос Speed Search. */
+export function specTreeRowMatchesSearch(row: SpecTreeRow, query: string): boolean {
+  const needle = query.trim().toLowerCase();
+  if (!needle) return false;
+  if (row.kind === 'file') {
+    return specFileSearchHaystack(row.section, row.file).includes(needle);
+  }
+  if (row.kind === 'task') {
+    return taskSearchHaystack(row.task).includes(needle);
+  }
+  return false;
+}
+
+/**
+ * Ключи совпавших строк в порядке дерева/списка. Повторяющиеся строки одной
+ * задачи в дереве `all` дают отдельные совпадения.
+ */
+export function findSpecSearchRowKeys(rows: SpecTreeRow[], query: string): string[] {
+  if (!query.trim()) return [];
+  return rows
+    .filter((row) => specTreeRowMatchesSearch(row, query))
+    .map((row) => row.key);
+}
+
+/** Ключи родительских узлов строки (от ближайшего родителя вверх). */
+export function collectSpecTreeAncestorKeys(
+  rows: SpecTreeRow[],
+  key: string,
+): string[] {
+  const parentByKey = new Map(rows.map((row) => [row.key, row.parentKey]));
+  const ancestors: string[] = [];
+  let parentKey = parentByKey.get(key) ?? '';
+  const seen = new Set<string>();
+  while (parentKey && !seen.has(parentKey)) {
+    seen.add(parentKey);
+    ancestors.push(parentKey);
+    parentKey = parentByKey.get(parentKey) ?? '';
+  }
+  return ancestors;
+}
+
 export interface BuildSpecTreeRowsOptions {
   sections: ProjectSpecSection[];
-  /** Задачи для отображения (уже отфильтрованные по статусу/поиску). */
+  /** Задачи для отображения (уже отфильтрованные по статусу). */
   tasks?: ProjectTask[];
   view: SpecViewMode;
   /** `true`, если узел свёрнут; по умолчанию все узлы раскрыты. */
   isCollapsed?: (key: string) => boolean;
-  searchActive?: boolean;
   /** Сортировка плоского списка задач в режиме `tasks`. */
   sort?: TaskSort;
   /** В режиме `tasks` группировать задачи в «Активные» и «Выполненные». */
   groupTasksByStatus?: boolean;
-  /** Дополнительный фильтр файлов спецификации (например, Speed Search). */
-  fileFilter?: (section: ProjectSpecSection, file: ProjectSpecFile) => boolean;
 }
 
 /**
@@ -220,10 +258,8 @@ export function buildSpecTreeRows(options: BuildSpecTreeRowsOptions): SpecTreeRo
     tasks = [],
     view,
     isCollapsed = () => false,
-    searchActive = false,
     sort = 'priority',
     groupTasksByStatus = false,
-    fileFilter,
   } = options;
 
   if (view === 'tasks') {
@@ -257,7 +293,7 @@ export function buildSpecTreeRows(options: BuildSpecTreeRowsOptions): SpecTreeRo
     for (const item of groups) {
       if (item.list.length === 0) continue;
       const key = taskGroupRowKey(item.group);
-      const expanded = searchActive || !isCollapsed(key);
+      const expanded = !isCollapsed(key);
       rows.push({
         kind: 'task-group',
         key,
@@ -285,22 +321,18 @@ export function buildSpecTreeRows(options: BuildSpecTreeRowsOptions): SpecTreeRo
 
   if (view === 'spec') {
     for (const section of sections) {
-      const files = section.files.filter(
-        (file) => !fileFilter || fileFilter(section, file),
-      );
-      if (searchActive && files.length === 0) continue;
       const sKey = sectionRowKey(section.name);
-      const sExpanded = searchActive || !isCollapsed(sKey);
+      const sExpanded = !isCollapsed(sKey);
       rows.push({
         kind: 'section',
         key: sKey,
         section,
         expanded: sExpanded,
-        count: files.length,
+        count: section.files.length,
         parentKey: '',
       });
       if (!sExpanded) continue;
-      for (const file of files) {
+      for (const file of section.files) {
         rows.push({
           kind: 'file',
           key: fileRowKey(file.relativePath),
@@ -323,8 +355,7 @@ export function buildSpecTreeRows(options: BuildSpecTreeRowsOptions): SpecTreeRo
     const fileEntries: Array<{ file: ProjectSpecFile; list: ProjectTask[] }> = [];
     for (const file of section.files) {
       const list = fileTasks.get(file.relativePath) ?? [];
-      const matchesFilter = !fileFilter || fileFilter(section, file);
-      if (matchesFilter || list.length > 0) fileEntries.push({ file, list });
+      fileEntries.push({ file, list });
     }
 
     const subtreeIds = new Set<string>();
@@ -332,10 +363,9 @@ export function buildSpecTreeRows(options: BuildSpecTreeRowsOptions): SpecTreeRo
     for (const entry of fileEntries) {
       for (const task of entry.list) subtreeIds.add(task.id);
     }
-    if (searchActive && subtreeIds.size === 0 && fileEntries.length === 0) continue;
 
     const sKey = sectionRowKey(section.name);
-    const sExpanded = searchActive || !isCollapsed(sKey);
+    const sExpanded = !isCollapsed(sKey);
     rows.push({
       kind: 'section',
       key: sKey,
@@ -359,7 +389,7 @@ export function buildSpecTreeRows(options: BuildSpecTreeRowsOptions): SpecTreeRo
     for (const { file, list } of fileEntries) {
       const fKey = fileRowKey(file.relativePath);
       const hasChildren = list.length > 0;
-      const fExpanded = hasChildren && (searchActive || !isCollapsed(fKey));
+      const fExpanded = hasChildren && !isCollapsed(fKey);
       rows.push({
         kind: 'file',
         key: fKey,
@@ -385,7 +415,7 @@ export function buildSpecTreeRows(options: BuildSpecTreeRowsOptions): SpecTreeRo
   }
 
   if (unboundTasks.length > 0) {
-    const expanded = searchActive || !isCollapsed(UNBOUND_KEY);
+    const expanded = !isCollapsed(UNBOUND_KEY);
     rows.push({
       kind: 'unbound',
       key: UNBOUND_KEY,
