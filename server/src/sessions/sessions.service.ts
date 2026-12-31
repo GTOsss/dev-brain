@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException, OnModuleInit } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import * as path from 'path';
 import { In, Repository } from 'typeorm';
@@ -19,7 +19,23 @@ import type {
 import { sanitizeForStorage, stripNullChars } from '../common/sanitize';
 import { buildSessionOrigin, type SessionOrigin } from './session-origin';
 import { WorktreesService } from '../worktrees/worktrees.service';
-import type { SessionWorktree, WorktreeMergeResult } from '../worktrees/worktree.types';
+import { WorktreeMergeJobsService } from '../worktrees/worktree-merge-jobs.service';
+import {
+  MergeJobError,
+  isTerminalStage,
+} from '../worktrees/worktree-merge.engine';
+import {
+  WorktreeMergeException,
+  buildMergeErrorBody,
+  mergeErrorException,
+} from '../worktrees/worktree-merge.exception';
+import type {
+  SessionWorktree,
+  WorktreeMergeErrorBody,
+  WorktreeMergeJob,
+  WorktreeMergeResult,
+  WorktreeMergeStatus,
+} from '../worktrees/worktree.types';
 import {
   buildWorktreeCommitMessageVars,
   renderWorktreeCommitMessage,
@@ -28,7 +44,7 @@ import {
 import { ProjectSettingsService } from '../languages/registry/project-settings.service';
 
 @Injectable()
-export class SessionsService {
+export class SessionsService implements OnModuleInit {
   /**
    * Идущие ручные создания worktree по сессии: отправка сообщения ждёт их
    * завершения, чтобы harness не стартовал в основном каталоге, пока ветка
@@ -44,8 +60,13 @@ export class SessionsService {
     @InjectRepository(User) private readonly users: Repository<User>,
     private readonly harnessPresets: HarnessPresetsService,
     private readonly worktrees: WorktreesService,
+    private readonly mergeJobs: WorktreeMergeJobsService,
     private readonly projectSettings: ProjectSettingsService,
   ) {}
+
+  async onModuleInit(): Promise<void> {
+    await this.recoverAllWorktreeMerges().catch(() => undefined);
+  }
 
   async findAll(ownerId: string, projectId?: string) {
     const sessions = await this.sessions.find({
@@ -164,43 +185,187 @@ export class SessionsService {
   }
 
   /**
-   * Вмерживает сессионную ветку worktree в основную ветку и помечает сессию.
-   * Идемпотентно: для уже вмерженной ветки возвращает успешный результат без
-   * повторного мержа. Сначала фиксирует факт мержа в БД, затем best-effort
-   * удаляет worktree и ветку.
+   * Вмерживает сессионную ветку worktree в основную ветку через detached
+   * worker и помечает сессию. Идемпотентно: для уже вмерженной ветки
+   * возвращает успешный результат без повторного мержа; повторный запрос во
+   * время активного job'а той же сессии присоединяется к нему (single-flight).
    */
+  private async findOwnedForMerge(ownerId: string, sessionId: string): Promise<Session> {
+    try {
+      return await this.findOwned(ownerId, sessionId);
+    } catch (error) {
+      if (error instanceof NotFoundException) {
+        throw mergeErrorException({
+          code: 'NOT_FOUND',
+          message: 'Сессия не найдена',
+          stage: 'prepared',
+          recoverable: false,
+        });
+      }
+      throw error;
+    }
+  }
+
   async mergeWorktree(
     ownerId: string,
     sessionId: string,
   ): Promise<{ session: Session; merge: WorktreeMergeResult }> {
-    const session = await this.findOwned(ownerId, sessionId);
+    const session = await this.findOwnedForMerge(ownerId, sessionId);
     const worktree = session.worktree;
     if (!worktree) {
-      throw new BadRequestException('У сессии нет отдельной ветки (worktree)');
+      throw new WorktreeMergeException(
+        buildMergeErrorBody({
+          code: 'NOT_FOUND',
+          message: 'У сессии нет отдельной ветки (worktree)',
+          stage: 'prepared',
+        }),
+        400,
+      );
     }
     if (worktree.mergedAt) {
       return {
         session,
-        merge: {
-          merged: true,
-          branch: worktree.branch,
-          commitHash: null,
-          committedChanges: false,
-          alreadyMerged: true,
-        },
+        merge: this.alreadyMergedResult(worktree.branch),
       };
     }
     const activeRun = await this.findActiveRunBySession(sessionId);
     if (activeRun) {
-      throw new BadRequestException(
-        'Сессия ещё выполняется — дождитесь завершения или остановите генерацию',
-      );
+      throw mergeErrorException({
+        code: 'ACTIVE_RUN',
+        message: 'Сессия ещё выполняется — дождитесь завершения или остановите генерацию',
+        stage: 'prepared',
+        recoverable: true,
+      });
     }
     const project = await this.projects.findOne({
       where: { id: session.projectId, ownerId },
     });
-    if (!project) throw new NotFoundException('Проект сессии не найден');
+    if (!project) {
+      throw mergeErrorException({
+        code: 'NOT_FOUND',
+        message: 'Проект сессии не найден',
+        stage: 'prepared',
+        recoverable: false,
+      });
+    }
 
+    // Дозавершаем/подчищаем прерванные job'ы проекта (в т.ч. после рестарта API),
+    // не дожидаясь чужих живых worker'ов.
+    const recovered = await this.mergeJobs.recoverProjectJobs(project.path, {
+      waitAlive: false,
+    });
+    await this.applyRecoveredMergeJobs(project.path, recovered);
+
+    const freshSession = await this.sessions.findOne({
+      where: { id: sessionId, ownerId },
+    });
+    if (!freshSession) throw new NotFoundException('Сессия не найдена');
+    if (freshSession.worktree?.mergedAt) {
+      return {
+        session: freshSession,
+        merge: this.alreadyMergedResult(freshSession.worktree.branch),
+      };
+    }
+
+    let job = await this.mergeJobs.getActiveJob(project.path);
+    if (job) {
+      if (job.sessionId !== sessionId) {
+        throw this.mergeInProgressError(job.jobId, job.sessionId, job.branch, job.stage);
+      }
+    } else {
+      const commitMessage = await this.buildCommitMessage(project, freshSession, worktree);
+      try {
+        job = await this.mergeJobs.startJob({
+          sessionId,
+          projectPath: project.path,
+          worktree,
+          commitMessage,
+        });
+      } catch (error) {
+        if (error instanceof MergeJobError && error.code === 'MERGE_IN_PROGRESS') {
+          const details = (error.details ?? {}) as {
+            jobId?: string;
+            sessionId?: string;
+            branch?: string;
+          };
+          if (details.sessionId === sessionId && details.jobId) {
+            // Конкурентный запрос той же сессии только что создал job —
+            // присоединяемся к нему, а не запускаем второй git.
+            const existing =
+              (await this.mergeJobs.readJob(project.path, details.jobId)) ??
+              (await this.mergeJobs.waitForJobFile(project.path, details.jobId, 3000));
+            if (existing) {
+              job = existing;
+            } else {
+              throw this.mergeInProgressError(
+                details.jobId,
+                details.sessionId,
+                details.branch ?? null,
+              );
+            }
+          } else {
+            throw this.mergeInProgressError(
+              details.jobId ?? error.jobId ?? null,
+              details.sessionId ?? null,
+              details.branch ?? null,
+              error.stage,
+            );
+          }
+        } else if (error instanceof MergeJobError) {
+          throw mergeErrorException(
+            {
+              code: error.code,
+              message: error.message,
+              details: error.details,
+              stage: error.stage,
+              recoverable: error.recoverable,
+            },
+            error.jobId,
+          );
+        } else {
+          throw error;
+        }
+      }
+    }
+
+    const finished = await this.mergeJobs.waitForJob(project.path, job.jobId);
+    return this.finalizeMergeJob(project.path, sessionId, finished);
+  }
+
+  private alreadyMergedResult(branch: string, jobId?: string | null): WorktreeMergeResult {
+    return {
+      merged: true,
+      branch,
+      commitHash: null,
+      committedChanges: false,
+      alreadyMerged: true,
+      ...(jobId ? { jobId } : {}),
+    };
+  }
+
+  private mergeInProgressError(
+    jobId: string | null,
+    holderSessionId: string | null,
+    branch: string | null,
+    stage?: string,
+  ): WorktreeMergeException {
+    return mergeErrorException(
+      {
+        code: 'MERGE_IN_PROGRESS',
+        message: `В проекте уже выполняется вмерживание ветки ${branch ?? 'worktree'} (job ${jobId ?? 'unknown'}). Дождитесь его завершения`,
+        details: { jobId, sessionId: holderSessionId, branch },
+        stage: stage ?? 'prepared',
+        recoverable: true,
+      },
+      jobId,
+    );
+  }
+
+  private async buildCommitMessage(
+    project: Project,
+    session: Session,
+    worktree: SessionWorktree,
+  ): Promise<string> {
     let template = WORKTREE_COMMIT_MESSAGE_TEMPLATE;
     try {
       const settings = await this.projectSettings.getEffective(project.path);
@@ -209,24 +374,163 @@ export class SessionsService {
     } catch {
       // Ошибка чтения настроек не должна блокировать мерж — используем дефолтный шаблон.
     }
-    const commitMessage = renderWorktreeCommitMessage(
+    return renderWorktreeCommitMessage(
       template,
       buildWorktreeCommitMessageVars(worktree, session, project.name),
     );
-    const merge = await this.worktrees.merge({
-      projectPath: project.path,
-      worktree,
-      commitMessage,
+  }
+
+  private async recoverAllWorktreeMerges(): Promise<void> {
+    let projects: Project[];
+    try {
+      projects = await this.projects.find();
+    } catch {
+      return;
+    }
+    for (const project of projects) {
+      await this.recoverProjectMerges(project.path).catch(() => undefined);
+    }
+  }
+
+  private async recoverProjectMerges(projectPath: string): Promise<Session[]> {
+    const recovered = await this.mergeJobs.recoverProjectJobs(projectPath, {
+      waitAlive: true,
     });
-    session.worktree = {
-      ...worktree,
-      path: null,
-      mergedAt: new Date().toISOString(),
-      missingAt: null,
+    return this.applyRecoveredMergeJobs(projectPath, recovered);
+  }
+
+  /**
+   * Применяет к БД результат восстановленных/завершённых job'ов: фиксирует
+   * `mergedAt` до очистки worktree/ветки и делает best-effort cleanup.
+   */
+  private async applyRecoveredMergeJobs(
+    projectPath: string,
+    jobs: WorktreeMergeJob[],
+  ): Promise<Session[]> {
+    const changed: Session[] = [];
+    for (const job of jobs) {
+      if (!job.result?.merged) continue;
+      const session = await this.sessions
+        .findOne({ where: { id: job.sessionId } })
+        .catch(() => null);
+      if (!session?.worktree || session.worktree.mergedAt) continue;
+      const original = session.worktree;
+      const next: SessionWorktree = {
+        ...original,
+        path: null,
+        mergedAt: new Date().toISOString(),
+        missingAt: null,
+      };
+      try {
+        await this.sessions.update({ id: session.id }, { worktree: next });
+        session.worktree = next;
+        changed.push(session);
+        await this.worktrees.cleanup(projectPath, original).catch(() => undefined);
+      } catch {
+        // Не ломаем список сессий/старт приложения из-за сбоя БД.
+      }
+    }
+    return changed;
+  }
+
+  private async finalizeMergeJob(
+    projectPath: string,
+    sessionId: string,
+    job: WorktreeMergeJob,
+  ): Promise<{ session: Session; merge: WorktreeMergeResult }> {
+    const session = await this.sessions.findOne({ where: { id: sessionId } });
+    if (!session) throw new NotFoundException('Сессия не найдена');
+
+    if (job.result?.merged && session.worktree && !session.worktree.mergedAt) {
+      const original = session.worktree;
+      const next: SessionWorktree = {
+        ...original,
+        path: null,
+        mergedAt: new Date().toISOString(),
+        missingAt: null,
+      };
+      await this.sessions.update({ id: sessionId }, { worktree: next });
+      session.worktree = next;
+      await this.worktrees.cleanup(projectPath, original).catch(() => undefined);
+    }
+
+    const errorBody = job.error;
+    if (job.stage === 'failed' || errorBody) {
+      const body: WorktreeMergeErrorBody = errorBody ?? {
+        code: 'GIT_ERROR',
+        message: `Не удалось вмержить ветку ${job.branch}`,
+        stage: job.stage,
+        recoverable: true,
+        jobId: job.jobId,
+      };
+      throw new WorktreeMergeException(
+        buildMergeErrorBody({ ...body, jobId: body.jobId ?? job.jobId }, job.jobId),
+      );
+    }
+    if (!job.result) {
+      throw mergeErrorException(
+        {
+          code: 'GIT_ERROR',
+          message: `Не удалось вмержить ветку ${job.branch}: операция не завершена`,
+          stage: job.stage,
+          recoverable: true,
+        },
+        job.jobId,
+      );
+    }
+    return {
+      session,
+      merge: { ...job.result, jobId: job.jobId },
     };
-    const saved = await this.sessions.save(session);
-    await this.worktrees.cleanup(project.path, worktree).catch(() => undefined);
-    return { session: saved, merge };
+  }
+
+  /**
+   * Статус текущего/последнего merge-job'а сессии (для UI и CLI).
+   */
+  async mergeStatus(ownerId: string, sessionId: string): Promise<WorktreeMergeStatus> {
+    const session = await this.findOwnedForMerge(ownerId, sessionId);
+    const project = await this.projects
+      .findOne({ where: { id: session.projectId, ownerId } })
+      .catch(() => null);
+    let job: WorktreeMergeJob | null = null;
+    if (project) {
+      const recovered = await this.mergeJobs
+        .recoverProjectJobs(project.path, { waitAlive: false })
+        .catch(() => []);
+      await this.applyRecoveredMergeJobs(project.path, recovered).catch(() => undefined);
+      job = await this.mergeJobs
+        .getLatestJobForSession(project.path, sessionId)
+        .catch(() => null);
+    }
+    if (!job) {
+      return {
+        jobId: null,
+        sessionId,
+        status: 'idle',
+        active: false,
+        stage: null,
+        branch: session.worktree?.branch ?? null,
+        result: null,
+        error: null,
+        recoverable: false,
+        createdAt: null,
+        updatedAt: null,
+      };
+    }
+    const active = !isTerminalStage(job.stage);
+    return {
+      jobId: job.jobId,
+      sessionId,
+      status: active ? 'pending' : job.stage === 'done' ? 'done' : 'failed',
+      active,
+      stage: job.stage,
+      branch: job.branch,
+      result: job.result,
+      error: job.error,
+      recoverable: job.error?.recoverable ?? false,
+      createdAt: job.createdAt,
+      updatedAt: job.updatedAt,
+    };
   }
 
   /**
@@ -240,9 +544,16 @@ export class SessionsService {
   ): Promise<{ session: Session; merge: WorktreeMergeResult }> {
     const sessionId = input.sessionId?.trim();
     if (sessionId) {
-      const session = await this.findOwned(ownerId, sessionId);
+      const session = await this.findOwnedForMerge(ownerId, sessionId);
       if (!session.worktree) {
-        throw new BadRequestException('У сессии нет отдельной ветки (worktree)');
+        throw new WorktreeMergeException(
+          buildMergeErrorBody({
+            code: 'NOT_FOUND',
+            message: 'У сессии нет отдельной ветки (worktree)',
+            stage: 'prepared',
+          }),
+          400,
+        );
       }
       return this.mergeWorktree(ownerId, session.id);
     }
@@ -250,8 +561,13 @@ export class SessionsService {
     const branch = input.branch?.trim();
     const cwd = input.cwd?.trim();
     if (!branch && !cwd) {
-      throw new BadRequestException(
-        'Укажите сессию, ветку worktree или рабочий каталог worktree',
+      throw new WorktreeMergeException(
+        buildMergeErrorBody({
+          code: 'NOT_FOUND',
+          message: 'Укажите сессию, ветку worktree или рабочий каталог worktree',
+          stage: 'prepared',
+        }),
+        400,
       );
     }
 
@@ -261,7 +577,14 @@ export class SessionsService {
     if (branch) {
       const matches = sessions.filter((session) => session.worktree?.branch === branch);
       if (matches.length === 0) {
-        throw new BadRequestException(`Сессия с веткой worktree не найдена: ${branch}`);
+        throw new WorktreeMergeException(
+          buildMergeErrorBody({
+            code: 'NOT_FOUND',
+            message: `Сессия с веткой worktree не найдена: ${branch}`,
+            stage: 'prepared',
+          }),
+          400,
+        );
       }
       match = matches.find((session) => !session.worktree?.mergedAt) ?? matches[0];
     } else if (cwd) {
@@ -276,8 +599,13 @@ export class SessionsService {
         );
       });
       if (candidates.length === 0) {
-        throw new BadRequestException(
-          'Текущий каталог не является worktree-каталогом активной сессии',
+        throw new WorktreeMergeException(
+          buildMergeErrorBody({
+            code: 'NOT_FOUND',
+            message: 'Текущий каталог не является worktree-каталогом активной сессии',
+            stage: 'prepared',
+          }),
+          400,
         );
       }
       candidates.sort(
@@ -289,36 +617,71 @@ export class SessionsService {
     }
 
     if (!match) {
-      throw new BadRequestException('Worktree-сессия не найдена');
+      throw new WorktreeMergeException(
+        buildMergeErrorBody({
+          code: 'NOT_FOUND',
+          message: 'Worktree-сессия не найдена',
+          stage: 'prepared',
+        }),
+        400,
+      );
     }
     return this.mergeWorktree(ownerId, match.id);
   }
 
   /**
    * Сверяет активные worktree из списка сессий с реальным состоянием git:
-   * помечает вмержённые (ветка уже в основной) и потерянные (ветки нет).
-   * Возвращает изменённые сессии, чтобы контроллер разослал `session:updated`.
+   * дозавершает прерванные merge-job'ы, помечает вмержённые (ветка уже в
+   * основной) и потерянные (ветки нет). Возвращает изменённые сессии, чтобы
+   * контроллер разослал `session:updated`.
    */
   async reconcileWorktrees(sessions: Session[]): Promise<Session[]> {
+    const changedById = new Map<string, Session>();
+    const projectPaths = new Map<string, string | null>();
+    const resolveProjectPath = async (projectId: string): Promise<string | null> => {
+      if (projectPaths.has(projectId)) return projectPaths.get(projectId) ?? null;
+      const project = await this.projects
+        .findOne({ where: { id: projectId } })
+        .catch(() => null);
+      const projectPath = project?.path ?? null;
+      projectPaths.set(projectId, projectPath);
+      return projectPath;
+    };
+
+    // Сначала восстанавливаем незавершённые job'ы и применяем их результат к БД.
+    for (const session of sessions) {
+      if (!session.worktree || session.worktree.mergedAt || session.worktree.missingAt) {
+        continue;
+      }
+      const projectPath = await resolveProjectPath(session.projectId);
+      if (!projectPath) continue;
+      try {
+        const recovered = await this.mergeJobs.recoverProjectJobs(projectPath, {
+          waitAlive: true,
+        });
+        const applied = await this.applyRecoveredMergeJobs(projectPath, recovered);
+        for (const changedSession of applied) {
+          const target = sessions.find((item) => item.id === changedSession.id);
+          if (target) {
+            target.worktree = changedSession.worktree;
+            changedById.set(target.id, target);
+          } else {
+            changedById.set(changedSession.id, changedSession);
+          }
+        }
+      } catch {
+        // Сверка не должна ломать список сессий.
+      }
+    }
+
     const active = sessions.filter(
       (session) =>
         session.worktree && !session.worktree.mergedAt && !session.worktree.missingAt,
     );
-    if (active.length === 0) return [];
-
-    const projectPaths = new Map<string, string | null>();
-    const changed: Session[] = [];
     for (const session of active) {
       const worktree = session.worktree;
       if (!worktree) continue;
-      let projectPath = projectPaths.get(session.projectId);
-      if (projectPath === undefined) {
-        const project = await this.projects
-          .findOne({ where: { id: session.projectId } })
-          .catch(() => null);
-        projectPath = project?.path ?? null;
-        projectPaths.set(session.projectId, projectPath);
-      }
+      const projectPath = await resolveProjectPath(session.projectId);
       if (!projectPath) continue;
 
       let inspection;
@@ -352,7 +715,7 @@ export class SessionsService {
       try {
         await this.sessions.update({ id: session.id }, { worktree: next });
         session.worktree = next;
-        changed.push(session);
+        changedById.set(session.id, session);
         if (next.mergedAt) {
           await this.worktrees.cleanup(projectPath, worktree).catch(() => undefined);
         }
@@ -360,7 +723,7 @@ export class SessionsService {
         // Сверка не должна ломать список сессий — оставляем запись как была.
       }
     }
-    return changed;
+    return [...changedById.values()];
   }
 
   async findOwned(ownerId: string, id: string) {

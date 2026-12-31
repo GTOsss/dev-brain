@@ -7,11 +7,14 @@ import { HarnessPresetsService } from '../harness/harness-presets.service';
 import { cleanSessionTitle, resolveManualWorktreeTaskTitle } from '../sessions/session-title';
 import { normalizeTaskScope, normalizeTaskType } from '../tasks/task-frontmatter';
 import { safeBranchPart, slugifyWorktreePart } from './worktree-names';
+import { appendWorktreeMergeLog, executeMergeJob } from './worktree-merge.engine';
+import { WorktreeMergeException } from './worktree-merge.exception';
 import type {
   SessionWorktree,
   WorktreeCreateInput,
   WorktreeInspection,
   WorktreeMergeInput,
+  WorktreeMergeJob,
   WorktreeMergeResult,
 } from './worktree.types';
 
@@ -464,160 +467,43 @@ export class WorktreesService {
    */
   async merge(input: WorktreeMergeInput): Promise<WorktreeMergeResult> {
     const worktree = input.worktree;
-    const projectPath = path.resolve(input.projectPath);
-    const branch = worktree.branch;
-    const branchRef = `refs/heads/${branch}`;
-
-    if (!(await this.refExists(branchRef, projectPath))) {
-      throw new BadRequestException(`Ветка worktree не найдена: ${branch}`);
-    }
-
-    let worktreeRoot: string | null = null;
-    if (worktree.path) {
-      try {
-        worktreeRoot = (
-          await execGit(['rev-parse', '--show-toplevel'], worktree.path)
-        ).trim();
-      } catch {
-        worktreeRoot = null;
-      }
-    }
-
-    let committedChanges = false;
-    if (worktreeRoot) {
-      const statusOutput = await execGit(['status', '--porcelain'], worktreeRoot);
-      if (statusOutput.trim()) {
-        try {
-          await execGit(['add', '-A'], worktreeRoot);
-          await execGit(['commit', '-m', input.commitMessage], worktreeRoot, MERGE_TIMEOUT_MS);
-          committedChanges = true;
-        } catch (error) {
-          throw new BadRequestException(
-            `Не удалось закоммитить изменения worktree: ${describeGitError(error)}`,
-          );
-        }
-      }
-    }
-
-    let compareRef = 'HEAD';
-    if (worktree.baseBranch) {
-      compareRef = `refs/heads/${worktree.baseBranch}`;
-      if (!(await this.refExists(compareRef, projectPath))) {
-        throw new BadRequestException(
-          `Основная ветка «${worktree.baseBranch}» не найдена в репозитории`,
-        );
-      }
-    }
-
-    const pending = await this.countCommitsNotIn(branchRef, compareRef, projectPath).catch(
-      () => 1,
-    );
-    let commitHash: string | null = null;
-    if (pending === 0) {
-      commitHash = await this.revParse(compareRef, projectPath);
-      return {
-        merged: true,
-        branch,
-        commitHash,
-        committedChanges,
-        alreadyMerged: true,
-      };
-    }
-
-    if (worktree.baseBranch) {
-      let currentBranch: string;
-      try {
-        currentBranch = (
-          await execGit(['symbolic-ref', '--quiet', '--short', 'HEAD'], projectPath)
-        ).trim();
-      } catch {
-        throw new BadRequestException(
-          'Основной проект находится в detached HEAD — переключитесь на основную ветку',
-        );
-      }
-      if (currentBranch !== worktree.baseBranch) {
-        throw new BadRequestException(
-          `В основной папке открыта ветка «${currentBranch}», а worktree создан от «${worktree.baseBranch}». Переключитесь на «${worktree.baseBranch}» и повторите вмерживание`,
-        );
-      }
-    }
-
-    const repoRoot = await this.resolveRepoRoot(projectPath);
-    let userPaths: string[] = [];
-    try {
-      userPaths = await this.listWorkingTreePaths(repoRoot);
-    } catch (error) {
-      throw new BadRequestException(
-        `Не удалось проверить состояние основной папки: ${describeGitError(error)}`,
-      );
-    }
-
-    let stash: UserStashInfo | null = null;
-    if (userPaths.length > 0) {
-      const branchPaths = await this.listBranchChangedPaths(repoRoot, branchRef);
-      const overlapping = userPaths.filter((filePath) => branchPaths.has(filePath));
-      if (overlapping.length > 0) {
-        throw new BadRequestException(
-          `Не удалось вмержить ветку ${branch}: незакоммиченные изменения в основной папке пересекаются с изменениями ветки (${formatPathList(overlapping)}). Закоммитьте, уберите или переименуйте эти изменения и повторите вмерживание`,
-        );
-      }
-      stash = await this.stashUserChanges(repoRoot, branch);
-    }
-
-    const restoreStashAfterMerge = async (): Promise<void> => {
-      const mergedStash = stash;
-      if (!mergedStash) return;
-      const restored = await this.popUserStash(repoRoot, mergedStash);
-      if (!restored.ok) {
-        throw new BadRequestException(
-          `Ветка ${branch} вмержена${commitHash ? ` (коммит ${commitHash})` : ''}, но не удалось вернуть незакоммиченные изменения основной папки: ${restored.error}. Изменения сохранены в git stash (${mergedStash.message}) — разрешите конфликт и выполните git stash pop`,
-        );
-      }
+    const now = new Date().toISOString();
+    const job: WorktreeMergeJob = {
+      jobId: `direct-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+      sessionId: '',
+      projectPath: path.resolve(input.projectPath),
+      branch: worktree.branch,
+      baseBranch: worktree.baseBranch ?? null,
+      commitMessage: input.commitMessage,
+      worktreePath: worktree.path ?? null,
+      expectedHead: null,
+      newCommit: null,
+      stashRef: null,
+      stashMessage: null,
+      committedChanges: false,
+      fallback: null,
+      stage: 'prepared',
+      createdAt: now,
+      updatedAt: now,
+      workerPid: null,
+      steps: [],
+      result: null,
+      error: null,
     };
-
-    try {
-      commitHash = await this.revParse('HEAD', projectPath);
-      await execGit(
-        ['-c', 'core.editor=true', 'merge', '--squash', branch],
-        projectPath,
-        MERGE_TIMEOUT_MS,
-      );
-      const hasStagedChanges = await execGit(
-        ['diff', '--cached', '--quiet'],
-        projectPath,
-      )
-        .then(() => false)
-        .catch(() => true);
-      if (!hasStagedChanges) {
-        await this.clearSquashMessage(projectPath);
-        await restoreStashAfterMerge();
-        return { merged: true, branch, commitHash, committedChanges, alreadyMerged: true };
-      }
-      await execGit(['commit', '-m', input.commitMessage], projectPath, MERGE_TIMEOUT_MS);
-      await this.clearSquashMessage(projectPath);
-      commitHash = (await this.revParse('HEAD', projectPath)) ?? commitHash;
-    } catch (error) {
-      if (error instanceof BadRequestException) throw error;
-      // Правки пользователя (если были) убраны в stash, поэтому безопасно
-      // вернуть основную папку к HEAD и убрать следы незавершённого squash.
-      await execGit(['reset', '--hard', 'HEAD'], repoRoot).catch(() => undefined);
-      await this.clearSquashMessage(projectPath);
-      let restoreNote = '';
-      const failedStash = stash;
-      if (failedStash) {
-        const restored = await this.popUserStash(repoRoot, failedStash);
-        restoreNote = restored.ok
-          ? ''
-          : `. Не удалось вернуть незакоммиченные изменения основной папки (${restored.error}); они сохранены в git stash (${failedStash.message}) — выполните git stash pop вручную`;
-      }
-      throw new BadRequestException(
-        `Не удалось вмержить ветку ${branch}: ${describeGitError(error)}${restoreNote}`,
-      );
+    const state = await executeMergeJob(job, async () => undefined, { log: false });
+    if (state.error) {
+      throw new WorktreeMergeException(state.error);
     }
-
-    await restoreStashAfterMerge();
-
-    return { merged: true, branch, commitHash, committedChanges, alreadyMerged: false };
+    if (!state.result) {
+      throw new WorktreeMergeException({
+        code: 'GIT_ERROR',
+        message: `Не удалось вмержить ветку ${worktree.branch}: операция не завершена`,
+        stage: state.stage,
+        recoverable: true,
+        jobId: state.jobId,
+      });
+    }
+    return state.result;
   }
 
   /**
@@ -637,22 +523,42 @@ export class WorktreesService {
       }
     }
 
+    const errors: string[] = [];
     if (worktreeRoot) {
       const removed = await execGit(
         ['worktree', 'remove', '--force', worktreeRoot],
         root,
       )
         .then(() => true)
-        .catch(() => false);
+        .catch((error) => {
+          errors.push(`worktree remove: ${describeGitError(error)}`);
+          return false;
+        });
       if (!removed) {
-        await fs.rm(worktreeRoot, { recursive: true, force: true }).catch(() => undefined);
-        await execGit(['worktree', 'prune'], root).catch(() => undefined);
+        await fs.rm(worktreeRoot, { recursive: true, force: true }).catch((error) => {
+          errors.push(`fs.rm: ${error instanceof Error ? error.message : String(error)}`);
+        });
+        await execGit(['worktree', 'prune'], root).catch((error) => {
+          errors.push(`worktree prune: ${describeGitError(error)}`);
+        });
       }
     } else {
-      await execGit(['worktree', 'prune'], root).catch(() => undefined);
+      await execGit(['worktree', 'prune'], root).catch((error) => {
+        errors.push(`worktree prune: ${describeGitError(error)}`);
+      });
     }
     if (!worktree.baseBranch || worktree.branch !== worktree.baseBranch) {
-      await execGit(['branch', '-D', worktree.branch], root).catch(() => undefined);
+      await execGit(['branch', '-D', worktree.branch], root).catch((error) => {
+        errors.push(`branch -D: ${describeGitError(error)}`);
+      });
+    }
+    if (errors.length > 0) {
+      await appendWorktreeMergeLog(root, {
+        time: new Date().toISOString(),
+        event: 'cleanup_error',
+        branch: worktree.branch,
+        errors,
+      });
     }
   }
 }

@@ -98,6 +98,14 @@ export class SessionsController {
     return result;
   }
 
+  @Get(':id/worktree/merge-status')
+  async mergeStatus(
+    @CurrentUser() user: JwtUser,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    return this.sessions.mergeStatus(user.id, id);
+  }
+
   @Post(':id/messages/:messageId/actions/:actionId/comment')
   async commentAction(
     @CurrentUser() user: JwtUser,

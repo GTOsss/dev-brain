@@ -187,7 +187,8 @@
 | --- | --- |
 | `GET /sessions/:id/messages` | История сообщений |
 | `POST /sessions/:id/messages/:messageId/actions/:actionId/comment` | Комментарий к действию (см. 8-3) |
-| `POST /sessions/:id/worktree/merge` | Вмержить сессионную ветку worktree в основную (см. 8-7) |
+| `POST /sessions/:id/worktree/merge` | Вмержить сессионную ветку worktree в основную через detached worker; ответ `{ session, merge }` с `merge.jobId`; ошибки структурированные `{ code, message, details?, stage?, recoverable, jobId? }` (см. 8-7) |
+| `GET /sessions/:id/worktree/merge-status` | Статус текущего/последнего merge-job'а сессии (см. 8-7) |
 | `POST /worktrees/merge` | Тот же мерж для CLI harness-агента (`dev-brain worktree merge`): выбор сессии по `sessionId`/`branch`/`cwd` (см. 8-7) |
 
 ### Socket.IO (`auth.token` — JWT; комната `session:<uuid>`)
@@ -315,8 +316,11 @@ reasoning → actions → content.
 
 - Сессионный worktree создаётся в `SessionsGateway.onSend` (ссылка на причёсанную задачу
   с `worktree: true` из первого сообщения или сохранённого `session.origin.tasks`) и
-  вмерживается через `POST /sessions/:id/worktree/merge`;
-  детали контрактов, алгоритма и UI — в
+  вмерживается через `POST /sessions/:id/worktree/merge`: git-мерж выполняет detached
+  `merge-worker.ts` с атомарным `merge-tree`/`commit-tree`/`update-ref`, журналом job'а и
+  восстановлением после перезапуска API; `POST /worktrees/merge` для CLI возвращает тот же
+  ответ с `merge.jobId`, а CLI печатает `code`/`jobId` из структурированной ошибки;
+  детали контрактов, алгоритма, кодов ошибок и UI — в
   `.spec/8-ai-сессии/8-7-многозадачность-worktree.md`.
 
 ### Контекстное окно

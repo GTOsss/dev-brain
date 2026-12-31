@@ -14,12 +14,24 @@ export function setToken(token: string | null) {
 export class ApiError extends Error {
   readonly status: number;
   readonly data: any;
+  /** Структурированные поля ошибок API (мерж worktree и др.). */
+  readonly code: string | null;
+  readonly details: any;
+  readonly jobId: string | null;
+  readonly stage: string | null;
+  readonly recoverable: boolean | null;
 
   constructor(message: string, status: number, data: any) {
     super(message);
     this.name = 'ApiError';
     this.status = status;
     this.data = data;
+    const body = data && typeof data === 'object' && !Array.isArray(data) ? data : {};
+    this.code = typeof body.code === 'string' ? body.code : null;
+    this.details = body.details ?? null;
+    this.jobId = typeof body.jobId === 'string' ? body.jobId : null;
+    this.stage = typeof body.stage === 'string' ? body.stage : null;
+    this.recoverable = typeof body.recoverable === 'boolean' ? body.recoverable : null;
   }
 }
 

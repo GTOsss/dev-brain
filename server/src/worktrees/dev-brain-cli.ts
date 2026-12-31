@@ -44,13 +44,22 @@ function parseArgs(argv: string[]): ParsedArgs {
 
 function extractErrorMessage(raw: string, fallback: string): string {
   try {
-    const parsed = JSON.parse(raw) as { message?: unknown };
+    const parsed = JSON.parse(raw) as {
+      message?: unknown;
+      code?: unknown;
+      jobId?: unknown;
+    };
+    let message = '';
     if (Array.isArray(parsed.message)) {
-      const joined = parsed.message.filter((item) => typeof item === 'string').join('; ');
-      if (joined) return joined;
+      message = parsed.message.filter((item) => typeof item === 'string').join('; ');
+    } else if (typeof parsed.message === 'string' && parsed.message.trim()) {
+      message = parsed.message.trim();
     }
-    if (typeof parsed.message === 'string' && parsed.message.trim()) {
-      return parsed.message.trim();
+    if (message) {
+      const extra: string[] = [];
+      if (typeof parsed.code === 'string' && parsed.code) extra.push(parsed.code);
+      if (typeof parsed.jobId === 'string' && parsed.jobId) extra.push(`job ${parsed.jobId}`);
+      return extra.length ? `${message} [${extra.join(', ')}]` : message;
     }
   } catch {
     // ответ не JSON — используем текст как есть

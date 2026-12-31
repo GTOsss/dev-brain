@@ -61,6 +61,90 @@ export interface WorktreeMergeResult {
   committedChanges: boolean;
   /** Ветка уже была вмержена в основную до вызова (мерж не потребовался). */
   alreadyMerged: boolean;
+  /** Идентификатор merge-job (для API/CLI). */
+  jobId?: string | null;
+}
+
+export type WorktreeMergeErrorCode =
+  | 'ACTIVE_RUN'
+  | 'BRANCH_NOT_FOUND'
+  | 'BRANCH_MISMATCH'
+  | 'BOARD_DIRTY_CONFLICT'
+  | 'CONFLICT'
+  | 'GIT_ERROR'
+  | 'MERGE_IN_PROGRESS'
+  | 'INTERRUPTED'
+  | 'NOT_FOUND';
+
+export interface WorktreeMergeErrorBody {
+  code: WorktreeMergeErrorCode;
+  message: string;
+  details?: unknown;
+  stage?: string;
+  recoverable: boolean;
+  jobId?: string | null;
+}
+
+export type WorktreeMergeJobStage =
+  | 'prepared'
+  | 'squashed'
+  | 'committed'
+  | 'stash_restored'
+  | 'done'
+  | 'failed';
+
+export interface WorktreeMergeJobStep {
+  stage: WorktreeMergeJobStage;
+  at: string;
+  detail?: string;
+  durationMs?: number;
+  stderr?: string;
+}
+
+export interface WorktreeMergeJob {
+  jobId: string;
+  sessionId: string;
+  projectPath: string;
+  branch: string;
+  baseBranch: string | null;
+  commitMessage: string;
+  worktreePath: string | null;
+  expectedHead: string | null;
+  newCommit: string | null;
+  stashRef: string | null;
+  stashMessage: string | null;
+  committedChanges: boolean;
+  fallback: 'merge-squash' | null;
+  stage: WorktreeMergeJobStage;
+  createdAt: string;
+  updatedAt: string;
+  workerPid: number | null;
+  steps: WorktreeMergeJobStep[];
+  result: WorktreeMergeResult | null;
+  error: WorktreeMergeErrorBody | null;
+}
+
+export interface MergeProjectLock {
+  jobId: string;
+  sessionId: string;
+  projectPath: string;
+  pid: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface WorktreeMergeStatus {
+  jobId: string | null;
+  sessionId: string;
+  status: 'idle' | 'pending' | 'done' | 'failed';
+  active: boolean;
+  stage: WorktreeMergeJobStage | null;
+  branch: string | null;
+  result: WorktreeMergeResult | null;
+  error: WorktreeMergeErrorBody | null;
+  recoverable: boolean;
+  createdAt: string | null;
+  updatedAt: string | null;
 }
 
 /** Реальное состояние worktree/ветки в git, полученное сверкой. */
