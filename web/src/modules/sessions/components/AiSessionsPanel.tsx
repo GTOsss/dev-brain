@@ -625,154 +625,161 @@ export function AiSessionsPanel() {
                             ? 'bg-blue-600/20 text-slate-100'
                             : unread
                               ? 'text-slate-200 hover:bg-white/5 hover:text-white'
-                              : 'text-slate-500 hover:bg-white/5 hover:text-slate-300'
+                              : 'text-slate-300 hover:bg-white/5 hover:text-slate-100'
                     }`}
                   >
-                    <span
-                      aria-hidden={unread ? undefined : true}
-                      className="mt-[5px] flex h-3 w-2 shrink-0 items-center justify-center"
-                    >
-                      {unread && (
-                        <span
-                          data-session-unread-indicator="true"
-                          role="img"
-                          title="Непрочитанная сессия"
-                          aria-label="Непрочитанная сессия"
-                          className="h-2 w-2 shrink-0 rounded-full bg-blue-400 shadow-[0_0_0_2px_rgba(96,165,250,0.25)]"
-                        />
-                      )}
-                    </span>
-                    <div className="flex min-w-0 flex-1 flex-col gap-1">
-                      {displayTitle && (
-                        <span
-                          className={`min-w-0 truncate ${
-                            unread ? 'font-semibold text-slate-100' : 'text-slate-500'
-                          }`}
-                        >
-                          {renderSessionTitle(displayTitle)}
-                        </span>
-                      )}
-                      <SessionChips chips={presentation.chips} />
-                      {executingTask && (
-                        <button
-                          type="button"
-                          data-session-executing-task={executingTask.id}
-                          title={`Выполняет задачу «${
-                            executingTask.title || executingTask.id
-                          }» (${executingTask.id}). Открыть карточку задачи.`}
-                          onClick={(event) => {
-                            event.stopPropagation();
-                            openTaskById(executingTask.id);
-                          }}
-                          className="inline-flex min-w-0 items-center gap-1 self-start rounded border border-sky-500/50 bg-sky-950/40 px-1 py-0.5 text-left text-[10px] leading-tight text-sky-200 transition hover:bg-sky-500/25 hover:text-white"
-                        >
-                          <ListTodo size={10} className="shrink-0" />
-                          <span className="truncate">
-                            Выполняет: {executingTask.title || executingTask.id}
-                          </span>
-                        </button>
-                      )}
-                      {presentation.preparation && (
-                        <span
-                          data-session-preparation="true"
-                          title="Сессия помечена как подготовка к работе: не выполняет задачу и не меняет код проекта — актуализирует задачу (и при необходимости спецификацию) или помогает изучить/перепроверить выполненную задачу и ответить на вопрос по ней."
-                          className="inline-flex min-w-0 items-center gap-1 text-[10px] leading-tight text-teal-300"
-                        >
-                          <FileText size={10} className="shrink-0" />
-                          <span className="truncate">подготовка к работе</span>
-                        </span>
-                      )}
-                      {presentation.worktree && (
-                        <span
-                          data-session-worktree={
-                            presentation.worktreeActive
-                              ? 'active'
-                              : presentation.worktreeMissing
-                                ? 'missing'
-                                : 'merged'
-                          }
-                          title={`Отдельная ветка: ${presentation.worktree.branch}${
-                            presentation.worktree.baseBranch
-                              ? ` (от ${presentation.worktree.baseBranch})`
-                              : ''
-                          }${
-                            presentation.worktreeActive
-                              ? ' — не вмержена обратно в основную ветку'
-                              : presentation.worktreeMissing
-                                ? ' — ветка/worktree не найдены (возможно, удалены вручную)'
-                                : ' — вмержена обратно squash-коммитом'
-                          }. ${
-                            presentation.worktreeOrigin === 'task'
-                              ? `Режим включён задачей «${
-                                  presentation.worktree.taskTitle ||
-                                  presentation.worktree.taskId
-                                }» (${presentation.worktree.taskId}, флаг «Отдельная ветка»).`
-                              : 'Режим включён вручную в композере.'
-                          }`}
-                          className={`inline-flex min-w-0 items-center gap-1 text-[10px] leading-tight ${
-                            presentation.worktreeActive
-                              ? 'text-violet-300'
-                              : presentation.worktreeMissing
-                                ? 'text-rose-300'
-                                : 'text-slate-500'
-                          }`}
-                        >
-                          <GitBranch size={10} className="shrink-0" />
-                          <span className="truncate font-mono">
-                            {presentation.worktree.branch}
-                          </span>
-                          <span className="shrink-0">
-                            {presentation.worktreeActive
-                              ? '· не вмержена'
-                              : presentation.worktreeMissing
-                                ? '· ветка потеряна'
-                                : '· вмержена'}
-                          </span>
+                    <div
+                      data-session-row-content="true"
+                      className={`flex w-full min-w-0 items-start gap-1.5 ${
+                        unread ? '' : 'opacity-60'
+                      }`}
+                      >
+                      <span
+                        aria-hidden={unread ? undefined : true}
+                        className="mt-[5px] flex h-3 w-2 shrink-0 items-center justify-center"
+                      >
+                        {unread && (
                           <span
-                            data-session-worktree-origin={
-                              presentation.worktreeOrigin ?? undefined
+                            data-session-unread-indicator="true"
+                            role="img"
+                            title="Непрочитанная сессия"
+                            aria-label="Непрочитанная сессия"
+                            className="h-2 w-2 shrink-0 rounded-full bg-blue-400 shadow-[0_0_0_2px_rgba(96,165,250,0.25)]"
+                          />
+                        )}
+                      </span>
+                      <div className="flex min-w-0 flex-1 flex-col gap-1">
+                        {displayTitle && (
+                          <span
+                            className={`min-w-0 truncate ${
+                              unread ? 'font-semibold text-slate-100' : ''
+                            }`}
+                          >
+                            {renderSessionTitle(displayTitle)}
+                          </span>
+                        )}
+                        <SessionChips chips={presentation.chips} />
+                        {executingTask && (
+                          <button
+                            type="button"
+                            data-session-executing-task={executingTask.id}
+                            title={`Выполняет задачу «${
+                              executingTask.title || executingTask.id
+                            }» (${executingTask.id}). Открыть карточку задачи.`}
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              openTaskById(executingTask.id);
+                            }}
+                            className="inline-flex min-w-0 items-center gap-1 self-start rounded border border-sky-500/50 bg-sky-950/40 px-1 py-0.5 text-left text-[10px] leading-tight text-sky-200 transition hover:bg-sky-500/25 hover:text-white"
+                          >
+                            <ListTodo size={10} className="shrink-0" />
+                            <span className="truncate">
+                              Выполняет: {executingTask.title || executingTask.id}
+                            </span>
+                          </button>
+                        )}
+                        {presentation.preparation && (
+                          <span
+                            data-session-preparation="true"
+                            title="Сессия помечена как подготовка к работе: не выполняет задачу и не меняет код проекта — актуализирует задачу (и при необходимости спецификацию) или помогает изучить/перепроверить выполненную задачу и ответить на вопрос по ней."
+                            className="inline-flex min-w-0 items-center gap-1 text-[10px] leading-tight text-teal-300"
+                          >
+                            <FileText size={10} className="shrink-0" />
+                            <span className="truncate">подготовка к работе</span>
+                          </span>
+                        )}
+                        {presentation.worktree && (
+                          <span
+                            data-session-worktree={
+                              presentation.worktreeActive
+                                ? 'active'
+                                : presentation.worktreeMissing
+                                  ? 'missing'
+                                  : 'merged'
                             }
-                            title={
+                            title={`Отдельная ветка: ${presentation.worktree.branch}${
+                              presentation.worktree.baseBranch
+                                ? ` (от ${presentation.worktree.baseBranch})`
+                                : ''
+                            }${
+                              presentation.worktreeActive
+                                ? ' — не вмержена обратно в основную ветку'
+                                : presentation.worktreeMissing
+                                  ? ' — ветка/worktree не найдены (возможно, удалены вручную)'
+                                  : ' — вмержена обратно squash-коммитом'
+                            }. ${
                               presentation.worktreeOrigin === 'task'
-                                ? `Задача ${
+                                ? `Режим включён задачей «${
                                     presentation.worktree.taskTitle ||
                                     presentation.worktree.taskId
-                                  } (${presentation.worktree.taskId}) включила отдельную ветку`
-                                : 'Отдельная ветка включена вручную'
-                            }
-                            className="max-w-[110px] shrink-0 truncate opacity-80"
+                                  }» (${presentation.worktree.taskId}, флаг «Отдельная ветка»).`
+                                : 'Режим включён вручную в композере.'
+                            }`}
+                            className={`inline-flex min-w-0 items-center gap-1 text-[10px] leading-tight ${
+                              presentation.worktreeActive
+                                ? 'text-violet-300'
+                                : presentation.worktreeMissing
+                                  ? 'text-rose-300'
+                                  : 'text-slate-500'
+                            }`}
                           >
-                            {presentation.worktreeOrigin === 'task'
-                              ? `· ${
-                                  presentation.worktree.taskTitle ||
-                                  presentation.worktree.taskId
-                                }`
-                              : '· вручную'}
-                          </span>
-                        </span>
-                      )}
-                    </div>
-                    <span
-                      className="mt-[7px] flex w-4 shrink-0 items-center justify-center"
-                      aria-label={presentation.dots.map((dot) => dot.label).join(', ')}
-                    >
-                      {busy ? (
-                        <Loader2
-                          size={13}
-                          className="shrink-0 animate-spin text-blue-400"
-                        />
-                      ) : (
-                        <span className="flex items-center justify-end gap-[3px]">
-                          {presentation.dots.map((dot) => (
+                            <GitBranch size={10} className="shrink-0" />
+                            <span className="truncate font-mono">
+                              {presentation.worktree.branch}
+                            </span>
+                            <span className="shrink-0">
+                              {presentation.worktreeActive
+                                ? '· не вмержена'
+                                : presentation.worktreeMissing
+                                  ? '· ветка потеряна'
+                                  : '· вмержена'}
+                            </span>
                             <span
-                              key={dot.kind}
-                              data-session-dot={dot.kind}
-                              className={`h-1.5 w-1.5 shrink-0 rounded-full ${dot.colorClass}`}
-                            />
-                          ))}
-                        </span>
-                      )}
-                    </span>
+                              data-session-worktree-origin={
+                                presentation.worktreeOrigin ?? undefined
+                              }
+                              title={
+                                presentation.worktreeOrigin === 'task'
+                                  ? `Задача ${
+                                      presentation.worktree.taskTitle ||
+                                      presentation.worktree.taskId
+                                    } (${presentation.worktree.taskId}) включила отдельную ветку`
+                                  : 'Отдельная ветка включена вручную'
+                              }
+                              className="max-w-[110px] shrink-0 truncate opacity-80"
+                            >
+                              {presentation.worktreeOrigin === 'task'
+                                ? `· ${
+                                    presentation.worktree.taskTitle ||
+                                    presentation.worktree.taskId
+                                  }`
+                                : '· вручную'}
+                            </span>
+                          </span>
+                        )}
+                      </div>
+                      <span
+                        className="mt-[7px] flex w-4 shrink-0 items-center justify-center"
+                        aria-label={presentation.dots.map((dot) => dot.label).join(', ')}
+                      >
+                        {busy ? (
+                          <Loader2
+                            size={13}
+                            className="shrink-0 animate-spin text-blue-400"
+                          />
+                        ) : (
+                          <span className="flex items-center justify-end gap-[3px]">
+                            {presentation.dots.map((dot) => (
+                              <span
+                                key={dot.kind}
+                                data-session-dot={dot.kind}
+                                className={`h-1.5 w-1.5 shrink-0 rounded-full ${dot.colorClass}`}
+                              />
+                            ))}
+                          </span>
+                        )}
+                      </span>
+                    </div>
                   </div>
                   <button
                     type="button"
