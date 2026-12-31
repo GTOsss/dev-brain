@@ -23,13 +23,39 @@ export function isDesktopRuntime(): boolean {
   }
 }
 
+function isLoopbackHttpPage(): boolean {
+  try {
+    const { protocol, hostname } = window.location;
+    if (protocol !== 'http:' && protocol !== 'https:') return false;
+    const host = hostname.replace(/^\[|\]$/g, '').toLowerCase();
+    return host === '127.0.0.1' || host === 'localhost' || host === '::1';
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * UI открыт Tauri-окном с runtime-gateway (loopback HTTP, не Vite dev):
+ * запросы идут через тот же origin, а gateway проксирует /api, /socket.io, /ws.
+ * Классический `tauri dev` (Vite) и вшитый production-UI ходят в API напрямую.
+ */
+export function isDesktopRuntimeGateway(): boolean {
+  if (!isDesktopRuntime() || !isLoopbackHttpPage()) return false;
+  try {
+    return !document.querySelector('script[src="/@vite/client"]');
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Базовый URL API без завершающего слэша.
- * Для web возвращает пустую строку — запросы идут относительными путями
- * через прокси того же origin.
+ * Для web и desktop-runtime (через gateway) возвращает пустую строку — запросы идут
+ * относительными путями через прокси того же origin.
  */
 export function getApiBaseUrl(): string {
   if (!isDesktopRuntime()) return '';
+  if (isDesktopRuntimeGateway()) return '';
   return normalizeBaseUrl(configuredApiUrl || DEFAULT_DESKTOP_API_URL);
 }
 
