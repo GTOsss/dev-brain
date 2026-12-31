@@ -1,0 +1,347 @@
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import {
+  AlertTriangle,
+  ArrowDownToLine,
+  HelpCircle,
+  Loader2,
+  RefreshCw,
+  X,
+} from 'lucide-react';
+import {
+  describeRelease,
+  formatBuiltAt,
+  getRuntimeOverlayPhase,
+  getVisibleRuntimeError,
+  isRuntimeApplyInProgress,
+  shortCommit,
+  useRuntimeStore,
+} from '@/modules/runtime';
+import type { RuntimeRelease } from '@/modules/runtime';
+import { MarkdownContent } from '@/shared/ui/MarkdownContent';
+
+interface AboutDialogProps {
+  open: boolean;
+  onClose: () => void;
+}
+
+function DetailRow({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className="flex gap-2">
+      <span className="w-24 shrink-0 text-slate-500">{label}</span>
+      <span className="min-w-0 flex-1">{children}</span>
+    </div>
+  );
+}
+
+function ReleaseDetails({
+  release,
+  showFullCommit = false,
+}: {
+  release: RuntimeRelease;
+  showFullCommit?: boolean;
+}) {
+  const short = shortCommit(release.commit);
+  const full = release.commit.trim();
+  return (
+    <div className="space-y-1 rounded-md border border-slate-700/70 bg-[#1e1f22] px-3 py-2 text-xs">
+      {release.version && (
+        <DetailRow label="Версия">
+          <span className="break-all font-mono text-slate-200">{release.version}</span>
+        </DetailRow>
+      )}
+      <DetailRow label="Релиз">
+        <span className="break-all font-mono text-slate-200">{release.id}</span>
+      </DetailRow>
+      <DetailRow label="Коммит">
+        <span
+          className="break-all font-mono text-slate-200"
+          title={full || undefined}
+        >
+          {short}
+          {showFullCommit && full && full !== short && (
+            <span className="text-slate-500"> · {full}</span>
+          )}
+        </span>
+      </DetailRow>
+      <DetailRow label="Ветка">
+        <span className="break-all font-mono text-slate-200">{release.branch || '—'}</span>
+      </DetailRow>
+      <DetailRow label="Сборка">
+        <span className="text-slate-200">{formatBuiltAt(release.builtAt)}</span>
+      </DetailRow>
+    </div>
+  );
+}
+
+export function AboutDialog({ open, onClose }: AboutDialogProps) {
+  const enabled = useRuntimeStore((s) => s.enabled);
+  const status = useRuntimeStore((s) => s.status);
+  const pendingRelease = useRuntimeStore((s) => s.pendingRelease);
+  const pendingReleaseId = useRuntimeStore((s) => s.pendingReleaseId);
+  const visibleError = useRuntimeStore(getVisibleRuntimeError);
+  const overlayPhase = useRuntimeStore(getRuntimeOverlayPhase);
+  const applying = useRuntimeStore(isRuntimeApplyInProgress);
+  const requestUpdate = useRuntimeStore((s) => s.requestUpdate);
+  const refresh = useRuntimeStore((s) => s.refresh);
+  const dismissError = useRuntimeStore((s) => s.dismissError);
+
+  const [checking, setChecking] = useState(false);
+  const closeButtonRef = useRef<HTMLButtonElement | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    closeButtonRef.current?.focus({ preventScroll: true });
+    setChecking(false);
+  }, [open]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      event.preventDefault();
+      event.stopPropagation();
+      onClose();
+    };
+    // Bubble-фаза: открытый поверх About мини-диалог подтверждения
+    // (RuntimeConfirmDialog) перехватывает Esc в capture и не даёт закрыть About.
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [open, onClose]);
+
+  if (!open) return null;
+
+  const active = enabled ? status?.active ?? null : null;
+  const available = enabled ? status?.available ?? [] : [];
+  const latestAvailable = available[0] ?? null;
+  const targetRelease = enabled
+    ? status?.target ??
+      pendingRelease ??
+      (pendingReleaseId
+        ? available.find((release) => release.id === pendingReleaseId) ?? null
+        : null)
+    : null;
+  const applyingNow = enabled && (applying || overlayPhase !== null);
+
+  const changelogRelease = latestAvailable?.changelog?.trim()
+    ? latestAvailable
+    : active?.changelog?.trim()
+      ? active
+      : null;
+
+  const handleCheck = async () => {
+    if (checking || applyingNow) return;
+    setChecking(true);
+    try {
+      await refresh();
+    } finally {
+      setChecking(false);
+    }
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-[170] flex items-center justify-center bg-black/50 p-4"
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget) onClose();
+      }}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="about-dialog-title"
+        data-about-dialog="true"
+        className="flex max-h-[86vh] w-[min(620px,94vw)] flex-col overflow-hidden rounded-xl border border-slate-700 bg-[#2b2d30] shadow-2xl"
+        onMouseDown={(event) => event.stopPropagation()}
+      >
+        <div className="flex h-11 shrink-0 items-center gap-2 border-b border-black/40 px-4">
+          <HelpCircle size={16} className="text-blue-400" />
+          <span id="about-dialog-title" className="text-sm font-semibold text-white">
+            О Dev Brain
+          </span>
+          <button
+            ref={closeButtonRef}
+            type="button"
+            data-about-close="true"
+            title="Закрыть"
+            aria-label="Закрыть"
+            onClick={onClose}
+            className="ml-auto rounded p-1 text-slate-400 transition hover:bg-white/10 hover:text-white"
+          >
+            <X size={16} />
+          </button>
+        </div>
+
+        <div className="min-h-0 flex-1 space-y-5 overflow-y-auto p-4 text-xs">
+          <section data-about-section="current">
+            <h3 className="mb-2 text-xs font-semibold uppercase tracking-wider text-slate-400">
+              Текущий релиз
+            </h3>
+            {!enabled ? (
+              <div
+                data-about-runtime-disabled="true"
+                className="rounded-lg border border-slate-700/60 bg-[#1e1f22] p-3 leading-relaxed text-slate-400"
+              >
+                Runtime-режим не активен (запуск из исходников / dev). Сведения о релизе,
+                обновлениях и changelog доступны только при работе через runtime-gateway.
+              </div>
+            ) : active ? (
+              <ReleaseDetails release={active} showFullCommit />
+            ) : (
+              <div className="rounded-lg border border-slate-700/60 bg-[#1e1f22] p-3 text-slate-400">
+                Активный релиз не определён.
+              </div>
+            )}
+          </section>
+
+          <section data-about-section="updates">
+            <h3 className="mb-2 text-xs font-semibold uppercase tracking-wider text-slate-400">
+              Обновления
+            </h3>
+            {!enabled ? (
+              <div
+                data-about-updates-disabled="true"
+                className="rounded-lg border border-slate-700/60 bg-[#1e1f22] p-3 leading-relaxed text-slate-400"
+              >
+                Обновления доступны только в runtime-режиме.
+              </div>
+            ) : (
+              <div className="space-y-2">
+                {visibleError && (
+                  <div
+                    role="alert"
+                    data-about-error="true"
+                    className="flex items-start gap-2 rounded-md border border-red-500/40 bg-red-950/30 px-3 py-2 text-red-200"
+                  >
+                    <AlertTriangle size={14} className="mt-0.5 shrink-0 text-red-400" />
+                    <div className="min-w-0 flex-1 break-words leading-relaxed">
+                      {visibleError}
+                    </div>
+                    <button
+                      type="button"
+                      data-about-error-dismiss="true"
+                      title="Закрыть"
+                      aria-label="Закрыть сообщение об ошибке"
+                      onClick={dismissError}
+                      className="shrink-0 rounded p-1 text-red-300/80 transition hover:bg-white/10 hover:text-white"
+                    >
+                      <X size={13} />
+                    </button>
+                  </div>
+                )}
+
+                {overlayPhase && (
+                  <div
+                    data-about-applying={overlayPhase}
+                    className="flex items-start gap-2 rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-amber-200"
+                  >
+                    <Loader2 size={14} className="mt-0.5 shrink-0 animate-spin" />
+                    <div className="min-w-0 leading-relaxed">
+                      <div className="font-medium">
+                        {overlayPhase === 'rolling_back'
+                          ? 'Выполняется откат на предыдущую версию…'
+                          : 'Применяется обновление…'}
+                      </div>
+                      <div className="mt-0.5 text-amber-200/80">
+                        {targetRelease
+                          ? `Целевой релиз: ${describeRelease(targetRelease)}`
+                          : pendingReleaseId
+                            ? `Целевой релиз: ${pendingReleaseId}`
+                            : 'Ожидание завершения операции.'}
+                      </div>
+                      <div className="mt-0.5 text-amber-200/70">
+                        Действия обновления недоступны до завершения операции.
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {latestAvailable ? (
+                  <div
+                    data-about-available="true"
+                    data-about-release={latestAvailable.id}
+                    className="space-y-2 rounded-lg border border-blue-400/30 bg-blue-500/[0.06] p-3"
+                  >
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-semibold text-blue-200">
+                        Доступно обновление
+                      </span>
+                      <button
+                        type="button"
+                        data-about-apply="true"
+                        disabled={applyingNow}
+                        onClick={() => requestUpdate(latestAvailable)}
+                        className="ml-auto inline-flex items-center gap-1.5 rounded-md bg-blue-600 px-2.5 py-1.5 text-[11px] font-semibold text-white transition hover:bg-blue-500 disabled:cursor-default disabled:opacity-50"
+                      >
+                        <ArrowDownToLine size={12} />
+                        Обновить версию
+                      </button>
+                    </div>
+                    <ReleaseDetails release={latestAvailable} />
+                  </div>
+                ) : (
+                  <div
+                    data-about-no-updates="true"
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-slate-700/70 bg-[#1e1f22] px-3 py-2 text-slate-300"
+                  >
+                    <span>Установлена последняя версия — обновлений нет.</span>
+                    <button
+                      type="button"
+                      data-about-check="true"
+                      disabled={checking || applyingNow}
+                      onClick={() => void handleCheck()}
+                      className="inline-flex items-center gap-1.5 rounded-md border border-slate-600 px-2.5 py-1.5 text-[11px] text-slate-200 transition hover:bg-white/5 disabled:cursor-default disabled:opacity-50"
+                    >
+                      {checking ? (
+                        <Loader2 size={12} className="animate-spin" />
+                      ) : (
+                        <RefreshCw size={12} />
+                      )}
+                      {checking ? 'Проверка…' : 'Проверить обновления'}
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+          </section>
+
+          <section data-about-section="changelog">
+            <h3 className="mb-2 text-xs font-semibold uppercase tracking-wider text-slate-400">
+              Changelog
+            </h3>
+            {!enabled ? (
+              <div
+                data-about-changelog-disabled="true"
+                className="rounded-lg border border-slate-700/60 bg-[#1e1f22] p-3 leading-relaxed text-slate-400"
+              >
+                Changelog доступен только в runtime-режиме.
+              </div>
+            ) : changelogRelease ? (
+              <div data-about-changelog="true">
+                <div className="mb-1 text-[11px] text-slate-500">
+                  {changelogRelease === latestAvailable ? 'Обновление' : 'Релиз'}:{' '}
+                  {changelogRelease.id}
+                </div>
+                <div className="max-h-64 overflow-y-auto rounded-lg border border-slate-700/60 bg-[#1e1f22] p-3">
+                  <MarkdownContent content={changelogRelease.changelog ?? ''} />
+                </div>
+              </div>
+            ) : (
+              <div
+                data-about-changelog-empty="true"
+                className="rounded-lg border border-slate-700/60 bg-[#1e1f22] p-3 leading-relaxed text-slate-400"
+              >
+                <div>Changelog не указан для локального релиза.</div>
+                {active && (
+                  <div className="mt-1 break-all font-mono text-[11px] text-slate-500">
+                    {active.id} · {shortCommit(active.commit)} ·{' '}
+                    {formatBuiltAt(active.builtAt)} · ветка {active.branch || '—'}
+                  </div>
+                )}
+              </div>
+            )}
+          </section>
+        </div>
+      </div>
+    </div>
+  );
+}

@@ -35,15 +35,24 @@ function parseNullableString(value: unknown): string | null {
   return typeof value === 'string' ? value : null;
 }
 
+function parseOptionalNonEmptyString(value: unknown): string | undefined {
+  return typeof value === 'string' && value.trim() ? value : undefined;
+}
+
 function parseRelease(value: unknown): RuntimeRelease | null {
   if (!isRecord(value)) return null;
   if (typeof value.id !== 'string' || !value.id.trim()) return null;
-  return {
+  const release: RuntimeRelease = {
     id: value.id,
     commit: parseString(value.commit),
     builtAt: parseString(value.builtAt),
     branch: parseString(value.branch),
   };
+  const version = parseOptionalNonEmptyString(value.version);
+  if (version !== undefined) release.version = version;
+  const changelog = parseOptionalNonEmptyString(value.changelog);
+  if (changelog !== undefined) release.changelog = changelog;
+  return release;
 }
 
 function parseLastApply(value: unknown): RuntimeLastApply | null {

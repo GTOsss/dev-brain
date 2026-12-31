@@ -24,10 +24,10 @@ import {
   RuntimeApplyOverlay,
   RuntimeConfirmDialog,
   RuntimeErrorNotice,
-  RuntimeUpdateButton,
   isRuntimeApplyInProgress,
   useRuntimeStore,
 } from '@/modules/runtime';
+import { HelpMenu } from './HelpMenu';
 import { PANEL_WIDTH_STEP, useWorkspaceStore } from '@/modules/workspace';
 import {
   EditorWorkspaceBridge,
@@ -622,9 +622,6 @@ export function AppLayout() {
       <RuntimeApplyOverlay />
       <RuntimeErrorNotice />
       <nav className="flex w-12 shrink-0 flex-col items-center gap-1 border-r border-black/40 bg-[#2b2d30] py-2">
-        {/* Глобальная кнопка обновления — первая в верхней группе activity bar;
-            Help → About (t-20261231-010352) при наличии ставится над ней. */}
-        <RuntimeUpdateButton />
         <button
           type="button"
           title="Проект (Alt+1)"
@@ -718,6 +715,7 @@ export function AppLayout() {
         </button>
 
         <div className="mt-auto flex flex-col items-center gap-1">
+          <HelpMenu />
           <button
             type="button"
             title="Языки и языковые серверы"

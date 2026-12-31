@@ -16,7 +16,6 @@ export {
 export type { RuntimeOverlayPhase, RuntimeState } from './store';
 export { parseRuntimeStatus } from './api';
 export { describeRelease, formatBuiltAt, shortCommit, shortCommitOfRelease } from './format';
-export { RuntimeUpdateButton } from './components/RuntimeUpdateButton';
 export { RuntimeConfirmDialog } from './components/RuntimeConfirmDialog';
 export { RuntimeApplyOverlay } from './components/RuntimeApplyOverlay';
 export { RuntimeErrorNotice } from './components/RuntimeErrorNotice';

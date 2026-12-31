@@ -175,7 +175,18 @@ function inspectRelease(id) {
   } catch {
     return null;
   }
-  const base = { id, dir, ready: false, reason: '', manifest: null, commit: '', branch: '', builtAt: '' };
+  const base = {
+    id,
+    dir,
+    ready: false,
+    reason: '',
+    manifest: null,
+    commit: '',
+    branch: '',
+    builtAt: '',
+    version: '',
+    changelog: '',
+  };
   const manifestPath = path.join(dir, 'manifest.json');
   if (!existsSync(manifestPath)) {
     return { ...base, reason: 'нет manifest.json' };
@@ -207,6 +218,12 @@ function inspectRelease(id) {
     commit,
     branch: typeof manifest.branch === 'string' ? manifest.branch : '',
     builtAt: typeof manifest.builtAt === 'string' ? manifest.builtAt : '',
+    version:
+      typeof manifest.version === 'string' && manifest.version.trim() ? manifest.version : '',
+    changelog:
+      typeof manifest.changelog === 'string' && manifest.changelog.trim()
+        ? manifest.changelog
+        : '',
     serverRel,
     webRel,
     entry,
@@ -251,12 +268,19 @@ function scanReadyReleases() {
 }
 
 function toPublicRelease(info) {
-  return {
+  const release = {
     id: info.id,
     commit: info.commit,
     builtAt: info.builtAt,
     branch: info.branch,
   };
+  if (typeof info.version === 'string' && info.version.trim()) {
+    release.version = info.version;
+  }
+  if (typeof info.changelog === 'string' && info.changelog.trim()) {
+    release.changelog = info.changelog;
+  }
+  return release;
 }
 
 // ---------------------------------------------------------------------------

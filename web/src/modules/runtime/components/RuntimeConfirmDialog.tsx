@@ -5,7 +5,7 @@ import { getRuntimeOverlayPhase, useRuntimeStore } from '../store';
 
 /**
  * Мини-диалог подтверждения обновления. Открывается через
- * `useRuntimeStore.requestUpdate` (кнопка в activity bar, Help → About).
+ * `useRuntimeStore.requestUpdate` (кнопка «Обновить версию» в Help → About).
  */
 export function RuntimeConfirmDialog() {
   const confirmRelease = useRuntimeStore((s) => s.confirmRelease);

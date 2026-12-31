@@ -5,6 +5,8 @@ export interface RuntimeRelease {
   commit: string;
   builtAt: string;
   branch: string;
+  version?: string;
+  changelog?: string;
 }
 
 export interface RuntimeLastApply {
