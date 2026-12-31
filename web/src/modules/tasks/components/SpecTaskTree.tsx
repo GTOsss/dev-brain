@@ -605,7 +605,7 @@ export function SpecTaskTree({
               !showCursor &&
               (compact || !isCursor);
             const labelStatusClass = !done && showGitStatus ? statusVisual.textClass : '';
-            const labelStrike = done || (showGitStatus && statusVisual.strike);
+            const labelStrike = showGitStatus && statusVisual.strike;
             const indent = compact
               ? row.depth === 0
                 ? 8

@@ -94,7 +94,7 @@ export function TaskCardHeader({ task }: { task: ProjectTask }) {
         </button>
         <span
           className={`min-w-0 flex-1 truncate text-sm font-medium ${
-            done ? 'text-slate-400 line-through' : 'text-slate-100'
+            done ? 'text-slate-400' : 'text-slate-100'
           }`}
           title={task.title}
         >
