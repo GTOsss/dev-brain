@@ -65,10 +65,11 @@
   ветка уже использовалась) возвращается как `400` и показывается в `error` сессии.
 - После ручного создания первое и последующие сообщения сессии выполняются в
   `session.worktree.path` — той же веткой `onSend` пользуется и для задач.
-- В тулбаре активной сессии (`WorkspacePage`) виден компактный бейдж-источник
-  `data-session-worktree-origin="task|manual"`: иконка `GitBranch` и название/taskId задачи
-  (или «Вручную»); подробности (флаг «Отдельная ветка» задачи / ручное включение кнопкой
-  «Ветка») — в `title`-подсказке.
+- В тулбаре активной сессии (`WorkspacePage`) виден один компактный бейдж отдельной ветки —
+  только иконка `GitBranch` (`data-session-worktree-state="active|merged|missing"`,
+  `data-session-worktree-origin="task|manual"`); вся информация (ветка, основная ветка,
+  статус, источник — задача с флагом «Отдельная ветка» или ручное включение кнопкой
+  «Ветка» — и действие «Вмержить (squash)») показывается в `title`-подсказке при наведении.
 
 ### Создание отдельной ветки (worktree) для сессии
 
@@ -141,11 +142,11 @@
 ### Вмерживание обратно в основную ветку
 
 - В тулбаре активной AI-сессии (`WorkspacePage`) при активной ветке worktree показывается
-  кнопка `<branch> · Вмержить (squash)`; после вмерживания — приглушённый бейдж
-  `<branch> · вмержена`. Рядом всегда виден компактный бейдж-источник
-  (`data-session-worktree-origin="task|manual"`): иконка `GitBranch` + название/taskId задачи
-  (для ручного — «Вручную»), подробности в `title`.
-- Клик с подтверждением вызывает `POST /api/sessions/:id/worktree/merge`
+  единый компактный бейдж-кнопка с иконкой `GitBranch` (фиолетовый, `data-session-worktree-origin="task|manual"`),
+  в `title` — ветка/основная ветка, статус «не вмержена», источник и подсказка о мерже;
+  после вмерживания — приглушённая иконка (`data-session-worktree-state="merged"`), при
+  потере ветки — розовая иконка (`data-session-worktree-state="missing"`), без кнопки мержа.
+- Клик по бейджу активной ветки с подтверждением вызывает `POST /api/sessions/:id/worktree/merge`
   (`mergeWorktree` в сторе сессий). Кнопка недоступна во время активного прогона
   (`pending`) или операции merge.
 - Сервер (`SessionsService.mergeWorktree` → `WorktreeMergeJobsService` → detached
@@ -326,7 +327,7 @@
 | `web/src/modules/sessions/components/SessionPreview.tsx` | Секция «Отдельная ветка (worktree)» в preview (включая «ветка потеряна» и источник включения) |
 | `web/src/modules/sessions/components/SessionComposer.tsx` | Тумблер ручного включения отдельной ветки «Ветка» (`data-session-worktree-toggle`: `off`/`active`/`merged`/`missing`) |
 | `web/src/modules/sessions/store.ts` | Обработка `session:updated.worktree`, состояния `enablingWorktree`/`mergingWorktree`, действия `enableWorktree`/`mergeWorktree` |
-| `web/src/modules/workspace/pages/WorkspacePage.tsx` | Компактный бейдж-источник worktree (`data-session-worktree-origin`: иконка + название/taskId задачи или «Вручную», подробности в `title`), кнопка «Вмержить»/бейджи «вмержена» и «ветка потеряна» в тулбаре, передача worktree-пропсов в `SessionComposer` |
+| `web/src/modules/workspace/pages/WorkspacePage.tsx` | Единый компактный бейдж worktree в тулбаре (иконка `GitBranch`, `data-session-worktree-state`: `active`/`merged`/`missing`, `data-session-worktree-origin`: `task`/`manual`, все детали и действие мержа — в `title`; клик по активному — «Вмержить (squash)»), передача worktree-пропсов в `SessionComposer` |
 
 ## Контракты
 
@@ -687,17 +688,17 @@ worktree без задачи: `type: chore`, `scope` = slug имени прое�
 - `store.ts`: `enableWorktree(sessionId)` поднимает `enablingWorktree`, шлёт
   `POST /sessions/:id/worktree`, заменяет сессию ответом (`{ ...session, ...response.session }`),
   при ошибке пишет текст в `error` (показывается в ленте чата) и пробрасывает ошибку.
-- `WorkspacePage`: в тулбаре активной сессии при наличии worktree — компактный
-  бейдж-источник `data-session-worktree-origin` (иконка `GitBranch` + название/taskId
-  задачи, для ручного — «Вручную»; подробности в `title`); при активном worktree
-  (`!mergedAt && !missingAt`) —
-  кнопка «Вмержить (squash)» с `window.confirm` (описывает авто-коммит, объединение в один
-  squash-коммит, удаление worktree/ветки, сохранение незакоммиченных правок основной папки
-  и отказ при пересечении с изменениями ветки), disabled при
+- `WorkspacePage`: в тулбаре активной сессии при наличии worktree — один компактный
+  бейдж только с иконкой `GitBranch` (`data-session-worktree-state="active|merged|missing"`,
+  `data-session-worktree-origin="task|manual"`); полный `title` (строки через `\n`) содержит
+  ветку/основную ветку, статус, источник и подсказку о мерже. При активном worktree
+  (`!mergedAt && !missingAt`) это кнопка с `window.confirm` (описывает авто-коммит,
+  объединение в один squash-коммит, удаление worktree/ветки, сохранение незакоммиченных
+  правок основной папки и отказ при пересечении с изменениями ветки), disabled при
   `pending` или `mergingWorktree`, показывает `Loader2` при выполнении; при `mergedAt` —
-  приглушённый бейдж «вмержена» (title упоминает squash-коммит); при `missingAt` — розовый
-  бейдж «ветка потеряна» без кнопки мержа. В `SessionComposer` передаются
-  `worktree={activeSession.worktree ?? null}`, `onEnableWorktree`, `enablingWorktree`.
+  приглушённая иконка без клика; при `missingAt` — розовая иконка без клика. В
+  `SessionComposer` передаются `worktree={activeSession.worktree ?? null}`,
+  `onEnableWorktree`, `enablingWorktree`.
 
 ## Ограничения и не реализовано
 

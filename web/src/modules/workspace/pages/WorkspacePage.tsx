@@ -447,6 +447,14 @@ export function WorkspacePage() {
     messages.reduce((count, message) => count + (message.actions?.length ?? 0), 0) +
     liveActions.length;
   const activeSessionPresentation = describeSession(activeSession);
+  const worktree = activeSession.worktree ?? null;
+  const worktreeOriginTitle = worktree
+    ? activeSessionPresentation.worktreeOrigin === 'task'
+      ? `Отдельную ветку включила задача «${
+          worktree.taskTitle || worktree.taskId
+        }» (${worktree.taskId}): у задачи в файле стоит флаг «Отдельная ветка» (worktree: true).`
+      : 'Отдельная ветка включена вручную кнопкой «Ветка» в композере.'
+    : null;
 
   return (
     <div className="flex h-full min-w-0 flex-col bg-[#1e1f22]">
@@ -469,98 +477,80 @@ export function WorkspacePage() {
         </div>
 
         <div className="flex shrink-0 flex-wrap items-center justify-end gap-1.5">
-          {activeSession.worktree && (
-            <span
-              data-session-worktree-origin={
-                activeSessionPresentation.worktreeOrigin ?? undefined
-              }
-              title={
-                activeSessionPresentation.worktreeOrigin === 'task'
-                  ? `Отдельную ветку включила задача «${
-                      activeSession.worktree.taskTitle || activeSession.worktree.taskId
-                    }» (${activeSession.worktree.taskId}): у задачи в файле стоит флаг «Отдельная ветка» (worktree: true).`
-                  : 'Отдельная ветка включена вручную кнопкой «Ветка» в композере.'
-              }
-              className={`flex shrink-0 items-center gap-1 rounded-md border px-2 py-1 text-[11px] ${
-                activeSessionPresentation.worktreeOrigin === 'task'
-                  ? 'border-violet-500/40 bg-violet-600/10 text-violet-200'
-                  : 'border-slate-700 bg-[#1e1f22] text-slate-300'
-              }`}
-            >
-              <GitBranch size={11} className="shrink-0" />
-              {activeSessionPresentation.worktreeOrigin === 'task' ? (
-                <span className="max-w-[180px] truncate">
-                  {activeSession.worktree.taskTitle || activeSession.worktree.taskId}
-                </span>
+          {worktree &&
+            (() => {
+              const isMerged = Boolean(worktree.mergedAt);
+              const isMissing = !isMerged && Boolean(worktree.missingAt);
+              const isActive = !isMerged && !isMissing;
+              const titleLines = [
+                `Отдельная ветка ${worktree.branch}${
+                  worktree.baseBranch ? ` → ${worktree.baseBranch}` : ''
+                } · ${isMerged ? 'вмержена' : isMissing ? 'ветка потеряна' : 'не вмержена'}`,
+                worktreeOriginTitle,
+                isMerged
+                  ? 'Ветка вмержена в основную squash-коммитом.'
+                  : isMissing
+                    ? 'Ветка или её worktree не найдены: возможно, удалены вручную. Вмерживание недоступно.'
+                    : `${
+                        worktree.baseBranch
+                          ? `Клик — влить ветку в основную ветку «${worktree.baseBranch}» одним squash-коммитом и удалить worktree`
+                          : 'Клик — влить ветку в основную ветку одним squash-коммитом и удалить worktree'
+                      }. Незакоммиченные изменения worktree будут автоматически закоммичены.`,
+              ].filter(Boolean) as string[];
+              const title = titleLines.join('\n');
+              const className = `flex shrink-0 items-center justify-center rounded-md border p-1.5 transition ${
+                isMerged
+                  ? 'cursor-default border-slate-700 bg-[#1e1f22] text-slate-500'
+                  : isMissing
+                    ? 'cursor-default border-rose-500/50 bg-rose-600/15 text-rose-200'
+                    : 'border-violet-500/50 bg-violet-600/20 text-violet-200 hover:bg-violet-600/35 disabled:cursor-default disabled:opacity-50'
+              }`;
+              const commonProps = {
+                'data-session-worktree-origin':
+                  activeSessionPresentation.worktreeOrigin ?? undefined,
+                'data-session-worktree-state': isMerged
+                  ? 'merged'
+                  : isMissing
+                    ? 'missing'
+                    : 'active',
+                title,
+              };
+              const icon = mergingWorktree ? (
+                <Loader2 size={13} className="animate-spin" />
               ) : (
-                <span className="whitespace-nowrap">Вручную</span>
-              )}
-            </span>
-          )}
-          {activeSession.worktree &&
-            !activeSession.worktree.mergedAt &&
-            !activeSession.worktree.missingAt && (
-            <button
-              type="button"
-              disabled={pending || mergingWorktree}
-              title={`${
-                activeSession.worktree.baseBranch
-                  ? `Влить ветку ${activeSession.worktree.branch} в основную ветку «${activeSession.worktree.baseBranch}» одним squash-коммитом и удалить worktree`
-                  : `Влить ветку ${activeSession.worktree.branch} в основную ветку одним squash-коммитом и удалить worktree`
-              }. Незакоммиченные изменения worktree будут автоматически закоммичены.`}
-              onClick={() => {
-                if (
-                  !window.confirm(
-                    `Влить ветку «${activeSession.worktree?.branch}» обратно${
-                      activeSession.worktree?.baseBranch
-                        ? ` в ветку «${activeSession.worktree.baseBranch}»`
-                        : ''
-                    } одним squash-коммитом?\n\nНезакоммиченные изменения worktree будут автоматически закоммичены, затем все изменения ветки будут объединены в один squash-коммит в основной ветке, после чего worktree и ветка будут удалены.\n\nНезакоммиченные изменения в основной папке будут сохранены и возвращены поверх нового коммита; если они затрагивают те же файлы, что и ветка, вмерживание будет отклонено.`,
-                  )
-                ) {
-                  return;
-                }
-                void mergeWorktree(activeSession.id).catch(() => undefined);
-              }}
-              className="flex shrink-0 items-center gap-1.5 rounded-md border border-violet-500/50 bg-violet-600/20 px-2 py-1 text-xs font-medium text-violet-200 transition hover:bg-violet-600/35 disabled:cursor-default disabled:opacity-50"
-            >
-              {mergingWorktree ? (
-                <Loader2 size={12} className="animate-spin" />
-              ) : (
-                <GitBranch size={12} />
-              )}
-              <span className="max-w-[180px] truncate font-mono">
-                {activeSession.worktree.branch}
-              </span>
-              <span className="whitespace-nowrap">· Вмержить (squash)</span>
-            </button>
-          )}
-          {activeSession.worktree?.mergedAt && (
-            <span
-              title={`Отдельная ветка ${activeSession.worktree.branch} вмержена в основную squash-коммитом.`}
-              className="flex shrink-0 items-center gap-1 rounded-md border border-slate-700 bg-[#1e1f22] px-2 py-1 text-xs text-slate-400"
-            >
-              <GitBranch size={12} />
-              <span className="max-w-[160px] truncate font-mono">
-                {activeSession.worktree.branch}
-              </span>
-              <span className="whitespace-nowrap">· вмержена</span>
-            </span>
-          )}
-          {activeSession.worktree &&
-            !activeSession.worktree.mergedAt &&
-            activeSession.worktree.missingAt && (
-              <span
-                title={`Ветка ${activeSession.worktree.branch} или её worktree не найдены: возможно, удалены вручную. Вмерживание недоступно.`}
-                className="flex shrink-0 items-center gap-1 rounded-md border border-rose-500/50 bg-rose-600/15 px-2 py-1 text-xs text-rose-200"
-              >
-                <GitBranch size={12} />
-                <span className="max-w-[160px] truncate font-mono">
-                  {activeSession.worktree.branch}
-                </span>
-                <span className="whitespace-nowrap">· ветка потеряна</span>
-              </span>
-            )}
+                <GitBranch size={13} />
+              );
+              if (!isActive) {
+                return (
+                  <span {...commonProps} className={className}>
+                    {icon}
+                  </span>
+                );
+              }
+              return (
+                <button
+                  {...commonProps}
+                  type="button"
+                  aria-label={`Отдельная ветка ${worktree.branch}: вмержить (squash)`}
+                  disabled={pending || mergingWorktree}
+                  onClick={() => {
+                    if (
+                      !window.confirm(
+                        `Влить ветку «${worktree.branch}» обратно${
+                          worktree.baseBranch ? ` в ветку «${worktree.baseBranch}»` : ''
+                        } одним squash-коммитом?\n\nНезакоммиченные изменения worktree будут автоматически закоммичены, затем все изменения ветки будут объединены в один squash-коммит в основной ветке, после чего worktree и ветка будут удалены.\n\nНезакоммиченные изменения в основной папке будут сохранены и возвращены поверх нового коммита; если они затрагивают те же файлы, что и ветка, вмерживание будет отклонено.`,
+                      )
+                    ) {
+                      return;
+                    }
+                    void mergeWorktree(activeSession.id).catch(() => undefined);
+                  }}
+                  className={className}
+                >
+                  {icon}
+                </button>
+              );
+            })()}
 
           <ContextUsageBadge usage={contextUsage} />
 
