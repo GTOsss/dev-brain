@@ -89,7 +89,7 @@ const DOT_WORKTREE_MISSING: SessionDot = {
 const DOT_PREPARATION: SessionDot = {
   kind: 'preparation',
   colorClass: 'bg-teal-400',
-  label: 'Подготовка к работе (задача не готова к выполнению)',
+  label: 'Подготовка к работе (подготовительная сессия по задаче)',
 };
 
 function uniqueChips(chips: SpecPathChip[]): SpecPathChip[] {

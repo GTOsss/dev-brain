@@ -547,7 +547,7 @@ export function WorkspacePage() {
           {activeSessionPresentation.preparation && (
             <span
               data-session-preparation="true"
-              title="Сессия помечена как подготовка к работе: задача не готова к выполнению — актуализирует задачу и при необходимости спецификацию, не выполняя саму задачу (код не меняется)."
+              title="Сессия помечена как подготовка к работе: не выполняет задачу и не меняет код проекта — актуализирует задачу (и при необходимости спецификацию) или помогает изучить/перепроверить выполненную задачу и ответить на вопрос по ней."
               className="flex shrink-0 items-center gap-1 rounded-md border border-teal-500/50 bg-teal-600/20 px-1.5 py-1 text-[11px] font-medium text-teal-200"
             >
               <FileText size={12} />

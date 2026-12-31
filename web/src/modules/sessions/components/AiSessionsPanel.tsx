@@ -675,7 +675,7 @@ export function AiSessionsPanel() {
                       {presentation.preparation && (
                         <span
                           data-session-preparation="true"
-                          title="Сессия помечена как подготовка к работе: задача не готова к выполнению — актуализирует задачу и при необходимости спецификацию, не выполняя саму задачу (код не меняется)."
+                          title="Сессия помечена как подготовка к работе: не выполняет задачу и не меняет код проекта — актуализирует задачу (и при необходимости спецификацию) или помогает изучить/перепроверить выполненную задачу и ответить на вопрос по ней."
                           className="inline-flex min-w-0 items-center gap-1 text-[10px] leading-tight text-teal-300"
                         >
                           <FileText size={10} className="shrink-0" />

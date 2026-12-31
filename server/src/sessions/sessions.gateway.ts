@@ -187,25 +187,6 @@ function isTaskReadyForWorktree(task: ProjectTask): boolean {
   return Boolean(task.worktree && task.status === 'ready');
 }
 
-/** Ответ harness без запуска: задача с флагом worktree в статусе «Выполнено» (не ready/draft). */
-function buildWorktreeNotReadyMessage(task: ProjectTask): string {
-  return (
-    `Задача «${task.title || task.id}» (${task.id}) в статусе «${TASK_STATUS_LABELS[task.status]}» — ` +
-    `отдельная ветка (worktree) и выполнение доступны только в статусе «Готово к работе». ` +
-    `Сначала сверьтесь со спецификацией и причешите задачу по skill task (${task.path}), ` +
-    `переведите её в статус «Готово к работе» и отправьте сообщение ещё раз.`
-  );
-}
-
-/** Ответ harness без запуска: задача не в статусе «Готово к работе» и без worktree. */
-function buildTaskNotReadyMessage(task: ProjectTask): string {
-  return (
-    `Задача «${task.title || task.id}» (${task.id}) в статусе «${TASK_STATUS_LABELS[task.status]}» — ` +
-    `harness выполняет задачи только в статусе «Готово к работе». ` +
-    `Переведите задачу в этот статус и отправьте сообщение ещё раз.`
-  );
-}
-
 /** Ответ harness без запуска: задача уже выполняется другой AI-сессией (статус «В работе»). */
 function buildTaskInProgressMessage(task: ProjectTask): string {
   const executor = task.executingSession;
@@ -224,43 +205,68 @@ const TASK_PREPARATION_WARNING =
 
 /**
  * Дополнительная инструкция для сессии в статусе «Подготовка к работе»
- * (черновик задачи): это подготовительная работа со спецификацией и
- * таск-менеджером, а не выполнение задачи. Работает и в worktree, если у
- * черновика стоит флаг `worktree: true`. Код проекта не меняется; спецификацию
- * при необходимости можно актуализировать по skill `spec`.
+ * (черновик или уже выполненная задача): это подготовительная работа со
+ * спецификацией и таск-менеджером, а не выполнение задачи. Работает и в
+ * worktree, если у задачи стоит флаг `worktree: true`. Код проекта не меняется;
+ * спецификацию при необходимости можно актуализировать по skill `spec`.
  */
-function buildDraftPolishPrompt(draftTasks: ProjectTask[], userPrompt: string): string {
-  const list = draftTasks
+function buildPreparationPrompt(tasks: ProjectTask[], userPrompt: string): string {
+  const list = tasks
     .map(
       (task) =>
         `- «${task.title || task.id}» (${task.id}), файл ${task.path} — статус «${TASK_STATUS_LABELS[task.status]}» (${task.status})` +
         (task.worktree ? ', флаг «Отдельная ветка» (worktree: true)' : ''),
     )
     .join('\n');
-  return [
+  const hasDone = tasks.some((task) => task.status === 'done');
+  // В подготовительной сессии задача могла быть уже причёсана в ready — режим
+  // остаётся подготовительным, поэтому инструкции по подготовке сохраняются.
+  const hasNonDone = tasks.length === 0 || tasks.some((task) => task.status !== 'done');
+  const lines = [
     `Предупреждение: ${TASK_PREPARATION_WARNING}`,
     'Вся сессия помечена как подготовительная работа со спецификацией и таск-менеджером',
     '(не выполнение задачи).',
     'Задача(и) сессии:',
     list,
     '',
-    'НЕ выполняй саму задачу и не вноси изменения в код проекта.',
-    'Это подготовительная работа: сверься со спецификацией (.spec/), при необходимости',
-    'актуализируй спецификацию по skill .opencode/skills/spec/SKILL.md (например, если задача',
-    'затрагивает описанные в ней контракты/поведение) и причеши файл(ы) задачи в .task-manager/',
-    'по skill .opencode/skills/task/SKILL.md (title, type, scope, priority, spec, тело: цель,',
-    'контекст, критерии готовности).',
-    'Если у задачи флаг worktree: true и сессия уже работает в отдельной ветке — правь файлы',
-    'в этом worktree; новые ветки не создавай и каталог не переключай.',
-    'Черновик переведи в статус «Готово к работе»: добавь или замени в frontmatter файла задачи',
-    'поле `status` на `status: ready` (если поля `status` нет — добавь его; файл не перемещай —',
-    'статус хранится в поле frontmatter).',
-    'После подготовки коротко отчитайся, что задача готова к работе; реализацию выполнять не нужно —',
-    'сессия остаётся подготовительной и не выполняет задачу.',
+  ];
+  if (hasDone) {
+    lines.push(
+      'Задача(и) в статусе «Выполнено» (done) уже выполнены: НЕ переделывай и не выполняй их',
+      'заново и НЕ вноси изменения в код проекта.',
+      'Помоги пользователю по этой задаче: изучи/перепроверь результат по спецификации (.spec/)',
+      'и файлу задачи, ответь на его вопрос по задаче; при необходимости можешь актуализировать',
+      'файл задачи в .task-manager/ по skill .opencode/skills/task/SKILL.md и спецификацию по',
+      'skill .opencode/skills/spec/SKILL.md.',
+      'Задача остаётся в статусе «Выполнено» (done) — не переводи её в ready/draft без явной',
+      'просьбы пользователя.',
+    );
+  }
+  if (hasNonDone) {
+    if (hasDone) lines.push('');
+    lines.push(
+      'НЕ выполняй саму задачу и не вноси изменения в код проекта.',
+      'Это подготовительная работа: сверься со спецификацией (.spec/), при необходимости',
+      'актуализируй спецификацию по skill .opencode/skills/spec/SKILL.md (например, если задача',
+      'затрагивает описанные в ней контракты/поведение) и причеши файл(ы) задачи в .task-manager/',
+      'по skill .opencode/skills/task/SKILL.md (title, type, scope, priority, spec, тело: цель,',
+      'контекст, критерии готовности).',
+      'Черновик переведи в статус «Готово к работе»: добавь или замени в frontmatter файла задачи',
+      'поле `status` на `status: ready` (если поля `status` нет — добавь его; файл не перемещай —',
+      'статус хранится в поле frontmatter).',
+      'После подготовки коротко отчитайся, что задача готова к работе; реализацию выполнять не нужно —',
+      'сессия остаётся подготовительной и не выполняет задачу.',
+    );
+  }
+  lines.push(
+    '',
+    'Если у задачи флаг worktree: true и сессия уже работает в отдельной ветке — работай с',
+    'файлами в этом worktree; новые ветки не создавай и каталог не переключай.',
     '',
     'Запрос пользователя:',
     userPrompt,
-  ].join('\n');
+  );
+  return lines.join('\n');
 }
 
 function formatFormAnswersText(formAnswers: MessageFormAnswers): string {
@@ -914,12 +920,15 @@ export class SessionsGateway implements OnGatewayConnection, OnGatewayDisconnect
         // `worktree: true` в статусе «Готово к работе» (ready), сессия
         // выполняется в своём git-worktree; дальше все прогоны сессии идут
         // в том же каталоге до вмерживания ветки.
-        // Черновик (draft) — это подготовка к работе: задача не готова к
-        // выполнению, вся сессия помечается как подготовительная и
-        // актуализирует задачу (и при необходимости спецификацию), не меняя код.
-        // Если у черновика `worktree: true`, отдельная ветка создаётся сразу и
-        // подготовка идёт в ней; без флага — в основной папке. Исполнение
-        // задачи выполняется отдельной сессией после перевода задачи в ready.
+        // Черновик (draft) и уже выполненная задача (done) — это подготовка к
+        // работе: вся сессия помечается как подготовительная и не выполняет
+        // задачу и не меняет код проекта. Для draft актуализируются задача (и
+        // при необходимости спецификация) с переводом в ready; для done агент
+        // помогает изучить/перепроверить результат или ответить на вопрос по
+        // задаче, оставляя её в done. Если у задачи `worktree: true`, отдельная
+        // ветка создаётся сразу и подготовка идёт в ней; без флага — в основной
+        // папке. Исполнение задачи выполняется отдельной сессией после перевода
+        // задачи в ready.
         const originTasks = origin?.tasks ?? session.origin?.tasks ?? [];
         let runProjectPath = project.path;
         const activeWorktree =
@@ -955,26 +964,10 @@ export class SessionsGateway implements OnGatewayConnection, OnGatewayDisconnect
               !(task.status === 'in-progress' && task.executingSession?.id === sessionId),
           );
           if (notReady.length > 0) {
-            const nonDraft = notReady.filter((task) => task.status !== 'draft');
-            if (nonDraft.length > 0) {
-              const blockedWorktree = nonDraft.find((task) => task.worktree);
-              if (blockedWorktree) {
-                await this.replyWithoutRun(
-                  room,
-                  sessionId,
-                  buildWorktreeNotReadyMessage(blockedWorktree),
-                );
-                return;
-              }
-              await this.replyWithoutRun(
-                room,
-                sessionId,
-                buildTaskNotReadyMessage(nonDraft[0]),
-              );
-              return;
-            }
-            // Все не-готовые задачи — черновики: сессия становится подготовкой
-            // к работе (на всю её жизнь), ветка для worktree-черновика создаётся ниже.
+            // Все не-готовые задачи — черновики (draft) или уже выполненные (done):
+            // сессия становится подготовкой к работе (на всю её жизнь), ветка для
+            // worktree-задачи создаётся ниже. Для done harness не выполняет задачу
+            // заново, а помогает изучить/перепроверить результат или ответить на вопрос.
             if (!session.preparation) {
               session.preparation = true;
               await this.sessions
@@ -1015,7 +1008,7 @@ export class SessionsGateway implements OnGatewayConnection, OnGatewayDisconnect
             ? referencedTasks.find(
                 (task) =>
                   task.worktree &&
-                  (task.status === 'draft' || task.status === 'ready'),
+                  (task.status === 'draft' || task.status === 'ready' || task.status === 'done'),
               ) ?? null
             : referencedTasks.find(isTaskReadyForWorktree) ?? null;
           if (worktreeTask) {
@@ -1054,7 +1047,7 @@ export class SessionsGateway implements OnGatewayConnection, OnGatewayDisconnect
           }
         }
         if (session.preparation) {
-          opencodePrompt = buildDraftPolishPrompt(referencedTasks, opencodePrompt);
+          opencodePrompt = buildPreparationPrompt(referencedTasks, opencodePrompt);
         }
 
         // Фиксируем прогон в БД ДО запуска воркера: после F5/рестарта бэкенд
