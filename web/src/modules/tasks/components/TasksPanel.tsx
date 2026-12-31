@@ -61,6 +61,8 @@ export function TasksPanel() {
   const sort = useTasksStore((state) => state.sort);
   const statusFilter = useTasksStore((state) => state.statusFilter);
   const selectedTaskId = useTasksStore((state) => state.selectedTaskId);
+  const explorerSelectedPath = useFileTreeStore((state) => state.selectedPath);
+  const openedFilePath = useFileTreeStore((state) => state.openedFilePath);
   const specPathHint = useTasksStore((state) => state.specPathHint);
   const loadTasks = useTasksStore((state) => state.load);
   const refreshTasks = useTasksStore((state) => state.refresh);
@@ -670,6 +672,8 @@ export function TasksPanel() {
         searchOpen={speedSearchOpen}
         searchQuery={searchActive ? speedSearch?.query ?? '' : ''}
         isRowSelected={isRowSelected}
+        explorerSelectedPath={explorerSelectedPath}
+        openedFilePath={openedFilePath}
         onRowClick={handleRowClick}
         onRowContextMenu={handleRowContextMenu}
         onTaskToggleStatus={(task) => {

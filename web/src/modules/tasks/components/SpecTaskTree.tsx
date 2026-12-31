@@ -38,6 +38,10 @@ export interface SpecTaskTreeProps {
   searchOpen: boolean;
   searchQuery: string;
   isRowSelected: (row: SpecTreeRow) => boolean;
+  /** Путь, выбранный в дереве проекта (`useFileTreeStore.selectedPath`). */
+  explorerSelectedPath?: string | null;
+  /** Путь файла, открытого в редакторе (`useFileTreeStore.openedFilePath`). */
+  openedFilePath?: string | null;
   onRowClick: (row: SpecTreeRow, event: ReactMouseEvent<HTMLDivElement>) => void;
   onRowContextMenu?: (row: SpecTreeRow, event: ReactMouseEvent<HTMLDivElement>) => void;
   onTaskToggleStatus?: (task: ProjectTask) => void;
@@ -113,6 +117,8 @@ export function SpecTaskTree({
   searchOpen,
   searchQuery,
   isRowSelected,
+  explorerSelectedPath = null,
+  openedFilePath = null,
   onRowClick,
   onRowContextMenu,
   onTaskToggleStatus,
@@ -130,6 +136,28 @@ export function SpecTaskTree({
   const listActive = listFocused || searchOpen;
   const gitEntries = useFileTreeStore((state) => state.gitEntries);
   const gitLookup = useMemo(() => buildGitTreeLookup(gitEntries), [gitEntries]);
+  // Количество вхождений задачи в дереве и ключ её основной (фокусной) строки:
+  // фокус — строка под курсором, если курсор стоит на одном из вхождений задачи,
+  // иначе первое вхождение. Остальные вхождения — дубликаты.
+  const taskOccurrences = useMemo(() => {
+    const counts = new Map<string, number>();
+    const keysByTask = new Map<string, string[]>();
+    for (const row of rows) {
+      if (row.kind !== 'task') continue;
+      counts.set(row.task.id, (counts.get(row.task.id) ?? 0) + 1);
+      const keys = keysByTask.get(row.task.id) ?? [];
+      keys.push(row.key);
+      keysByTask.set(row.task.id, keys);
+    }
+    const primaryKeys = new Map<string, string>();
+    for (const [taskId, keys] of keysByTask) {
+      primaryKeys.set(
+        taskId,
+        cursorKey && keys.includes(cursorKey) ? cursorKey : keys[0],
+      );
+    }
+    return { counts, primaryKeys };
+  }, [rows, cursorKey]);
 
   useEffect(() => {
     if (!cursorKey) return;
@@ -527,10 +555,37 @@ export function SpecTaskTree({
             const done = row.task.status === 'done';
             const label = row.task.title || row.task.id;
             const showCursor = isCursor && listActive;
+            const isExplorerSelected =
+              explorerSelectedPath !== null && row.task.path === explorerSelectedPath;
+            const isOpenedInEditor =
+              openedFilePath !== null && row.task.path === openedFilePath;
+            // Приоритет подсветки в полном списке: выбор в самом дереве задач
+            // (`isSelected`) → выбор файла в обозревателе → файл открыт в редакторе.
+            const taskHighlight: 'selected' | 'explorer' | 'opened' | null = compact
+              ? null
+              : isSelected
+                ? 'selected'
+                : isExplorerSelected
+                  ? 'explorer'
+                  : isOpenedInEditor
+                    ? 'opened'
+                    : null;
+            const occurrenceCount = taskOccurrences.counts.get(row.task.id) ?? 1;
+            const isDuplicateOccurrence =
+              taskHighlight !== null &&
+              occurrenceCount > 1 &&
+              taskOccurrences.primaryKeys.get(row.task.id) !== row.key;
+            const highlightAttr = taskHighlight
+              ? `${taskHighlight}${isDuplicateOccurrence ? '-duplicate' : ''}`
+              : undefined;
             const gitStatus = resolvePathGitStatus(row.task.path, gitLookup, 'file');
             const statusVisual = getGitStatusVisual(gitStatus);
             const showGitStatus =
-              Boolean(gitStatus) && !isSelected && !showCursor && (compact || !isCursor);
+              Boolean(gitStatus) &&
+              !isSelected &&
+              taskHighlight === null &&
+              !showCursor &&
+              (compact || !isCursor);
             const labelStatusClass = !done && showGitStatus ? statusVisual.textClass : '';
             const labelStrike = done || (showGitStatus && statusVisual.strike);
             const indent = compact
@@ -550,15 +605,27 @@ export function SpecTaskTree({
                 : showCursor
                   ? 'bg-[#2e436e] text-white'
                   : 'text-slate-300 hover:bg-white/5 hover:text-white'
-              : isSelected
-                ? listActive
-                  ? 'bg-[#314d82] text-white'
-                  : 'bg-[#393b40] text-slate-100'
-                : showCursor
-                  ? 'bg-[#2e436e] text-white'
-                  : isCursor
-                    ? 'bg-[#393b40] text-slate-100'
-                    : 'text-slate-300 hover:bg-white/5 hover:text-white';
+              : taskHighlight === 'selected'
+                ? isDuplicateOccurrence
+                  ? listActive
+                    ? 'bg-[#283c63] text-slate-200'
+                    : 'bg-[#30343a] text-slate-300'
+                  : listActive
+                    ? 'bg-[#314d82] text-white'
+                    : 'bg-[#393b40] text-slate-100'
+                : taskHighlight === 'explorer'
+                  ? isDuplicateOccurrence
+                    ? 'bg-[#234a40] text-emerald-50'
+                    : 'bg-[#2b6a57] text-white'
+                  : taskHighlight === 'opened'
+                    ? isDuplicateOccurrence
+                      ? 'bg-[#3a2f59] text-violet-50'
+                      : 'bg-[#4c3b7a] text-white'
+                    : showCursor
+                      ? 'bg-[#2e436e] text-white'
+                      : isCursor
+                        ? 'bg-[#393b40] text-slate-100'
+                        : 'text-slate-300 hover:bg-white/5 hover:text-white';
             return (
               <div
                 key={row.key}
@@ -570,6 +637,7 @@ export function SpecTaskTree({
                 data-task-row="true"
                 data-task-id={row.task.id}
                 data-spec-task-id={row.task.id}
+                data-task-highlight={highlightAttr}
                 title={
                   gitStatus
                     ? `${label}\n${row.task.path} — ${GIT_STATUS_LABELS[gitStatus]}`
