@@ -220,7 +220,10 @@
   через `ts-node/register/transpile-only`), `spawn(..., { detached: true, stdio: 'ignore' })`.
 - Файлы состояния — `<DATA_DIR>/merge-jobs/<projectKey>/<jobId>.json`
   (`projectKey` = первые 16 символов sha1 от `path.resolve(projectPath)`), `lock.json` —
-  mutex проекта. Запись журнала атомарная через temp+rename; worker пишет стадию до/после
+  mutex проекта. Запись журнала идёт через temp+rename (`writeJsonAtomic`), но на Windows
+  при ошибке `rename` целевой файл предварительно удаляется (`fs.rm`) и `rename`
+  повторяется — в этот момент читатель может увидеть отсутствие файла; `readJsonFile`
+  трактует любую ошибку чтения/парсинга как `null`. Worker пишет стадию до/после
   необратимого шага (write-ahead). Поля job'а:
   `jobId`, `sessionId`, `projectPath`, `branch`, `baseBranch`, `commitMessage`,
   `worktreePath`, `expectedHead`, `newCommit`, `stashRef`, `stashMessage`,
@@ -763,7 +766,9 @@ worktree без задачи: `type: chore`, `scope` = slug имени прое�
   старых записей не автоматизирована). Если API упал, а worker ещё жив, на
   `GET /sessions`/повторном запросе сервер ждёт его завершения; `worktree/merge-status`,
   наоборот, не блокируется на живом worker'е. UI-часть разделения ошибок соединения/действий
-  и перепроверки статуса после сетевой ошибки — задача `t-20261230-224246-6`.
+  и перепроверки статуса после сетевой ошибки — задача `t-20261230-224246-6`. Ложный
+  `NOT_FOUND` при чтении только что созданного/перезаписываемого job-файла — задача
+  `t-20261231-024927`.
 - Сверка с git на `GET /sessions` ленивая (при чтении списка), фонового watcher нет.
   Если ветку удалили вручную уже после того, как её коммиты были вмержены, отличить это
   от потери ветки нельзя: запись получает `missingAt` («ветка потеряна»), а не `mergedAt`.
