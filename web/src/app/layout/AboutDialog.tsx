@@ -13,6 +13,7 @@ import {
   getRuntimeOverlayPhase,
   getVisibleRuntimeError,
   isRuntimeApplyInProgress,
+  selectAvailableUpdate,
   shortCommit,
   useRuntimeStore,
 } from '@/modules/runtime';
@@ -112,7 +113,7 @@ export function AboutDialog({ open, onClose }: AboutDialogProps) {
 
   const active = enabled ? status?.active ?? null : null;
   const available = enabled ? status?.available ?? [] : [];
-  const latestAvailable = available[0] ?? null;
+  const availableUpdate = enabled ? selectAvailableUpdate(active, available) : null;
   const targetRelease = enabled
     ? status?.target ??
       pendingRelease ??
@@ -122,8 +123,8 @@ export function AboutDialog({ open, onClose }: AboutDialogProps) {
     : null;
   const applyingNow = enabled && (applying || overlayPhase !== null);
 
-  const changelogRelease = latestAvailable?.changelog?.trim()
-    ? latestAvailable
+  const changelogRelease = availableUpdate?.changelog?.trim()
+    ? availableUpdate
     : active?.changelog?.trim()
       ? active
       : null;
@@ -255,10 +256,10 @@ export function AboutDialog({ open, onClose }: AboutDialogProps) {
                   </div>
                 )}
 
-                {latestAvailable ? (
+                {availableUpdate ? (
                   <div
                     data-about-available="true"
-                    data-about-release={latestAvailable.id}
+                    data-about-release={availableUpdate.id}
                     className="space-y-2 rounded-lg border border-blue-400/30 bg-blue-500/[0.06] p-3"
                   >
                     <div className="flex flex-wrap items-center gap-2">
@@ -269,14 +270,14 @@ export function AboutDialog({ open, onClose }: AboutDialogProps) {
                         type="button"
                         data-about-apply="true"
                         disabled={applyingNow}
-                        onClick={() => requestUpdate(latestAvailable)}
+                        onClick={() => requestUpdate(availableUpdate)}
                         className="ml-auto inline-flex items-center gap-1.5 rounded-md bg-blue-600 px-2.5 py-1.5 text-[11px] font-semibold text-white transition hover:bg-blue-500 disabled:cursor-default disabled:opacity-50"
                       >
                         <ArrowDownToLine size={12} />
                         Обновить версию
                       </button>
                     </div>
-                    <ReleaseDetails release={latestAvailable} />
+                    <ReleaseDetails release={availableUpdate} />
                   </div>
                 ) : (
                   <div
@@ -318,7 +319,7 @@ export function AboutDialog({ open, onClose }: AboutDialogProps) {
             ) : changelogRelease ? (
               <div data-about-changelog="true">
                 <div className="mb-1 text-[11px] text-slate-500">
-                  {changelogRelease === latestAvailable ? 'Обновление' : 'Релиз'}:{' '}
+                  {changelogRelease === availableUpdate ? 'Обновление' : 'Релиз'}:{' '}
                   {changelogRelease.id}
                 </div>
                 <div className="max-h-64 overflow-y-auto rounded-lg border border-slate-700/60 bg-[#1e1f22] p-3">
