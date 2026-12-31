@@ -301,6 +301,8 @@ export interface Session {
   worktree?: SessionWorktree | null;
   /** Сессия помечена как подготовка к работе (черновик): правит задачу/спеку, не выполняя её. */
   preparation?: boolean;
+  /** Есть непрочитанный ответ harness (завершился, пока чат не был виден пользователю). */
+  unread?: boolean;
   createdAt: string;
   updatedAt: string;
 }

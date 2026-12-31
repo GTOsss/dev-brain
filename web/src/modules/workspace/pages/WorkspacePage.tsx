@@ -259,6 +259,42 @@ export function WorkspacePage() {
   const chatVisible = Boolean(activeSession) && activePanel === 'ai';
   const activeSessionSafeMode = Boolean(activeSession?.safeMode);
 
+  // Видимость открытого чата: панель `ai` активна, сайдбар видим, окно/вкладка
+  // активны. Видимый чат помечает сессию прочитанной и не становится
+  // непрочитанным при новом ответе; скрытый — наоборот.
+  const [windowActive, setWindowActive] = useState(() =>
+    typeof document === 'undefined'
+      ? true
+      : document.visibilityState === 'visible' && document.hasFocus(),
+  );
+  useEffect(() => {
+    const updateWindowActive = () => {
+      setWindowActive(document.visibilityState === 'visible' && document.hasFocus());
+    };
+    updateWindowActive();
+    window.addEventListener('focus', updateWindowActive);
+    window.addEventListener('blur', updateWindowActive);
+    document.addEventListener('visibilitychange', updateWindowActive);
+    return () => {
+      window.removeEventListener('focus', updateWindowActive);
+      window.removeEventListener('blur', updateWindowActive);
+      document.removeEventListener('visibilitychange', updateWindowActive);
+    };
+  }, []);
+  const visibleChatSessionId =
+    activeSession && activePanel === 'ai' && sidebarVisible && windowActive
+      ? activeSession.id
+      : null;
+  useEffect(() => {
+    useSessionsStore.getState().setVisibleSession(visibleChatSessionId);
+  }, [visibleChatSessionId]);
+  useEffect(
+    () => () => {
+      useSessionsStore.getState().setVisibleSession(null);
+    },
+    [],
+  );
+
   // Пока пользователь удерживает Alt, кнопки панели AI-сессии показывают свои Alt-связки.
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {

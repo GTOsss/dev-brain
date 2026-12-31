@@ -23,6 +23,17 @@ import type {
 } from '@/shared/types';
 
 let socket: Socket | null = null;
+/** Сессия, открытый чат которой пользователь реально видит на экране прямо сейчас. */
+let visibleSessionId: string | null = null;
+const markReadInFlight = new Set<string>();
+
+function emitSessionVisibility(currentSocket: Socket | null) {
+  if (!currentSocket?.connected) return;
+  currentSocket.emit('session:visibility', {
+    sessionId: visibleSessionId,
+    visible: Boolean(visibleSessionId),
+  });
+}
 
 const CONNECTION_LOST_ERROR = 'Соединение с сервером потеряно. Переподключение…';
 const CONNECTION_FAILED_ERROR = 'Не удалось подключиться к серверу AI-сессий';
@@ -240,7 +251,13 @@ interface SessionsState {
   load: (projectId: string) => Promise<void>;
   create: (projectId: string) => Promise<void>;
   remove: (id: string) => Promise<void>;
-  select: (id: string) => Promise<void>;
+  select: (id: string, options?: { markRead?: boolean }) => Promise<void>;
+  /** Помечает сессию прочитанной (оптимистично + `PATCH /sessions/:id`). */
+  markSessionRead: (id: string) => Promise<void>;
+  /** Помечает сессии непрочитанными/прочитанными вручную (контекстное меню). */
+  setSessionsUnread: (ids: string[], unread: boolean) => Promise<void>;
+  /** Сообщает серверу, какой чат реально виден на экране; видимый чат читается. */
+  setVisibleSession: (sessionId: string | null) => void;
   sendMessage: (content: string) => Promise<void>;
   stopGeneration: () => Promise<void>;
   requestActionComment: (messageId: string, actionId: string) => Promise<MessageActionComment>;
@@ -309,6 +326,7 @@ export const useSessionsStore = create<SessionsState>((set, get) => ({
       // Подписываемся на статусы всех сессий пользователя, чтобы список чатов
       // показывал работающие сессии независимо от выбранного чата.
       currentSocket.emit('sessions:subscribe');
+      emitSessionVisibility(currentSocket);
       const sessionId = get().activeSessionId;
       if (!sessionId) return;
       currentSocket.emit('session:join', { sessionId });
@@ -695,6 +713,7 @@ export const useSessionsStore = create<SessionsState>((set, get) => ({
         origin?: SessionOrigin;
         worktree?: SessionWorktree | null;
         preparation?: boolean;
+        unread?: boolean;
       }) => {
         set((state) => ({
           sessions: state.sessions.map((session) =>
@@ -707,6 +726,7 @@ export const useSessionsStore = create<SessionsState>((set, get) => ({
                   ...(typeof payload.preparation === 'boolean'
                     ? { preparation: payload.preparation }
                     : {}),
+                  ...(typeof payload.unread === 'boolean' ? { unread: payload.unread } : {}),
                 }
               : session,
           ),
@@ -727,6 +747,8 @@ export const useSessionsStore = create<SessionsState>((set, get) => ({
   disconnect: () => {
     const currentSocket = socket;
     socket = null;
+    visibleSessionId = null;
+    markReadInFlight.clear();
     currentSocket?.disconnect();
     set({
       connected: false,
@@ -768,7 +790,9 @@ export const useSessionsStore = create<SessionsState>((set, get) => ({
       const first = sessions.find((session) => session.id === storedId) ?? sessions[0] ?? null;
       persistActiveSession(projectId, first?.id ?? null);
       set({ sessions, activeSessionId: first?.id ?? null, loading: false });
-      if (first) void get().select(first.id);
+      // Автовыбор при загрузке проекта не помечает сессию прочитанной:
+      // читает её только явное открытие или видимый чат (session:visibility).
+      if (first) void get().select(first.id, { markRead: false });
     } catch (error) {
       if (get().projectId !== projectId) return;
       set({
@@ -835,7 +859,7 @@ export const useSessionsStore = create<SessionsState>((set, get) => ({
     }
   },
 
-  select: async (id) => {
+  select: async (id, options) => {
     const previous = get().activeSessionId;
     if (previous && previous !== id) {
       socket?.emit('session:leave', { sessionId: previous });
@@ -850,6 +874,7 @@ export const useSessionsStore = create<SessionsState>((set, get) => ({
       ...EMPTY_LIVE,
       actionCommentStreaming: {},
     });
+    if (options?.markRead !== false) void get().markSessionRead(id);
     if (socket?.connected) socket.emit('session:join', { sessionId: id });
     try {
       const messages = await api<Message[]>(`/sessions/${id}/messages`);
@@ -865,6 +890,90 @@ export const useSessionsStore = create<SessionsState>((set, get) => ({
         error: error instanceof Error ? error.message : 'Не удалось загрузить сообщения',
       });
     }
+  },
+
+  markSessionRead: async (id) => {
+    const session = get().sessions.find((item) => item.id === id);
+    if (!session || session.unread !== true) return;
+    if (markReadInFlight.has(id)) return;
+    markReadInFlight.add(id);
+    set((state) => ({
+      sessions: state.sessions.map((item) =>
+        item.id === id ? { ...item, unread: false } : item,
+      ),
+    }));
+    try {
+      const updated = await api<Session>(`/sessions/${id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ unread: false }),
+      });
+      set((state) => ({
+        sessions: state.sessions.map((item) =>
+          item.id === id ? { ...item, ...updated, unread: false } : item,
+        ),
+      }));
+    } catch {
+      set((state) => ({
+        sessions: state.sessions.map((item) =>
+          item.id === id ? { ...item, unread: true } : item,
+        ),
+      }));
+    } finally {
+      markReadInFlight.delete(id);
+    }
+  },
+
+  setSessionsUnread: async (ids, unread) => {
+    const targets = ids.filter((id) =>
+      get().sessions.some((session) => session.id === id),
+    );
+    if (targets.length === 0) return;
+    const targetSet = new Set(targets);
+    set((state) => ({
+      error: null,
+      sessions: state.sessions.map((session) =>
+        targetSet.has(session.id) ? { ...session, unread } : session,
+      ),
+    }));
+    await Promise.all(
+      targets.map(async (id) => {
+        try {
+          const updated = await api<Session>(`/sessions/${id}`, {
+            method: 'PATCH',
+            body: JSON.stringify({ unread }),
+          });
+          set((state) => ({
+            sessions: state.sessions.map((session) =>
+              session.id === id ? { ...session, ...updated, unread } : session,
+            ),
+          }));
+        } catch (error) {
+          set((state) => ({
+            error:
+              error instanceof Error
+                ? error.message
+                : 'Не удалось изменить признак непрочитанности',
+            sessions: state.sessions.map((session) =>
+              session.id === id ? { ...session, unread: !unread } : session,
+            ),
+          }));
+        }
+      }),
+    );
+  },
+
+  setVisibleSession: (sessionId) => {
+    const next =
+      sessionId && get().sessions.some((session) => session.id === sessionId)
+        ? sessionId
+        : null;
+    if (next === visibleSessionId) {
+      if (next) void get().markSessionRead(next);
+      return;
+    }
+    visibleSessionId = next;
+    emitSessionVisibility(socket);
+    if (next) void get().markSessionRead(next);
   },
 
   sendMessage: async (content) => {
@@ -1110,6 +1219,9 @@ export const useSessionsStore = create<SessionsState>((set, get) => ({
   reset: () => {
     const previous = get().activeSessionId;
     if (previous) socket?.emit('session:leave', { sessionId: previous });
+    visibleSessionId = null;
+    markReadInFlight.clear();
+    emitSessionVisibility(socket);
     set({
       projectId: null,
       sessions: [],

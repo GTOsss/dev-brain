@@ -92,6 +92,16 @@ export function SessionPreview({ session, presentation, anchorRect }: SessionPre
         <span className="min-w-0 flex-1 truncate font-medium text-slate-100" title={headerTitle}>
           {headerTitle}
         </span>
+        {presentation.unread && (
+          <span
+            data-session-preview-unread="true"
+            title="Непрочитанная сессия"
+            className="flex shrink-0 items-center gap-1 rounded border border-blue-500/40 bg-blue-600/15 px-1.5 py-0.5 text-[10px] font-medium text-blue-300"
+          >
+            <span className="h-1.5 w-1.5 rounded-full bg-blue-400" />
+            непрочитано
+          </span>
+        )}
         {presentation.preparation && (
           <span className="flex shrink-0 items-center gap-1 rounded border border-teal-500/40 bg-teal-600/15 px-1.5 py-0.5 text-[10px] font-medium text-teal-300">
             <FileText size={10} />

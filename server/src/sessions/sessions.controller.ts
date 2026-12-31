@@ -58,12 +58,16 @@ export class SessionsController {
   }
 
   @Patch(':id')
-  update(
+  async update(
     @CurrentUser() user: JwtUser,
     @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: UpdateSessionDto,
   ) {
-    return this.sessions.update(user.id, id, dto);
+    const updated = await this.sessions.update(user.id, id, dto);
+    if (dto.unread !== undefined) {
+      this.gateway.notifySessionUnread(user.id, id, updated.unread);
+    }
+    return updated;
   }
 
   @Delete(':id')

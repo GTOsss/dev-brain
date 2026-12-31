@@ -17,4 +17,8 @@ export class UpdateSessionDto {
   @IsString()
   @IsOptional()
   harnessPresetId?: string | null;
+
+  @IsBoolean()
+  @IsOptional()
+  unread?: boolean;
 }

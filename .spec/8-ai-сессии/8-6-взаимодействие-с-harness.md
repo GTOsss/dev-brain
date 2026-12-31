@@ -116,6 +116,15 @@
   после рестарта сервера `onModuleInit` подхватывает активные `session_runs` и незавершённые
   прогоны на диске (`_runs/<sessionId>/job.json`). Черновики композера удаляются при удалении
   сессии.
+- Непрочитанность при завершении прогона: после сохранения ответа/ошибки gateway вызывает
+  `applyRunCompletionUnread(sessionId)` — сессия становится непрочитанной (`sessions.unread =
+  true`, `session:updated { sessionId, unread: true }` владельцу), если открытый чат этой
+  сессии сейчас не виден ни одному сокету владельца (`session:visibility` из 8-1); видимый
+  чат остаётся/становится прочитанным. Правило действует для `consumeRun` (успех и ошибка
+  сохранения), `failRun`, `recoverOrFailRun` (восстановленный ответ) и `replyWithoutRun`.
+  Успешный/восстановленный ответ по-прежнему транслируется в комнату `session:<uuid>`
+  событием `message:done`; видимость чата на клиенте считается по активной панели `ai`,
+  видимому сайдбару и активным окну/вкладке.
 - Надёжность ответа harness (многоуровневая):
   1. Итоговый ответ сохраняется в `messages` идемпотентно (`upsertAssistantMessage` по заранее
      выделенному `assistantMessageId`); `created_at` всех сообщений задаётся только `now()` БД
@@ -202,7 +211,8 @@
 ### Socket.IO (`auth.token` — JWT; комната `session:<uuid>`)
 
 Общие события соединения (`session:join`/`session:leave`/`session:state`, `session:updated`,
-`session:error`, `sessions:subscribe`, `sessions:busy`, `session:busy`) — в
+`session:error`, `sessions:subscribe`, `sessions:busy`, `session:busy`,
+`session:visibility` и `session:updated { unread }`) — в
 `.spec/8-ai-сессии/8-1-список-ai-сессий.md`. Ниже — harness-события.
 
 Клиент → сервер:
@@ -412,7 +422,7 @@ reasoning → actions → content.
   `prepareEnvironment` и `HarnessRunnerService.startRun`, диагностические события
   `diagnostic` в `harness-worker.ts`; тест — `server/test/opencode-session-directory.test.ts`.
 - Надёжность сохранения/восстановление потерянного прогона: `consumeRun`, `recoverOrFailRun`,
-  `failRun` в `sessions.gateway.ts`; `archiveRun`/`cleanupRun`/`followRun` в
+  `failRun`, `applyRunCompletionUnread` в `sessions.gateway.ts`; `archiveRun`/`cleanupRun`/`followRun` в
   `harness-runner.service.ts`; `upsertAssistantMessage` в `sessions.service.ts`; плашки
   `recoveredFrom`/`lost` в `SessionMessageList.tsx`.
 - UI таймлайна/форматирования/рассуждений: `SessionMessageList.tsx`, `ActionTimeline.tsx`,

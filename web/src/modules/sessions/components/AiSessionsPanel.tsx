@@ -6,7 +6,17 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
 } from 'react';
-import { FileText, GitBranch, Loader2, Plus, Search, Trash2, X } from 'lucide-react';
+import {
+  FileText,
+  GitBranch,
+  Loader2,
+  Mail,
+  MailOpen,
+  Plus,
+  Search,
+  Trash2,
+  X,
+} from 'lucide-react';
 import { getListPageStep, getPageTargetIndex } from '@/shared/ui/listKeyboard';
 import { useProjectsStore } from '@/modules/projects';
 import { useSessionsStore } from '@/modules/sessions/store';
@@ -17,6 +27,12 @@ import { SessionPreview } from './SessionPreview';
 interface SpeedSearchState {
   query: string;
   matchIndex: number;
+}
+
+interface SessionContextMenuState {
+  x: number;
+  y: number;
+  sessionIds: string[];
 }
 
 function focusSessionContent() {
@@ -48,6 +64,7 @@ export function AiSessionsPanel() {
     create,
     remove,
     select,
+    setSessionsUnread,
   } = useSessionsStore();
 
   const [cursorId, setCursorId] = useState<string | null>(activeSessionId);
@@ -57,6 +74,7 @@ export function AiSessionsPanel() {
   const [hoveredId, setHoveredId] = useState<string | null>(null);
   const [previewRect, setPreviewRect] = useState<DOMRect | null>(null);
   const [speedSearch, setSpeedSearch] = useState<SpeedSearchState | null>(null);
+  const [contextMenu, setContextMenu] = useState<SessionContextMenuState | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
   const rowRefs = useRef(new Map<string, HTMLDivElement>());
   const speedSearchInputRef = useRef<HTMLInputElement | null>(null);
@@ -95,6 +113,32 @@ export function AiSessionsPanel() {
       return sessions.some((session) => session.id === previous) ? previous : null;
     });
   }, [sessions]);
+
+  useEffect(() => {
+    if (!contextMenu) return;
+    const close = () => setContextMenu(null);
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
+        setContextMenu(null);
+      }
+    };
+    document.addEventListener('mousedown', close);
+    document.addEventListener('keydown', onKeyDown, true);
+    return () => {
+      document.removeEventListener('mousedown', close);
+      document.removeEventListener('keydown', onKeyDown, true);
+    };
+  }, [contextMenu]);
+
+  useEffect(() => {
+    if (!contextMenu) return;
+    if (contextMenu.sessionIds.some((id) => sessions.some((session) => session.id === id))) {
+      return;
+    }
+    setContextMenu(null);
+  }, [contextMenu, sessions]);
 
   useEffect(() => {
     if (!speedSearchOpen) return;
@@ -242,6 +286,38 @@ export function AiSessionsPanel() {
     })();
   };
 
+  const openContextMenuAt = (x: number, y: number, sessionIds: string[]) => {
+    const ids = sessionIds.filter((id) =>
+      sessions.some((session) => session.id === id),
+    );
+    if (ids.length === 0) return;
+    const menuWidth = 216;
+    const menuHeight = 92;
+    setContextMenu({
+      x: Math.max(4, Math.min(x, window.innerWidth - menuWidth - 4)),
+      y: Math.max(4, Math.min(y, window.innerHeight - menuHeight - 4)),
+      sessionIds: ids,
+    });
+  };
+
+  const handleRowContextMenu = (
+    event: ReactMouseEvent<HTMLDivElement>,
+    sessionId: string,
+  ) => {
+    event.preventDefault();
+    event.stopPropagation();
+    setCursorId(sessionId);
+    let ids: string[];
+    if (selectedIds.has(sessionId)) {
+      ids = [...selectedIds];
+    } else {
+      ids = [sessionId];
+      setSelectedIds(new Set([sessionId]));
+      setSelectionAnchorId(sessionId);
+    }
+    openContextMenuAt(event.clientX, event.clientY, ids);
+  };
+
   const handleRowClick = (
     event: ReactMouseEvent<HTMLDivElement>,
     sessionId: string,
@@ -273,6 +349,30 @@ export function AiSessionsPanel() {
     const key = event.key;
     const currentIndex = cursorId ? sessions.findIndex((s) => s.id === cursorId) : -1;
     const modifier = event.ctrlKey || event.metaKey;
+
+    if (
+      key === 'ContextMenu' ||
+      event.code === 'ContextMenu' ||
+      (event.shiftKey && key === 'F10')
+    ) {
+      event.preventDefault();
+      event.stopPropagation();
+      const ids =
+        selectedIds.size > 0
+          ? [...selectedIds]
+          : cursorId
+            ? [cursorId]
+            : [sessions[0].id];
+      const targetId =
+        cursorId && ids.includes(cursorId) ? cursorId : ids[0];
+      const rect = rowRefs.current.get(targetId)?.getBoundingClientRect();
+      openContextMenuAt(
+        rect ? rect.left + 28 : 300,
+        rect ? rect.bottom : 120,
+        ids,
+      );
+      return;
+    }
 
     if (
       key === 'ArrowDown' ||
@@ -500,6 +600,7 @@ export function AiSessionsPanel() {
               const busy = busySessionIds[session.id] === true || (active && pending);
               const presentation = describeSession(session);
               const displayTitle = presentation.title;
+              const unread = presentation.unread;
               return (
                 <li
                   key={session.id}
@@ -519,9 +620,11 @@ export function AiSessionsPanel() {
                     aria-label={session.title}
                     data-session-selected={isSelected ? 'true' : undefined}
                     data-session-cursor={isCursor ? 'true' : undefined}
+                    data-session-unread={unread ? 'true' : 'false'}
                     data-session-kinds={presentation.dots.map((dot) => dot.kind).join(' ') || undefined}
                     onClick={(event) => handleRowClick(event, session.id)}
-                    className={`flex w-full cursor-pointer select-none items-start gap-2 px-3 py-1.5 pr-8 text-left text-sm transition ${
+                    onContextMenu={(event) => handleRowContextMenu(event, session.id)}
+                    className={`flex w-full cursor-pointer select-none items-start gap-1.5 px-2 py-1.5 pr-8 text-left text-sm transition ${
                       isCursor
                         ? listFocused || speedSearch
                           ? 'bg-[#2e436e] text-white'
@@ -530,12 +633,32 @@ export function AiSessionsPanel() {
                           ? 'bg-blue-600/30 text-white'
                           : active
                             ? 'bg-blue-600/20 text-slate-100'
-                            : 'text-slate-300 hover:bg-white/5 hover:text-white'
+                            : unread
+                              ? 'text-slate-200 hover:bg-white/5 hover:text-white'
+                              : 'text-slate-500 hover:bg-white/5 hover:text-slate-300'
                     }`}
                   >
+                    <span
+                      aria-hidden={unread ? undefined : true}
+                      className="mt-[5px] flex h-3 w-2 shrink-0 items-center justify-center"
+                    >
+                      {unread && (
+                        <span
+                          data-session-unread-indicator="true"
+                          role="img"
+                          title="Непрочитанная сессия"
+                          aria-label="Непрочитанная сессия"
+                          className="h-2 w-2 shrink-0 rounded-full bg-blue-400 shadow-[0_0_0_2px_rgba(96,165,250,0.25)]"
+                        />
+                      )}
+                    </span>
                     <div className="flex min-w-0 flex-1 flex-col gap-1">
                       {displayTitle && (
-                        <span className="min-w-0 truncate">
+                        <span
+                          className={`min-w-0 truncate ${
+                            unread ? 'font-semibold text-slate-100' : 'text-slate-500'
+                          }`}
+                        >
                           {renderSessionTitle(displayTitle)}
                         </span>
                       )}
@@ -705,6 +828,59 @@ export function AiSessionsPanel() {
           </button>
         </div>
       )}
+
+      {contextMenu && (() => {
+        const targets = sessions.filter((session) =>
+          contextMenu.sessionIds.includes(session.id),
+        );
+        if (targets.length === 0) return null;
+        const hasUnread = targets.some((session) => session.unread === true);
+        const hasRead = targets.some((session) => session.unread !== true);
+        return (
+          <div
+            data-session-context-menu="true"
+            role="menu"
+            aria-label="Действия с AI-сессиями"
+            className="fixed z-[140] w-52 rounded-lg border border-slate-700 bg-[#2b2d30] p-1 shadow-2xl"
+            style={{ left: contextMenu.x, top: contextMenu.y }}
+            onMouseDown={(event) => event.stopPropagation()}
+            onContextMenu={(event) => event.preventDefault()}
+          >
+            {hasRead && (
+              <button
+                type="button"
+                role="menuitem"
+                data-session-context-action="mark-unread"
+                onClick={() => {
+                  const ids = contextMenu.sessionIds;
+                  setContextMenu(null);
+                  void setSessionsUnread(ids, true);
+                }}
+                className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-xs text-slate-200 transition hover:bg-white/10"
+              >
+                <Mail size={12} />
+                Пометить непрочитанной
+              </button>
+            )}
+            {hasUnread && (
+              <button
+                type="button"
+                role="menuitem"
+                data-session-context-action="mark-read"
+                onClick={() => {
+                  const ids = contextMenu.sessionIds;
+                  setContextMenu(null);
+                  void setSessionsUnread(ids, false);
+                }}
+                className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-xs text-slate-200 transition hover:bg-white/10"
+              >
+                <MailOpen size={12} />
+                Пометить прочитанной
+              </button>
+            )}
+          </div>
+        );
+      })()}
 
       {previewSession && previewRect && (
         <SessionPreview

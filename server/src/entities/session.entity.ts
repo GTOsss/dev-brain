@@ -74,6 +74,14 @@ export class Session {
   @Column({ name: 'preparation', default: false })
   preparation: boolean;
 
+  /**
+   * Есть непрочитанный ответ harness: сессия становится непрочитанной, когда
+   * прогон завершился, а пользователь не видит открытый чат этой сессии.
+   * Существующие сессии при добавлении колонки считаются прочитанными.
+   */
+  @Column({ name: 'unread', default: false })
+  unread: boolean;
+
   @CreateDateColumn({ name: 'created_at' })
   createdAt: Date;
 

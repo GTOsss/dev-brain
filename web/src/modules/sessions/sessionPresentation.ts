@@ -52,6 +52,8 @@ export interface SessionPresentation {
   worktreeMissing: boolean;
   /** Сессия помечена как подготовка к работе (черновик задачи). */
   preparation: boolean;
+  /** Есть непрочитанный ответ harness. */
+  unread: boolean;
 }
 
 const DOT_TEXT: SessionDot = {
@@ -159,6 +161,7 @@ export function describeSession(session: Session): SessionPresentation {
   const worktreeMissing = Boolean(worktree && !worktreeMerged && worktree.missingAt);
   const worktreeActive = Boolean(worktree && !worktreeMerged && !worktreeMissing);
   const preparation = session.preparation === true;
+  const unread = session.unread === true;
   const dots: SessionDot[] = [];
   if (hasText || (!hasTask && !hasSpec)) dots.push(DOT_TEXT);
   if (hasTask) dots.push(DOT_TASK);
@@ -182,5 +185,6 @@ export function describeSession(session: Session): SessionPresentation {
     worktreeMerged,
     worktreeMissing,
     preparation,
+    unread,
   };
 }

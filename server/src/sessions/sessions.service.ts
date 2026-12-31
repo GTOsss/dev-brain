@@ -121,6 +121,11 @@ export class SessionsService implements OnModuleInit {
     await this.sessions.update({ id: sessionId }, { worktree });
   }
 
+  /** Меняет признак непрочитанного ответа сессии (серверные события прогона). */
+  async setSessionUnread(sessionId: string, unread: boolean): Promise<void> {
+    await this.sessions.update({ id: sessionId }, { unread });
+  }
+
   /** Помечает сессию как подготовку к работе (черновик задачи) на всю её жизнь. */
   async setSessionPreparation(sessionId: string, preparation: boolean): Promise<void> {
     await this.sessions.update({ id: sessionId }, { preparation });
@@ -858,6 +863,9 @@ export class SessionsService implements OnModuleInit {
           : this.harnessPresets.requirePresetId(dto.harnessPresetId);
       session.harnessPresetId = presetId;
       await this.users.update({ id: ownerId }, { harnessPresetId: presetId });
+    }
+    if (dto.unread !== undefined) {
+      session.unread = dto.unread;
     }
 
     return this.sessions.save(session);

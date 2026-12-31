@@ -4,6 +4,7 @@ import {
   ConnectedSocket,
   MessageBody,
   OnGatewayConnection,
+  OnGatewayDisconnect,
   SubscribeMessage,
   WebSocketGateway,
   WebSocketServer,
@@ -277,7 +278,7 @@ function formatFormAnswersText(formAnswers: MessageFormAnswers): string {
  * прогон превращался в понятное сообщение об ошибке в чате.
  */
 @WebSocketGateway({ cors: { origin: true, credentials: true } })
-export class SessionsGateway implements OnGatewayConnection, OnModuleInit {
+export class SessionsGateway implements OnGatewayConnection, OnGatewayDisconnect, OnModuleInit {
   @WebSocketServer()
   server: Server;
 
@@ -286,6 +287,12 @@ export class SessionsGateway implements OnGatewayConnection, OnModuleInit {
   private readonly liveSessions = new Map<string, LiveSessionState>();
   /** Владелец активной сессии — чтобы адресно рассылать `session:busy` в его комнату. */
   private readonly sessionOwners = new Map<string, string>();
+  /**
+   * Какую сессию пользователь реально видит на экране прямо сейчас (панель `ai`
+   * активна, сайдбар видим, окно/вкладка активны) — ключ: id сокета.
+   * Нужно, чтобы завершение прогона не помечало видимый чат непрочитанным.
+   */
+  private readonly visibleSessions = new Map<string, { ownerId: string; sessionId: string }>();
 
   constructor(
     private readonly jwt: JwtService,
@@ -309,6 +316,55 @@ export class SessionsGateway implements OnGatewayConnection, OnModuleInit {
       sessionId,
       worktree,
     });
+  }
+
+  /** Рассылает владельцу признак непрочитанности сессии. */
+  notifySessionUnread(ownerId: string, sessionId: string, unread: boolean): void {
+    this.server?.to(this.userRoom(ownerId)).emit('session:updated', {
+      sessionId,
+      unread,
+    });
+  }
+
+  /** Видит ли кто-то из сокетов владельца открытый чат этой сессии прямо сейчас. */
+  private isSessionVisible(ownerId: string, sessionId: string): boolean {
+    for (const entry of this.visibleSessions.values()) {
+      if (entry.ownerId === ownerId && entry.sessionId === sessionId) return true;
+    }
+    return false;
+  }
+
+  /**
+   * Завершение прогона: сессия становится непрочитанной, если открытый чат
+   * сейчас никто из клиентов владельца не видит; видимый чат остаётся прочитанным.
+   */
+  private async applyRunCompletionUnread(sessionId: string): Promise<void> {
+    try {
+      const session = await this.sessions.findById(sessionId);
+      if (!session) return;
+      const unread = !this.isSessionVisible(session.ownerId, sessionId);
+      if (session.unread === unread) return;
+      await this.sessions.setSessionUnread(sessionId, unread);
+      this.notifySessionUnread(session.ownerId, sessionId, unread);
+    } catch (error) {
+      this.logger.warn(
+        `Не удалось обновить признак непрочитанности сессии ${sessionId}: ${errorMessage(error)}`,
+      );
+    }
+  }
+
+  /** Открытый видимый чат сессии сразу помечает её прочитанной. */
+  private async markSessionReadByViewing(ownerId: string, sessionId: string): Promise<void> {
+    try {
+      const session = await this.sessions.findById(sessionId);
+      if (!session || session.ownerId !== ownerId || !session.unread) return;
+      await this.sessions.setSessionUnread(sessionId, false);
+      this.notifySessionUnread(ownerId, sessionId, false);
+    } catch (error) {
+      this.logger.warn(
+        `Не удалось пометить сессию ${sessionId} прочитанной: ${errorMessage(error)}`,
+      );
+    }
   }
 
   /** Задачи проекта, на которые ссылаются токены сообщения (в порядке токенов). */
@@ -355,6 +411,7 @@ export class SessionsGateway implements OnGatewayConnection, OnModuleInit {
         content,
       );
       this.emitToRoom(room, 'message:done', message);
+      await this.applyRunCompletionUnread(sessionId);
     } catch (error) {
       this.logger.error(
         `Не удалось сохранить ответное сообщение в сессии ${sessionId}: ${errorMessage(error)}`,
@@ -481,6 +538,37 @@ export class SessionsGateway implements OnGatewayConnection, OnModuleInit {
     } catch {
       client.disconnect();
     }
+  }
+
+  handleDisconnect(client: AuthenticatedSocket) {
+    this.visibleSessions.delete(client.id);
+  }
+
+  /**
+   * Клиент сообщает, какой чат он реально видит на экране (или что не видит
+   * ничего). Открытый видимый чат сразу считается прочитанным; завершение
+   * прогона в невидимой сессии делает её непрочитанной.
+   */
+  @SubscribeMessage('session:visibility')
+  async onSessionVisibility(
+    @ConnectedSocket() client: AuthenticatedSocket,
+    @MessageBody() body: { sessionId?: string | null; visible?: boolean },
+  ) {
+    const user = client.data.user;
+    if (!user) return;
+    if (!body?.visible || !body.sessionId) {
+      this.visibleSessions.delete(client.id);
+      return;
+    }
+    const sessionId = body.sessionId;
+    try {
+      await this.sessions.findOwned(user.id, sessionId);
+    } catch {
+      this.visibleSessions.delete(client.id);
+      return;
+    }
+    this.visibleSessions.set(client.id, { ownerId: user.id, sessionId });
+    await this.markSessionReadByViewing(user.id, sessionId);
   }
 
   private userRoom(userId: string) {
@@ -1228,6 +1316,7 @@ export class SessionsGateway implements OnGatewayConnection, OnModuleInit {
         );
       }
       this.emitToRoom(room, 'message:done', assistantMessage);
+      await this.applyRunCompletionUnread(sessionId);
 
       // Перед удалением каталога прогона гарантированно фиксируем id OpenCode-сессии
       // и итоговый статус (каталог архивируется в _history). Если это не удалось,
@@ -1267,6 +1356,7 @@ export class SessionsGateway implements OnGatewayConnection, OnModuleInit {
         type: 'error',
         content: message,
       });
+      await this.applyRunCompletionUnread(sessionId);
     }
   }
 
@@ -1402,6 +1492,7 @@ export class SessionsGateway implements OnGatewayConnection, OnModuleInit {
         if (assistantMessage) {
           this.emitToRoom(`session:${run.sessionId}`, 'message:done', assistantMessage);
         }
+        await this.applyRunCompletionUnread(run.sessionId);
         return true;
       } catch (error) {
         this.logger.warn(
@@ -1459,6 +1550,7 @@ export class SessionsGateway implements OnGatewayConnection, OnModuleInit {
         content: message,
       });
     }
+    await this.applyRunCompletionUnread(run.sessionId);
   }
 
   private addPendingPermission(

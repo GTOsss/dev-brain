@@ -52,7 +52,9 @@ export function AppLayout() {
   const navigate = useNavigate();
 
   const activeProjectId = useProjectsStore((s) => s.activeProjectId);
-  const sessionsCount = useSessionsStore((s) => s.sessions.length);
+  const unreadSessionsCount = useSessionsStore((s) =>
+    s.sessions.reduce((count, session) => count + (session.unread === true ? 1 : 0), 0),
+  );
   const { activePanel, sidebarVisible, togglePanel, sidebarWidths } = useWorkspaceStore();
   const tasksSidebarView = useWorkspaceStore((s) => s.tasksSidebarView);
   const setTasksSidebarView = useWorkspaceStore((s) => s.setTasksSidebarView);
@@ -634,9 +636,14 @@ export function AppLayout() {
             <span className="absolute left-[-2px] top-1/2 h-6 w-0.5 -translate-y-1/2 rounded-r bg-blue-400" />
           )}
           <Sparkles size={20} />
-          {sessionsCount > 0 && (
-            <span className="absolute right-0.5 top-0.5 min-w-4 rounded-full bg-blue-600 px-1 text-center text-[10px] font-semibold leading-4 text-white">
-              {sessionsCount}
+          {unreadSessionsCount > 0 && (
+            <span
+              data-sessions-unread-badge="true"
+              title={`Непрочитанных AI-сессий: ${unreadSessionsCount}`}
+              aria-label={`Непрочитанных AI-сессий: ${unreadSessionsCount}`}
+              className="absolute right-0.5 top-0.5 min-w-4 rounded-full bg-blue-600 px-1 text-center text-[10px] font-semibold leading-4 text-white"
+            >
+              {unreadSessionsCount}
             </span>
           )}
         </button>
