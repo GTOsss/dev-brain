@@ -19,6 +19,14 @@ import {
 import { AiSessionsPanel, useSessionsStore } from '@/modules/sessions';
 import { CommitChangesPanel, useGitCommitStore } from '@/modules/git';
 import { SpecViewSwitcher, TasksPanel, useTasksStore } from '@/modules/tasks';
+import {
+  RuntimeApplyOverlay,
+  RuntimeConfirmDialog,
+  RuntimeErrorNotice,
+  RuntimeUpdateButton,
+  isRuntimeApplyInProgress,
+  useRuntimeStore,
+} from '@/modules/runtime';
 import { PANEL_WIDTH_STEP, useWorkspaceStore } from '@/modules/workspace';
 import {
   EditorWorkspaceBridge,
@@ -181,6 +189,10 @@ export function AppLayout() {
     [],
   );
 
+  // Единственный опрос /runtime/status на приложение; таймеры и слушатели
+  // focus/visibilitychange снимаются при размонтировании AppLayout.
+  useEffect(() => useRuntimeStore.getState().start(), []);
+
   const focusCommitFileList = () => {
     const focus = () => {
       document
@@ -241,6 +253,10 @@ export function AppLayout() {
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
+      // На время блокирующего оверлея применения/отката релиза глобальные
+      // хоткеи недоступны.
+      if (isRuntimeApplyInProgress(useRuntimeStore.getState())) return;
+
       const isMod = event.ctrlKey || event.metaKey;
 
       // Shift+Insert в разделе «Задачи»: создать задачу (вне полей ввода/Monaco).
@@ -585,7 +601,13 @@ export function AppLayout() {
       <EditorWorkspaceBridge />
       <LanguageSettingsDialog />
       <SystemFilesDialog />
+      <RuntimeConfirmDialog />
+      <RuntimeApplyOverlay />
+      <RuntimeErrorNotice />
       <nav className="flex w-12 shrink-0 flex-col items-center gap-1 border-r border-black/40 bg-[#2b2d30] py-2">
+        {/* Глобальная кнопка обновления — первая в верхней группе activity bar;
+            Help → About (t-20261231-010352) при наличии ставится над ней. */}
+        <RuntimeUpdateButton />
         <button
           type="button"
           title="Проект (Alt+1)"

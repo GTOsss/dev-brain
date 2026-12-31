@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import { io, Socket } from 'socket.io-client';
 import { api } from '@/shared/api/client';
 import { getApiOrigin, isDesktopRuntime } from '@/shared/api/config';
+import { isRuntimeApplyInProgress, useRuntimeStore } from '@/modules/runtime/store';
 import { removeSessionDraft } from './drafts';
 import type {
   ActionCommentAssessment,
@@ -25,6 +26,20 @@ let socket: Socket | null = null;
 
 const CONNECTION_LOST_ERROR = 'Соединение с сервером потеряно. Переподключение…';
 const CONNECTION_FAILED_ERROR = 'Не удалось подключиться к серверу AI-сессий';
+
+export function isSessionsConnectionError(error: string | null | undefined): boolean {
+  return error === CONNECTION_LOST_ERROR || error === CONNECTION_FAILED_ERROR;
+}
+
+/**
+ * Пока применяется/откатывается релиз (оверлей runtime), обрыв Socket.IO
+ * ожидаем: connection-ошибки не записываем и не показываем, action-ошибки
+ * не трогаем. Когда разделение ошибок из t-20261230-224246-6 появится,
+ * эту временную подавляющую механику можно заменить.
+ */
+function shouldSuppressConnectionErrors(): boolean {
+  return isRuntimeApplyInProgress(useRuntimeStore.getState());
+}
 
 /**
  * В desktop-режиме всегда подключаемся к API напрямую по его origin.
@@ -309,21 +324,23 @@ export const useSessionsStore = create<SessionsState>((set, get) => ({
 
     currentSocket.on('disconnect', () => {
       if (socket !== currentSocket) return;
+      const suppress = shouldSuppressConnectionErrors();
       set({
         connected: false,
         pending: false,
         ...EMPTY_LIVE,
         busySessionIds: {},
         actionCommentStreaming: {},
-        error: CONNECTION_LOST_ERROR,
+        ...(suppress ? {} : { error: CONNECTION_LOST_ERROR }),
       });
     });
 
     currentSocket.on('connect_error', () => {
       if (socket !== currentSocket) return;
+      const suppress = shouldSuppressConnectionErrors();
       set({
         connected: false,
-        error: CONNECTION_FAILED_ERROR,
+        ...(suppress ? {} : { error: CONNECTION_FAILED_ERROR }),
         pending: false,
         stopping: false,
         busySessionIds: {},
@@ -856,7 +873,9 @@ export const useSessionsStore = create<SessionsState>((set, get) => ({
     const currentSocket = socket;
     if (!sessionId || !trimmed || get().pending) return;
     if (!currentSocket || !currentSocket.connected) {
-      set({ error: CONNECTION_LOST_ERROR });
+      if (!shouldSuppressConnectionErrors()) {
+        set({ error: CONNECTION_LOST_ERROR });
+      }
       throw new Error('Нет соединения с сервером');
     }
     set({
@@ -1108,3 +1127,13 @@ export const useSessionsStore = create<SessionsState>((set, get) => ({
     });
   },
 }));
+
+// При входе в ожидание apply/отката убираем уже показанную connection-ошибку;
+// ошибки действий при этом не трогаем.
+useRuntimeStore.subscribe((state, previous) => {
+  if (isRuntimeApplyInProgress(state) && !isRuntimeApplyInProgress(previous)) {
+    if (isSessionsConnectionError(useSessionsStore.getState().error)) {
+      useSessionsStore.setState({ error: null });
+    }
+  }
+});
