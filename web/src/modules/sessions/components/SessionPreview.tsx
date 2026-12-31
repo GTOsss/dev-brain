@@ -1,6 +1,6 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { GitBranch, ShieldCheck } from 'lucide-react';
+import { FileText, GitBranch, ShieldCheck } from 'lucide-react';
 import type { Session } from '@/shared/types';
 import { taskIdFromChip, type SpecPathChip } from '@/shared/specPaths';
 import { useTasksStore } from '@/modules/tasks/store';
@@ -92,6 +92,12 @@ export function SessionPreview({ session, presentation, anchorRect }: SessionPre
         <span className="min-w-0 flex-1 truncate font-medium text-slate-100" title={headerTitle}>
           {headerTitle}
         </span>
+        {presentation.preparation && (
+          <span className="flex shrink-0 items-center gap-1 rounded border border-teal-500/40 bg-teal-600/15 px-1.5 py-0.5 text-[10px] font-medium text-teal-300">
+            <FileText size={10} />
+            подготовка
+          </span>
+        )}
         {session.safeMode && (
           <span className="flex shrink-0 items-center gap-1 rounded border border-emerald-500/40 bg-emerald-600/15 px-1.5 py-0.5 text-[10px] font-medium text-emerald-300">
             <ShieldCheck size={10} />
@@ -110,6 +116,16 @@ export function SessionPreview({ session, presentation, anchorRect }: SessionPre
       </div>
 
       <div className="mt-2 flex max-h-[60vh] flex-col gap-2.5 overflow-hidden">
+        {presentation.preparation && (
+          <section
+            data-session-preparation="true"
+            className="rounded border border-teal-500/30 bg-teal-600/10 px-2 py-1.5 text-[11px] leading-snug text-teal-200"
+          >
+            Задача не готова к выполнению — будет осуществляться подготовительная работа:
+            сессия актуализирует задачу и при необходимости спецификацию, не выполняя саму
+            задачу (код не меняется).
+          </section>
+        )}
         {presentation.worktree && (
           <section className="flex flex-col gap-1">
             <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">

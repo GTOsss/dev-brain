@@ -42,7 +42,7 @@ export interface TaskUpdateInput {
 
 export interface TaskFrontmatterData {
   title?: string;
-  /** Статус задачи из frontmatter; отсутствие — fallback по каталогу/`draft`. */
+  /** Статус задачи из frontmatter; отсутствие — `draft`. */
   status?: TaskStatus;
   /** Тип Conventional Commits; отсутствие в файле читается как `chore` в ProjectTask. */
   type?: TaskType;
@@ -65,24 +65,18 @@ export interface ParsedTaskFile {
 
 export const TASK_DIR_NAME = '.task-manager';
 export const TASK_STATUSES: TaskStatus[] = ['draft', 'ready', 'done'];
-/** Легаси-каталоги статусов (`todo/` и `done/`): читаются как fallback, если в файле нет поля `status`. */
-export const LEGACY_TASK_STATUS_DIRS: Array<{ dir: string; fallbackStatus: TaskStatus }> = [
-  { dir: 'todo', fallbackStatus: 'draft' },
-  { dir: 'done', fallbackStatus: 'done' },
-];
 
-/** Разбирает значение статуса; легаси-`todo` → `draft`; неизвестное/пустое → undefined. */
+/** Разбирает значение статуса; неизвестное/пустое → undefined. */
 export function parseTaskStatus(value: unknown): TaskStatus | undefined {
   if (typeof value !== 'string') return undefined;
   const normalized = value.trim().toLowerCase();
   if (normalized === 'draft' || normalized === 'ready' || normalized === 'done') {
     return normalized;
   }
-  if (normalized === 'todo') return 'draft';
   return undefined;
 }
 
-/** Нормализует статус задачи; легаси-`todo` читается как `draft`, неизвестное → `draft`. */
+/** Нормализует статус задачи; неизвестное/пустое → `draft`. */
 export function normalizeTaskStatus(value: unknown): TaskStatus {
   return parseTaskStatus(value) ?? DEFAULT_TASK_STATUS;
 }

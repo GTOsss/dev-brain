@@ -26,14 +26,7 @@ export function normalizeTaskStatusInput(value: unknown): TaskStatus | undefined
   if (normalized === 'draft' || normalized === 'ready' || normalized === 'done') {
     return normalized;
   }
-  if (normalized === 'todo') return 'draft';
   return undefined;
-}
-
-/** Fallback статуса по пути (легаси-каталоги `todo`/`done`), если поля `status` в файле нет. */
-export function fallbackTaskStatusFromPath(relativePath: string): TaskStatus {
-  if (/^\.task-manager\/done\//i.test(relativePath)) return 'done';
-  return 'draft';
 }
 
 export function normalizeTaskTypeInput(value: unknown): TaskType {
@@ -244,7 +237,7 @@ export function applyTaskContentToMeta(task: ProjectTask, content: string): Proj
   return {
     ...task,
     title: parsed.data.title || task.id,
-    status: parsed.data.status ?? fallbackTaskStatusFromPath(task.path),
+    status: parsed.data.status ?? 'draft',
     type: normalizeTaskTypeInput(parsed.data.type),
     scope: normalizeTaskScopeInput(parsed.data.scope),
     priority: parsed.data.priority ?? 5,

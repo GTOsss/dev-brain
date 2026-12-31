@@ -677,6 +677,7 @@ export const useSessionsStore = create<SessionsState>((set, get) => ({
         title?: string;
         origin?: SessionOrigin;
         worktree?: SessionWorktree | null;
+        preparation?: boolean;
       }) => {
         set((state) => ({
           sessions: state.sessions.map((session) =>
@@ -686,6 +687,9 @@ export const useSessionsStore = create<SessionsState>((set, get) => ({
                   ...(typeof payload.title === 'string' ? { title: payload.title } : {}),
                   ...(payload.origin !== undefined ? { origin: payload.origin } : {}),
                   ...(payload.worktree !== undefined ? { worktree: payload.worktree } : {}),
+                  ...(typeof payload.preparation === 'boolean'
+                    ? { preparation: payload.preparation }
+                    : {}),
                 }
               : session,
           ),

@@ -1,7 +1,13 @@
 import { splitSpecSegments, toSpecPathChip, type SpecPathChip } from '@/shared/specPaths';
 import type { Session, SessionWorktree } from '@/shared/types';
 
-export type SessionDotKind = 'text' | 'task' | 'spec' | 'safe' | 'worktree';
+export type SessionDotKind =
+  | 'text'
+  | 'task'
+  | 'spec'
+  | 'safe'
+  | 'worktree'
+  | 'preparation';
 
 /** Кто включил режим отдельной ветки: задача с флагом `worktree` или пользователь вручную. */
 export type SessionWorktreeOrigin = 'task' | 'manual';
@@ -44,6 +50,8 @@ export interface SessionPresentation {
   worktreeMerged: boolean;
   /** Ветка/worktree пропали без признака мержа (сверка с git). */
   worktreeMissing: boolean;
+  /** Сессия помечена как подготовка к работе (черновик задачи). */
+  preparation: boolean;
 }
 
 const DOT_TEXT: SessionDot = {
@@ -75,6 +83,11 @@ const DOT_WORKTREE_MISSING: SessionDot = {
   kind: 'worktree',
   colorClass: 'bg-rose-400',
   label: 'Отдельная ветка (ветка потеряна)',
+};
+const DOT_PREPARATION: SessionDot = {
+  kind: 'preparation',
+  colorClass: 'bg-teal-400',
+  label: 'Подготовка к работе (задача не готова к выполнению)',
 };
 
 function uniqueChips(chips: SpecPathChip[]): SpecPathChip[] {
@@ -145,10 +158,12 @@ export function describeSession(session: Session): SessionPresentation {
   const worktreeMerged = Boolean(worktree?.mergedAt);
   const worktreeMissing = Boolean(worktree && !worktreeMerged && worktree.missingAt);
   const worktreeActive = Boolean(worktree && !worktreeMerged && !worktreeMissing);
+  const preparation = session.preparation === true;
   const dots: SessionDot[] = [];
   if (hasText || (!hasTask && !hasSpec)) dots.push(DOT_TEXT);
   if (hasTask) dots.push(DOT_TASK);
   if (hasSpec) dots.push(DOT_SPEC);
+  if (preparation) dots.push(DOT_PREPARATION);
   if (session.safeMode) dots.push(DOT_SAFE);
   if (worktreeActive) dots.push(DOT_WORKTREE);
   else if (worktreeMissing) dots.push(DOT_WORKTREE_MISSING);
@@ -166,5 +181,6 @@ export function describeSession(session: Session): SessionPresentation {
     worktreeActive,
     worktreeMerged,
     worktreeMissing,
+    preparation,
   };
 }

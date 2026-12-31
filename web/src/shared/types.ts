@@ -121,10 +121,10 @@ export const TASK_TYPES: readonly TaskType[] = [
 
 export interface ProjectTask {
   id: string;
-  /** Путь от корня проекта: `.task-manager/<id>.md` (легаси: `.task-manager/{todo,done}/<id>.md`). */
+  /** Путь от корня проекта: `.task-manager/<id>.md`. */
   path: string;
   title: string;
-  /** Статус из поля `status` frontmatter (fallback — легаси-каталог/draft). */
+  /** Статус из поля `status` frontmatter (отсутствие поля — `draft`). */
   status: TaskStatus;
   /** Тип Conventional Commits; отсутствие в файле → `chore`. */
   type: TaskType;
@@ -139,7 +139,7 @@ export interface ProjectTask {
   source: TaskSource;
   externalId: string | null;
   externalUrl: string | null;
-  /** Выполнять задачу в отдельной git-ветке (worktree AI-сессии; срабатывает только в статусе `ready`). */
+  /** Отдельная git-ветка (worktree) AI-сессии: выполнение в `ready` или подготовка черновика в `draft`. */
   worktree: boolean;
   /** В теле файла есть непустое описание. */
   hasBody: boolean;
@@ -299,6 +299,8 @@ export interface Session {
   origin?: SessionOrigin | null;
   /** Сессионный git-worktree (отдельная ветка), если включён флагом задачи. */
   worktree?: SessionWorktree | null;
+  /** Сессия помечена как подготовка к работе (черновик): правит задачу/спеку, не выполняя её. */
+  preparation?: boolean;
   createdAt: string;
   updatedAt: string;
 }

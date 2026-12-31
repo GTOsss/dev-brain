@@ -30,18 +30,26 @@
 - Флаг означает: сессия, сообщение которой ссылается на эту задачу
   (`/.task-manager/...`), должна выполняться в отдельной ветке, а не в рабочей копии
   основной ветки.
-- Автосоздание worktree выполняется только для задачи в статусе `ready` («Готово к работе»,
-  см. `10-1`): статус — единственный гейт выполнения и срабатывания `worktree: true`.
-  Задача в `draft` (черновик) не выполняется: прогон без worktree в основной папке
-  причёсывает её по skill `task` (сверка со спекой, метаданные и тело) и переводит поле
-  `status` во frontmatter в `ready` (файл не перемещается);
-  worktree создаётся на следующем сообщении/прогоне, когда задача уже в `ready` (проверяется
-  сохранённый `session.origin.tasks`, а не только первое сообщение). Если у задачи
-  `worktree: true`, но статус не `ready`, сервер не запускает harness и сразу отвечает
-  сообщением ассистента в чат: отдельная ветка и выполнение доступны только в `ready`
-  (с подсказкой причесать задачу и перевести её в `ready`). Статус берётся из поля `status`
-  frontmatter; легаси-каталоги `todo/`/`done/` — только fallback, если поля нет (`todo/` →
-  `draft`, `done/` → `done`).
+- Статус — гейт выполнения: harness выполняет задачу только в статусе `ready` («Готово к
+  работе», см. `10-1`); `worktree: true` у `ready`-задачи создаёт ветку и выполнение.
+  Задача в `draft` (черновик) не выполняется: сервер предупреждает «Задача не готова к
+  выполнению, будет осуществляться подготовительная работа», а сессия по ней на всю жизнь
+  помечается как «Подготовка к работе» (`sessions.preparation = true`, см. 8-1) — это
+  подготовительная работа со спецификацией и таск-менеджером, а не выполнение задачи:
+  harness по skill `task` сверяет задачу со спекой, актуализирует файл(ы) задачи в
+  `.task-manager/` (метаданные и тело), при необходимости по задаче актуализирует
+  спецификацию по skill `spec`, и переводит поле `status` во frontmatter в `ready` (файл не
+  перемещается; код проекта не меняется).
+- Подготовительный режим разрешён и через worktree: если у черновика `worktree: true`,
+  отдельная ветка/worktree создаётся сразу (как для `ready`), и вся подготовительная сессия
+  работает в ней; если флага нет — в основной папке. Вся сессия остаётся подготовительной
+  (все её сообщения — только актуализация файла задачи); для выполнения `ready`-задачи
+  запускается отдельная сессия (подготовительную ветку при необходимости вмерживают
+  squash-коммитом). Если у задачи `worktree: true`, но она уже не `draft` и не `ready`
+  (статус `done`), сервер не запускает harness и сразу отвечает сообщением ассистента в чат:
+  отдельная ветка и выполнение доступны только в `ready` (с подсказкой причесать задачу и
+  перевести её в `ready`). Статус берётся из поля `status` frontmatter (отсутствие поля —
+  `draft`).
 - Пользователь может включить отдельную ветку самостоятельно для любой сессии (в том числе
   без задачи) — тумблером «Ветка» в композере (см. ниже). Источник режима хранится в самом
   `SessionWorktree`: `taskId` заполнен, если ветку создала задача, и `null`, если ветка
@@ -83,17 +91,20 @@
   для этой сессии (`SessionsService.waitForWorktreeCreation`), чтобы не прочитать сессию без
   ещё не сохранённой ветки и не запустить harness в основном каталоге.
 - `SessionsGateway.onSend` берёт токены задач из `origin.tasks` первого сообщения либо из
-  сохранённого `session.origin.tasks` (для последующих сообщений — чтобы worktree создался
+  сохранённого `session.origin.tasks` (последующие сообщения — чтобы worktree создался
   после причёсывания задачи), через `TasksService.list` находит задачи и проверяет их
-  статус. Выполняется только задача в статусе `ready`; `draft` без `worktree: true`
-  причёсывается в основной папке (промпт с инструкцией не выполнять задачу, а обновить файл
-  по skill `task`, поменяв `status: draft` на `status: ready` во frontmatter), а не-`ready`
-  задача с `worktree: true` сразу
-  получает ответное сообщение ассистента (`message:done`) без запуска harness. Проверка
-  статуса действует до первого запуска harness/создания ветки (`!session.opencodeSessionId
-  && !activeWorktree`); повторные сообщения уже идущей сессии продолжают диалог.
-- Если задача в `ready` и с `worktree: true`, сервер до запуска harness вызывает
-  `WorktreesService.createForSession`:
+  статус. Выполняется только задача в статусе `ready`; не-`draft`/не-`ready` задача (`done`)
+  с `worktree: true` сразу получает ответное сообщение ассистента (`message:done`) без
+  запуска harness. `draft` (в том числе с `worktree: true`) переводит сессию в
+  подготовительный режим (`sessions.preparation = true`): в чат добавляется предупреждение
+  «Задача не готова к выполнению, будет осуществляться подготовительная работа», а промпт
+  `buildDraftPolishPrompt` на каждый прогон сессии запрещает выполнять задачу и менять код
+  проекта, разрешает актуализировать `.task-manager/` и при необходимости `.spec/` по skill
+  `spec` и требует перевести `status` в `ready`. Проверка статуса действует до первого
+  запуска harness/создания ветки (`!session.opencodeSessionId && !activeWorktree`).
+- Если у `ready`-задачи или у `draft`-черновика подготовительной сессии стоит
+  `worktree: true`, сервер до запуска harness вызывает `WorktreesService.createForSession`
+  с метаданными задачи (для черновика — тоже; подготовка идёт в его worktree):
   - определяет корень Git-репозитория, префикс папки проекта в репозитории и текущую ветку;
   - формирует снимок метаданных: `taskId`, `taskTitle`, `taskType`, `taskScope`,
     `sessionTitle` (очищенный от токенов-чипов заголовок сессии);
@@ -104,7 +115,7 @@
     `<sessionId[0..8]>`;
   - размещает worktree вне проекта в
     `<DATA_DIR>/worktrees/<projectId>/<sessionId>`;
-  - синхронизирует в worktree актуальные `.task-manager/*.md` и легаси `{todo,done}/*.md` из основной папки
+  - синхронизирует в worktree актуальные `.task-manager/*.md` из основной папки
     (worktree создан от `baseBranch` и не видит незакоммиченных правок задач);
   - возвращает `SessionWorktree`: `branch`, `path` (рабочий каталог проекта внутри
     worktree с учётом префикса подпапки), `baseBranch`, `baseCommit` (HEAD основной
@@ -307,7 +318,7 @@
 | `server/src/worktrees/worktrees.controller.ts`, `dto/merge-worktree.dto.ts` | `POST /api/worktrees/merge` (`MergeWorktreeDto`: `sessionId`/`branch`/`cwd`) + broadcast `session:updated` |
 | `server/src/worktrees/worktrees.module.ts` | Модуль `WorktreesModule` (импортирует `HarnessModule`, провайдит/экспортирует `WorktreesService`, `WorktreeMergeJobsService`) |
 | `server/src/entities/session.entity.ts` | Колонка `sessions.worktree` (jsonb `SessionWorktree \| null`) |
-| `server/src/sessions/sessions.gateway.ts` | В `onSend`: ожидание идущего ручного создания worktree (`waitForWorktreeCreation`), `findReferencedTasks` + гейт статуса задачи (`ready` выполняется, `draft` причёсывается промптом `buildDraftPolishPrompt`, не-`ready` с `worktree: true` сразу получает ответ `replyWithoutRun`), `isTaskReadyForWorktree` (только `worktree: true` + `status === 'ready'`), создание worktree по `origin.tasks`/сохранённому `session.origin.tasks`, выбор `runProjectPath`, `notifySessionWorktree`, выпуск `cliToken`/`cliApiUrl` для harness; fallback path в `recoverOrFailRun` |
+| `server/src/sessions/sessions.gateway.ts` | В `onSend`: ожидание идущего ручного создания worktree (`waitForWorktreeCreation`), `findReferencedTasks` + гейт статуса задачи (`ready` выполняется, `draft` помечает сессию `preparation: true` и получает промпт `buildDraftPolishPrompt` на каждый прогон независимо от флага worktree, `done` с `worktree: true` сразу получает ответ `replyWithoutRun`), `isTaskReadyForWorktree` (только `worktree: true` + `status === 'ready'`), создание worktree по `origin.tasks`/сохранённому `session.origin.tasks` (в том числе для `draft` с `worktree: true` в подготовительной сессии), выбор `runProjectPath`, `notifySessionWorktree`, выпуск `cliToken`/`cliApiUrl` для harness; fallback path в `recoverOrFailRun` |
 | `server/src/sessions/sessions.service.ts` | `setSessionWorktree`, `enableWorktree`/`performEnableWorktree` (ручное создание worktree с `taskId: null`, снимок метаданных, проверки активного прогона и уже использованной ветки, `pendingWorktreeCreations` и `waitForWorktreeCreation` для сериализации с `onSend`), `mergeWorktree` (проверки `ACTIVE_RUN`/`NOT_FOUND`, идемпотентность, сообщение по шаблону настроек, single-flight/`MERGE_IN_PROGRESS`, запуск/ожидание detached job, `finalizeMergeJob`), `mergeStatus`, `mergeWorktreeByLocation`, `reconcileWorktrees`, `onModuleInit`/`recoverProjectMerges`/`applyRecoveredMergeJobs` (восстановление прерванных job'ов, `mergedAt`, cleanup) |
 | `server/src/sessions/session-title.ts` | Очистка заголовков сессий от токенов `/.spec/...` и `/.task-manager/...`, заголовок-заглушка, `taskTitle` ручного worktree |
 | `server/src/sessions/sessions.controller.ts` | `POST /api/sessions/:id/worktree` (ручное включение), `POST /api/sessions/:id/worktree/merge` + broadcast `session:updated`, `GET /api/sessions/:id/worktree/merge-status`; в `GET /sessions` — сверка worktree/восстановление job'ов и рассылка обновлений |
@@ -361,7 +372,7 @@ interface SessionWorktree {
   missingAt?: string | null;  // ISO, когда сверка не нашла ветку/worktree без мержа
 }
 
-// .task-manager/<id>.md (статус — поле status frontmatter; легаси todo/done — fallback) и ProjectTask
+// .task-manager/<id>.md (статус — поле status frontmatter) и ProjectTask
 worktree: boolean;   // по умолчанию false; в YAML: worktree: true|false
 type: TaskType;      // по умолчанию/для старых задач chore
 scope: string | null; // допустимые символы [a-z0-9._-]; отсутствие → null, скобки в шаблоне не выводятся
@@ -468,6 +479,8 @@ worktree без задачи: `type: chore`, `scope` = slug имени прое�
   `POST /sessions/:id/worktree`), после вмерживания (`POST /sessions/:id/worktree/merge` или
   `POST /worktrees/merge`) и после сверки на `GET /sessions` (обнаружен мерж или потеря
   ветки). Клиент обновляет сессию в списке, если поле `worktree` пришло.
+  `session:updated { sessionId, preparation?: boolean }` рассылается в комнату сессии при
+  переводе сессии в подготовительный режим (черновик задачи).
 
 ## Как реализовано
 
@@ -502,11 +515,14 @@ worktree без задачи: `type: chore`, `scope` = slug имени прое�
 - `findReferencedTasks(user.id, project.id, taskTokens)` извлекает id задач из токенов
   `/.task-manager/.../<id>.md`, вызывает `TasksService.list` и возвращает найденные задачи.
   `isTaskReadyForWorktree(task)` требует `worktree: true` и `status === 'ready'`.
-  Не-`ready` задачи обрабатываются гейтом статуса: `draft` без флага — режим причёсывания
-  (`buildDraftPolishPrompt`), `draft`/`done` с `worktree: true` — немедленный ответ
-  `replyWithoutRun` (`buildWorktreeNotReadyMessage`), `done` без флага —
-  `buildTaskNotReadyMessage`; harness при этом не запускается.
-- Если задача найдена, вызывается `WorktreesService.createForSession({ sessionId,
+  Не-`ready` задачи обрабатываются гейтом статуса: `draft` (с флагом и без) — подготовка к
+  работе (`session.preparation = true` сохраняется в БД, рассылается `session:updated
+  { preparation: true }`, затем `buildDraftPolishPrompt` на каждый прогон сессии), `done` с
+  `worktree: true` — немедленный ответ `replyWithoutRun`
+  (`buildWorktreeNotReadyMessage`), `done` без флага — `buildTaskNotReadyMessage`; harness
+  при этом не запускается.
+- Для worktree-задачи (`ready` с `worktree: true` либо `draft` с `worktree: true` в
+  подготовительной сессии) вызывается `WorktreesService.createForSession({ sessionId,
   projectId, projectPath: project.path, taskId, taskTitle, taskType, taskScope,
   sessionTitle, projectName })`. Результат со снимком метаданных пишется в БД, в
   `session.worktree`, рассылается `session:updated`, и `job.projectPath` получает
@@ -516,8 +532,8 @@ worktree без задачи: `type: chore`, `scope` = slug имени прое�
   `rev-parse --is-inside-work-tree`, наличие `HEAD`, отказ от detached HEAD; значение
   `HEAD` сохраняется как `baseCommit`. Имя ветки — `dev-brain/<slug-задачи>-<taskId>`
   (`slugifyWorktreePart` + `safeBranchPart`, транслитерация кириллицы, коллизии `-2`, `-3`, …).
-  После создания каталога `syncTaskFiles` зеркалирует `.task-manager/*.md` и легаси
-  `todo/*.md`/`done/*.md` основной папки в worktree (worktree не видит незакоммиченных правок
+  После создания каталога `syncTaskFiles` зеркалирует `.task-manager/*.md` основной папки
+  в worktree (worktree не видит незакоммиченных правок
   задач). При ошибке
   каталог worktree удаляется, наружу бросается `BadRequestException` с текстом git-ошибки.
 - `runProjectPath` для первого прогона — путь worktree; для последующих сообщений, если
@@ -718,14 +734,15 @@ worktree без задачи: `type: chore`, `scope` = slug имени прое�
 ## Ограничения и не реализовано
 
 - Один worktree на сессию: ветка создаётся по сообщению с задачей `worktree: true`
-  (только в статусе `ready` — «Готово к работе») либо вручную тумблером «Ветка» в
+  (в статусе `ready` — «Готово к работе» — для выполнения, либо в статусе `draft` — для
+  подготовительной сессии «Подготовка к работе») либо вручную тумблером «Ветка» в
   композере до/во время работы сессии (если worktree ещё не было и нет активного прогона);
   после вмерживания или потери ветки повторно worktree в той же сессии не создаётся (нужна
   новая сессия). Автоматически по флагу задачи режим включается по токенам задач из первого
   сообщения или сохранённого `session.origin.tasks`, пока worktree ещё не создан.
 - UI настроек для `git.worktreeCommitMessageTemplate` нет — шаблон правится в
   `.dev-brain/settings.json` (эффективное значение читает сервер при мерже).
-- В worktree синхронизируются только `.task-manager/*.md` (и легаси `todo/`/`done/`); остальные
+- В worktree синхронизируются только `.task-manager/*.md`; остальные
   незакоммиченные изменения основной папки в worktree не переносятся (worktree создан от
   `baseBranch`).
 - Удаление сессии не останавливает detached-воркер и не удаляет активный worktree/ветку

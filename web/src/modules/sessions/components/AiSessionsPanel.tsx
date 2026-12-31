@@ -6,7 +6,7 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
 } from 'react';
-import { GitBranch, Loader2, Plus, Search, Trash2, X } from 'lucide-react';
+import { FileText, GitBranch, Loader2, Plus, Search, Trash2, X } from 'lucide-react';
 import { getListPageStep, getPageTargetIndex } from '@/shared/ui/listKeyboard';
 import { useProjectsStore } from '@/modules/projects';
 import { useSessionsStore } from '@/modules/sessions/store';
@@ -540,6 +540,16 @@ export function AiSessionsPanel() {
                         </span>
                       )}
                       <SessionChips chips={presentation.chips} />
+                      {presentation.preparation && (
+                        <span
+                          data-session-preparation="true"
+                          title="Сессия помечена как подготовка к работе: задача не готова к выполнению — актуализирует задачу и при необходимости спецификацию, не выполняя саму задачу (код не меняется)."
+                          className="inline-flex min-w-0 items-center gap-1 text-[10px] leading-tight text-teal-300"
+                        >
+                          <FileText size={10} className="shrink-0" />
+                          <span className="truncate">подготовка к работе</span>
+                        </span>
+                      )}
                       {presentation.worktree && (
                         <span
                           data-session-worktree={

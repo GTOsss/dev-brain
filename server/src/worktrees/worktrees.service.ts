@@ -240,58 +240,54 @@ export class WorktreesService {
     };
   }
 
-  /** Зеркалирует `.task-manager/*.md` и легаси `{todo,done}/*.md` основной папки в worktree. */
+  /** Зеркалирует `.task-manager/*.md` основной папки в worktree. */
   private async syncTaskFiles(sourceProjectPath: string, targetWorkPath: string): Promise<void> {
-    const sourceTaskRoot = path.join(sourceProjectPath, '.task-manager');
-    const targetTaskRoot = path.join(targetWorkPath, '.task-manager');
-    for (const dirName of ['', 'todo', 'done']) {
-      const sourceDir = dirName ? path.join(sourceTaskRoot, dirName) : sourceTaskRoot;
-      const targetDir = dirName ? path.join(targetTaskRoot, dirName) : targetTaskRoot;
-      let sourceEntries: Dirent[] = [];
-      try {
-        sourceEntries = await fs.readdir(sourceDir, { withFileTypes: true });
-      } catch {
-        continue;
+    const sourceDir = path.join(sourceProjectPath, '.task-manager');
+    const targetDir = path.join(targetWorkPath, '.task-manager');
+    let sourceEntries: Dirent[] = [];
+    try {
+      sourceEntries = await fs.readdir(sourceDir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    const sourceFiles = new Set(
+      sourceEntries
+        .filter(
+          (entry) =>
+            entry.isFile() &&
+            !entry.isSymbolicLink() &&
+            entry.name.toLowerCase().endsWith('.md'),
+        )
+        .map((entry) => entry.name),
+    );
+    let targetEntries: Dirent[] = [];
+    try {
+      targetEntries = await fs.readdir(targetDir, { withFileTypes: true });
+    } catch {
+      targetEntries = [];
+    }
+    for (const entry of targetEntries) {
+      if (
+        entry.isFile() &&
+        !entry.isSymbolicLink() &&
+        entry.name.toLowerCase().endsWith('.md') &&
+        !sourceFiles.has(entry.name)
+      ) {
+        await fs.rm(path.join(targetDir, entry.name), { force: true }).catch(() => undefined);
       }
-      const sourceFiles = new Set(
-        sourceEntries
-          .filter(
-            (entry) =>
-              entry.isFile() &&
-              !entry.isSymbolicLink() &&
-              entry.name.toLowerCase().endsWith('.md'),
-          )
-          .map((entry) => entry.name),
-      );
-      let targetEntries: Dirent[] = [];
-      try {
-        targetEntries = await fs.readdir(targetDir, { withFileTypes: true });
-      } catch {
-        targetEntries = [];
-      }
-      for (const entry of targetEntries) {
-        if (
-          entry.isFile() &&
-          !entry.isSymbolicLink() &&
-          entry.name.toLowerCase().endsWith('.md') &&
-          !sourceFiles.has(entry.name)
-        ) {
-          await fs.rm(path.join(targetDir, entry.name), { force: true }).catch(() => undefined);
-        }
-      }
-      if (sourceFiles.size === 0) continue;
-      await fs.mkdir(targetDir, { recursive: true });
-      for (const name of sourceFiles) {
-        const sourceFile = path.join(sourceDir, name);
-        const targetFile = path.join(targetDir, name);
-        const [sourceContent, targetContent] = await Promise.all([
-          fs.readFile(sourceFile, 'utf8').catch(() => null),
-          fs.readFile(targetFile, 'utf8').catch(() => null),
-        ]);
-        if (sourceContent === null) continue;
-        if (sourceContent !== targetContent) {
-          await fs.writeFile(targetFile, sourceContent, 'utf8');
-        }
+    }
+    if (sourceFiles.size === 0) return;
+    await fs.mkdir(targetDir, { recursive: true });
+    for (const name of sourceFiles) {
+      const sourceFile = path.join(sourceDir, name);
+      const targetFile = path.join(targetDir, name);
+      const [sourceContent, targetContent] = await Promise.all([
+        fs.readFile(sourceFile, 'utf8').catch(() => null),
+        fs.readFile(targetFile, 'utf8').catch(() => null),
+      ]);
+      if (sourceContent === null) continue;
+      if (sourceContent !== targetContent) {
+        await fs.writeFile(targetFile, sourceContent, 'utf8');
       }
     }
   }

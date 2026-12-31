@@ -121,6 +121,11 @@ export class SessionsService implements OnModuleInit {
     await this.sessions.update({ id: sessionId }, { worktree });
   }
 
+  /** Помечает сессию как подготовку к работе (черновик задачи) на всю её жизнь. */
+  async setSessionPreparation(sessionId: string, preparation: boolean): Promise<void> {
+    await this.sessions.update({ id: sessionId }, { preparation });
+  }
+
   /**
    * Включает режим отдельной ветки вручную (кнопка в композере), без привязки
    * к задаче. Создаёт worktree сразу, чтобы пользователь видел ветку до первого

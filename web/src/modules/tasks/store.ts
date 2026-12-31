@@ -40,7 +40,6 @@ function readSort(): TaskSort {
 function readStatusFilter(): TaskStatusFilter {
   try {
     const raw = localStorage.getItem(FILTER_KEY);
-    if (raw === 'todo') return 'draft';
     if (raw === 'draft' || raw === 'ready' || raw === 'done') return raw;
   } catch {
     // localStorage может быть недоступен

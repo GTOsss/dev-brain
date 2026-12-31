@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, type CSSProperties } from 're
 import {
   Check,
   FileCode2,
+  FileText,
   FoldVertical,
   FolderOpen,
   GitBranch,
@@ -476,6 +477,16 @@ export function WorkspacePage() {
         </div>
 
         <div className="flex shrink-0 flex-wrap items-center justify-end gap-1.5">
+          {activeSessionPresentation.preparation && (
+            <span
+              data-session-preparation="true"
+              title="Сессия помечена как подготовка к работе: задача не готова к выполнению — актуализирует задачу и при необходимости спецификацию, не выполняя саму задачу (код не меняется)."
+              className="flex shrink-0 items-center gap-1 rounded-md border border-teal-500/50 bg-teal-600/20 px-1.5 py-1 text-[11px] font-medium text-teal-200"
+            >
+              <FileText size={12} />
+              Подготовка к работе
+            </span>
+          )}
           {worktree &&
             (() => {
               const isMerged = Boolean(worktree.mergedAt);

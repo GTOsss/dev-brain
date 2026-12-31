@@ -47,7 +47,7 @@ function extractFrontmatterTitle(content: string): string | null {
 }
 
 function isTaskFilePath(relativePath: string): boolean {
-  return /^\.task-manager\/(?:(?:todo|done)\/[^/]+|[^/]+)\.md$/i.test(relativePath);
+  return /^\.task-manager\/[^/]+\.md$/i.test(relativePath);
 }
 
 interface ReloadEvent {

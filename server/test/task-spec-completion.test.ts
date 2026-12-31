@@ -85,12 +85,16 @@ test('task-spec-completion: тело и отсутствие frontmatter не д
 test('task-spec-completion: определение файла задачи', () => {
   const project = path.resolve('/tmp/project');
   assert.equal(
-    isTaskFilePath(project, path.join(project, '.task-manager', 'todo', 't-1.md')),
+    isTaskFilePath(project, path.join(project, '.task-manager', 't-1.md')),
     true,
   );
   assert.equal(
+    isTaskFilePath(project, path.join(project, '.task-manager', 'todo', 't-1.md')),
+    false,
+  );
+  assert.equal(
     isTaskFilePath(project, path.join(project, '.task-manager', 'done', 't-1.md')),
-    true,
+    false,
   );
   assert.equal(
     isTaskFilePath(project, path.join(project, '.task-manager', 'README.md')),

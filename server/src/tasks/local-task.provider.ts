@@ -7,8 +7,6 @@ import { promises as fs } from 'fs';
 import type { Dirent } from 'fs';
 import * as path from 'path';
 import {
-  DEFAULT_TASK_STATUS,
-  LEGACY_TASK_STATUS_DIRS,
   TASK_DIR_NAME,
   TASK_MAX_COUNT,
   TASK_MAX_FILE_BYTES,
@@ -22,7 +20,6 @@ import {
   setTaskMetaFieldInContent,
   setTaskWorktreeInContent,
   type TaskCreateInput,
-  type TaskStatus,
   type TaskUpdateInput,
 } from './task-frontmatter';
 import type { ProjectTask, TaskProvider } from './task.types';
@@ -64,10 +61,8 @@ function parseCreatedAt(value: string | undefined, fallbackMs: number): string {
 interface TaskFileCandidate {
   fileName: string;
   filePath: string;
-  /** Путь от корня проекта: `.task-manager/<id>.md` или легаси `.task-manager/todo/<id>.md`. */
+  /** Путь от корня проекта: `.task-manager/<id>.md`. */
   relativePath: string;
-  /** Статус, если в файле нет поля `status` (каталог легаси или `draft` для корня). */
-  fallbackStatus: TaskStatus;
 }
 
 function taskFromFile(
@@ -78,7 +73,7 @@ function taskFromFile(
   const id = candidate.fileName.replace(/\.md$/i, '');
   const parsed = parseTaskFrontmatter(content);
   const title = parsed.data.title || id;
-  const status = parsed.data.status ?? candidate.fallbackStatus;
+  const status = normalizeTaskStatus(parsed.data.status);
   return {
     id,
     path: candidate.relativePath,
@@ -100,8 +95,7 @@ function taskFromFile(
 
 /**
  * Локальный провайдер задач: Markdown-файлы в `.task-manager/` в корне проекта.
- * Статус хранится в поле `status` frontmatter (`draft`/`ready`/`done`); легаси-каталоги
- * `todo/` и `done/` читаются как fallback, если поля `status` в файле нет.
+ * Статус хранится в поле `status` frontmatter (`draft`/`ready`/`done`).
  */
 @Injectable()
 export class LocalTaskProvider implements TaskProvider {
@@ -116,37 +110,28 @@ export class LocalTaskProvider implements TaskProvider {
     return root;
   }
 
-  private taskFilePath(rootReal: string, dirName: string | null, taskId: string): string {
+  private taskFilePath(rootReal: string, taskId: string): string {
     if (!isSafeTaskId(taskId)) {
       throw new BadRequestException('Некорректный идентификатор задачи');
     }
     const root = this.taskRoot(rootReal);
-    const dir = dirName ? path.join(root, dirName) : root;
-    const file = path.join(dir, `${taskId}.md`);
+    const file = path.join(root, `${taskId}.md`);
     if (!isInside(root, file)) {
       throw new BadRequestException('Некорректный путь задачи');
     }
     return file;
   }
 
-  private candidate(rootReal: string, dirName: string | null, fileName: string): TaskFileCandidate {
+  private candidate(rootReal: string, fileName: string): TaskFileCandidate {
     const root = this.taskRoot(rootReal);
-    const dir = dirName ? path.join(root, dirName) : root;
-    const filePath = path.join(dir, fileName);
+    const filePath = path.join(root, fileName);
     if (!isInside(root, filePath)) {
       throw new BadRequestException('Некорректный путь задачи');
     }
-    const fallbackStatus: TaskStatus = dirName
-      ? LEGACY_TASK_STATUS_DIRS.find((item) => item.dir === dirName)?.fallbackStatus ??
-        DEFAULT_TASK_STATUS
-      : DEFAULT_TASK_STATUS;
     return {
       fileName,
       filePath,
-      relativePath: dirName
-        ? `${TASK_DIR_NAME}/${dirName}/${fileName}`
-        : `${TASK_DIR_NAME}/${fileName}`,
-      fallbackStatus,
+      relativePath: `${TASK_DIR_NAME}/${fileName}`,
     };
   }
 
@@ -173,17 +158,13 @@ export class LocalTaskProvider implements TaskProvider {
     return taskFromFile(candidate, content, stat.mtimeMs);
   }
 
-  private async listCandidates(
-    rootReal: string,
-    dirName: string | null,
-  ): Promise<TaskFileCandidate[]> {
+  private async listCandidates(rootReal: string): Promise<TaskFileCandidate[]> {
     const root = this.taskRoot(rootReal);
-    const dir = dirName ? path.join(root, dirName) : root;
-    const dirStat = await fs.lstat(dir).catch(() => null);
+    const dirStat = await fs.lstat(root).catch(() => null);
     if (!dirStat?.isDirectory() || dirStat.isSymbolicLink()) return [];
     let entries: Dirent[];
     try {
-      entries = await fs.readdir(dir, { withFileTypes: true });
+      entries = await fs.readdir(root, { withFileTypes: true });
     } catch {
       return [];
     }
@@ -196,21 +177,16 @@ export class LocalTaskProvider implements TaskProvider {
       )
       .map((entry) => entry.name)
       .sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' }))
-      .map((fileName) => this.candidate(rootReal, dirName, fileName));
+      .map((fileName) => this.candidate(rootReal, fileName));
   }
 
   private async findTask(
     rootReal: string,
     taskId: string,
   ): Promise<{ task: ProjectTask; filePath: string } | null> {
-    const dirs: Array<string | null> = [null, ...LEGACY_TASK_STATUS_DIRS.map((item) => item.dir)];
-    for (const dirName of dirs) {
-      const filePath = this.taskFilePath(rootReal, dirName, taskId);
-      const fileName = `${taskId}.md`;
-      const task = await this.readCandidate(this.candidate(rootReal, dirName, fileName));
-      if (task) return { task, filePath };
-    }
-    return null;
+    const filePath = this.taskFilePath(rootReal, taskId);
+    const task = await this.readCandidate(this.candidate(rootReal, `${taskId}.md`));
+    return task ? { task, filePath } : null;
   }
 
   async list(projectPath: string): Promise<ProjectTask[]> {
@@ -220,16 +196,12 @@ export class LocalTaskProvider implements TaskProvider {
     if (!rootStat?.isDirectory() || rootStat.isSymbolicLink()) return [];
 
     const tasks: ProjectTask[] = [];
-    const dirs: Array<string | null> = [null, ...LEGACY_TASK_STATUS_DIRS.map((item) => item.dir)];
-    for (const dirName of dirs) {
-      const candidates = await this.listCandidates(rootReal, dirName);
-      for (const candidate of candidates) {
-        if (tasks.length >= TASK_MAX_COUNT) break;
-        if (!isInside(rootReal, candidate.filePath)) continue;
-        const task = await this.readCandidate(candidate);
-        if (task && !tasks.some((item) => item.id === task.id)) tasks.push(task);
-      }
+    const candidates = await this.listCandidates(rootReal);
+    for (const candidate of candidates) {
       if (tasks.length >= TASK_MAX_COUNT) break;
+      if (!isInside(rootReal, candidate.filePath)) continue;
+      const task = await this.readCandidate(candidate);
+      if (task) tasks.push(task);
     }
 
     return tasks.sort((a, b) => {
@@ -240,15 +212,10 @@ export class LocalTaskProvider implements TaskProvider {
   }
 
   private async taskIdExists(rootReal: string, taskId: string): Promise<boolean> {
-    const dirs: Array<string | null> = [null, ...LEGACY_TASK_STATUS_DIRS.map((item) => item.dir)];
-    for (const dirName of dirs) {
-      const exists = await fs
-        .stat(this.taskFilePath(rootReal, dirName, taskId))
-        .then(() => true)
-        .catch(() => false);
-      if (exists) return true;
-    }
-    return false;
+    return fs
+      .stat(this.taskFilePath(rootReal, taskId))
+      .then(() => true)
+      .catch(() => false);
   }
 
   async create(projectPath: string, input: TaskCreateInput): Promise<ProjectTask> {
@@ -283,7 +250,7 @@ export class LocalTaskProvider implements TaskProvider {
       scope: input.scope,
       body: input.body,
     });
-    const candidate = this.candidate(rootReal, null, `${taskId}.md`);
+    const candidate = this.candidate(rootReal, `${taskId}.md`);
     await fs.writeFile(candidate.filePath, content, { encoding: 'utf8', flag: 'wx' });
     const stat = await fs.stat(candidate.filePath);
     return taskFromFile(candidate, content, stat.mtimeMs);

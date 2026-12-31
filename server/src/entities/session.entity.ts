@@ -66,6 +66,14 @@ export class Session {
   @Column({ type: 'jsonb', nullable: true })
   worktree: SessionWorktree | null;
 
+  /**
+   * Сессия помечена как подготовка к работе (черновик задачи): задача не
+   * готова к выполнению, сессия актуализирует задачу и при необходимости
+   * спецификацию, не выполняя саму задачу (код проекта не меняется).
+   */
+  @Column({ name: 'preparation', default: false })
+  preparation: boolean;
+
   @CreateDateColumn({ name: 'created_at' })
   createdAt: Date;
 
