@@ -90,12 +90,14 @@ function taskFromFile(
     externalUrl: parsed.data.externalUrl ?? null,
     worktree: parsed.data.worktree === true,
     hasBody: parsed.body.trim().length > 0,
+    executingSession: null,
   };
 }
 
 /**
  * Локальный провайдер задач: Markdown-файлы в `.task-manager/` в корне проекта.
- * Статус хранится в поле `status` frontmatter (`draft`/`ready`/`done`).
+ * Статус хранится в поле `status` frontmatter (`draft`/`ready`/`in-progress`/`done`);
+ * `in-progress` — эффективный статус от `TasksService`, пока задачу выполняет AI-сессия.
  */
 @Injectable()
 export class LocalTaskProvider implements TaskProvider {

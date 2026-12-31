@@ -40,7 +40,14 @@ function readSort(): TaskSort {
 function readStatusFilter(): TaskStatusFilter {
   try {
     const raw = localStorage.getItem(FILTER_KEY);
-    if (raw === 'draft' || raw === 'ready' || raw === 'done') return raw;
+    if (
+      raw === 'draft' ||
+      raw === 'ready' ||
+      raw === 'in-progress' ||
+      raw === 'done'
+    ) {
+      return raw;
+    }
   } catch {
     // localStorage может быть недоступен
   }
@@ -300,7 +307,8 @@ export const useTasksStore = create<TasksState>((set, get) => ({
         body: JSON.stringify(payload),
       });
       if (get().projectId !== projectId) return;
-      const shouldResetFilter = get().statusFilter === 'done';
+      const shouldResetFilter =
+        get().statusFilter !== 'all' && get().statusFilter !== created.status;
       if (shouldResetFilter) persistString(FILTER_KEY, 'all');
       set((state) => ({
         tasks: [created, ...state.tasks.filter((task) => task.id !== created.id)],
@@ -480,6 +488,7 @@ export const useTasksStore = create<TasksState>((set, get) => ({
       settings.statusFilter === 'all' ||
       settings.statusFilter === 'draft' ||
       settings.statusFilter === 'ready' ||
+      settings.statusFilter === 'in-progress' ||
       settings.statusFilter === 'done'
     ) {
       persistString(FILTER_KEY, settings.statusFilter);
@@ -504,3 +513,15 @@ export const useTasksStore = create<TasksState>((set, get) => ({
     set({ specPathHint: path });
   },
 }));
+
+// Live-обновление эффективных статусов задач (старт/завершение выполнения в AI-сессии):
+// сервер шлёт `tasks:changed`, sessions store пробрасывает его DOM-событием.
+if (typeof window !== 'undefined') {
+  window.addEventListener('dev-brain:tasks-changed', (event) => {
+    const detail = (event as CustomEvent<{ projectId?: string }>).detail;
+    const state = useTasksStore.getState();
+    if (!state.projectId) return;
+    if (detail?.projectId && detail.projectId !== state.projectId) return;
+    void state.refresh();
+  });
+}

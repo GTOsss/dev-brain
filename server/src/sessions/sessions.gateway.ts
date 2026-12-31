@@ -178,6 +178,7 @@ function buildFormAnswers(form: OpencodeForm, answer: OpencodeFormAnswer): Messa
 const TASK_STATUS_LABELS: Record<ProjectTask['status'], string> = {
   draft: 'Черновик',
   ready: 'Готово к работе',
+  'in-progress': 'В работе',
   done: 'Выполнено',
 };
 
@@ -202,6 +203,18 @@ function buildTaskNotReadyMessage(task: ProjectTask): string {
     `Задача «${task.title || task.id}» (${task.id}) в статусе «${TASK_STATUS_LABELS[task.status]}» — ` +
     `harness выполняет задачи только в статусе «Готово к работе». ` +
     `Переведите задачу в этот статус и отправьте сообщение ещё раз.`
+  );
+}
+
+/** Ответ harness без запуска: задача уже выполняется другой AI-сессией (статус «В работе»). */
+function buildTaskInProgressMessage(task: ProjectTask): string {
+  const executor = task.executingSession;
+  const who = executor
+    ? `AI-сессия «${executor.title || executor.id}» (${executor.id})`
+    : 'другая AI-сессия';
+  return (
+    `Задача «${task.title || task.id}» (${task.id}) уже находится в работе: её выполняет ${who}. ` +
+    `Дождитесь завершения выполнения (или остановите генерацию в этой сессии) и отправьте сообщение ещё раз.`
   );
 }
 
@@ -324,6 +337,11 @@ export class SessionsGateway implements OnGatewayConnection, OnGatewayDisconnect
       sessionId,
       unread,
     });
+  }
+
+  /** Сообщает владельцу, что эффективные статусы задач проекта могли измениться. */
+  notifyTasksChanged(ownerId: string, projectId: string): void {
+    this.server?.to(this.userRoom(ownerId)).emit('tasks:changed', { projectId });
   }
 
   /** Видит ли кто-то из сокетов владельца открытый чат этой сессии прямо сейчас. */
@@ -916,7 +934,26 @@ export class SessionsGateway implements OnGatewayConnection, OnGatewayDisconnect
         // ветки: повторные сообщения в уже идущей сессии продолжают диалог.
         const gateTaskStatus = !session.opencodeSessionId && !activeWorktree;
         if (gateTaskStatus && referencedTasks.length > 0) {
-          const notReady = referencedTasks.filter((task) => task.status !== 'ready');
+          // Задача в статусе «В работе» выполняется другой AI-сессией — не даём
+          // запустить её повторно. Активная сессия-исполнитель продолжает работу.
+          const busyOther = referencedTasks.find(
+            (task) =>
+              task.status === 'in-progress' &&
+              task.executingSession?.id !== sessionId,
+          );
+          if (busyOther) {
+            await this.replyWithoutRun(
+              room,
+              sessionId,
+              buildTaskInProgressMessage(busyOther),
+            );
+            return;
+          }
+          const notReady = referencedTasks.filter(
+            (task) =>
+              task.status !== 'ready' &&
+              !(task.status === 'in-progress' && task.executingSession?.id === sessionId),
+          );
           if (notReady.length > 0) {
             const nonDraft = notReady.filter((task) => task.status !== 'draft');
             if (nonDraft.length > 0) {
@@ -1029,6 +1066,8 @@ export class SessionsGateway implements OnGatewayConnection, OnGatewayDisconnect
           opencodeSessionId: session.opencodeSessionId,
         });
         runRef.persisted = true;
+        // Задача(и) сессии теперь «В работе» — сообщаем клиентам об обновлении статусов.
+        this.notifyTasksChanged(user.id, project.id);
 
         const preset = this.harnessPresets.findPreset(session.harnessPresetId) ?? null;
         const model = await this.harnessPresets.resolveModel(preset);
@@ -1068,6 +1107,7 @@ export class SessionsGateway implements OnGatewayConnection, OnGatewayDisconnect
       });
     } finally {
       this.markSessionIdle(sessionId);
+      this.notifyTasksChanged(user.id, project.id);
     }
   }
 
@@ -1076,12 +1116,17 @@ export class SessionsGateway implements OnGatewayConnection, OnGatewayDisconnect
     const live = createLiveState();
     this.activeSessions.add(sessionId);
     this.liveSessions.set(sessionId, live);
+    let tasksOwner: { ownerId: string; projectId: string } | null = null;
 
     void (async () => {
       try {
         const job = await this.harnessRuns.getJob(sessionId);
         const session = await this.sessions.findById(sessionId);
-        if (session) this.bindSessionOwner(sessionId, session.ownerId);
+        if (session) {
+          this.bindSessionOwner(sessionId, session.ownerId);
+          tasksOwner = { ownerId: session.ownerId, projectId: session.projectId };
+          this.notifyTasksChanged(session.ownerId, session.projectId);
+        }
         const activeRun = await this.sessions.findActiveRunBySession(sessionId).catch(() => null);
         if (!job || !session) {
           if (activeRun) {
@@ -1134,6 +1179,9 @@ export class SessionsGateway implements OnGatewayConnection, OnGatewayDisconnect
         this.logger.error(`Не удалось восстановить прогон сессии ${sessionId}: ${errorMessage(error)}`);
       } finally {
         this.markSessionIdle(sessionId);
+        if (tasksOwner) {
+          this.notifyTasksChanged(tasksOwner.ownerId, tasksOwner.projectId);
+        }
       }
     })();
   }

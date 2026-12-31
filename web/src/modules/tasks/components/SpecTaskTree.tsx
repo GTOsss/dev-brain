@@ -50,6 +50,8 @@ export interface SpecTaskTreeProps {
   onRowClick: (row: SpecTreeRow, event: ReactMouseEvent<HTMLDivElement>) => void;
   onRowContextMenu?: (row: SpecTreeRow, event: ReactMouseEvent<HTMLDivElement>) => void;
   onTaskToggleStatus?: (task: ProjectTask) => void;
+  /** Открыть AI-сессию, которая выполняет задачу (статус «В работе»). */
+  onTaskOpenSession?: (task: ProjectTask) => void;
   onFocus: () => void;
   onBlur: () => void;
   onKeyDown: (event: ReactKeyboardEvent<HTMLDivElement>) => void;
@@ -135,6 +137,7 @@ export function SpecTaskTree({
   onRowClick,
   onRowContextMenu,
   onTaskToggleStatus,
+  onTaskOpenSession,
   onFocus,
   onBlur,
   onKeyDown,
@@ -566,6 +569,8 @@ export function SpecTaskTree({
 
             // Задача.
             const done = row.task.status === 'done';
+            const inProgress = row.task.status === 'in-progress';
+            const executingSession = row.task.executingSession ?? null;
             const label = row.task.title || row.task.id;
             const showCursor = isCursor && listActive;
             const isExplorerSelected =
@@ -650,13 +655,17 @@ export function SpecTaskTree({
                 data-task-row="true"
                 data-task-id={row.task.id}
                 data-task-status={row.task.status}
+                data-task-executing-session={executingSession?.id ?? undefined}
                 data-spec-task-id={row.task.id}
                 data-task-highlight={highlightAttr}
                 title={
                   (gitStatus
                     ? `${label}\n${row.task.path} — ${GIT_STATUS_LABELS[gitStatus]}`
                     : `${label}\n${row.task.path}`) +
-                  `\nСтатус: ${TASK_STATUS_LABELS[row.task.status]}`
+                  `\nСтатус: ${TASK_STATUS_LABELS[row.task.status]}` +
+                  (inProgress && executingSession
+                    ? `\nВ работе: AI-сессия «${executingSession.title || executingSession.id}» (${executingSession.id})`
+                    : '')
                 }
                 onMouseDown={(event) => event.preventDefault()}
                 onClick={(event) => onRowClick(row, event)}
@@ -716,6 +725,22 @@ export function SpecTaskTree({
                         Задача · {TASK_STATUS_SHORT_LABELS[row.task.status]}
                       </span>
                     </span>
+                    {inProgress && executingSession && onTaskOpenSession && (
+                      <button
+                        type="button"
+                        data-task-open-session={executingSession.id}
+                        title={`Открыть AI-сессию «${executingSession.title || executingSession.id}», которая выполняет задачу`}
+                        tabIndex={-1}
+                        onMouseDown={(event) => event.preventDefault()}
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          onTaskOpenSession(row.task);
+                        }}
+                        className="inline-flex shrink-0 items-center rounded p-0.5 text-sky-300 transition hover:bg-sky-500/25 hover:text-white"
+                      >
+                        <Loader2 size={10} className="animate-spin" />
+                      </button>
+                    )}
                     {row.task.worktree && (
                       <span
                         title="Выполнять в отдельной ветке (worktree)"
@@ -749,7 +774,36 @@ export function SpecTaskTree({
                     >
                       <HighlightedText text={label} query={searchQuery} />
                     </span>
-                    {row.task.status !== 'done' && (
+                    {inProgress &&
+                      (executingSession && onTaskOpenSession ? (
+                        <button
+                          type="button"
+                          data-task-open-session={executingSession.id}
+                          title={`Задача в работе: выполняет AI-сессия «${executingSession.title || executingSession.id}» (${executingSession.id}). Открыть сессию.`}
+                          tabIndex={-1}
+                          onMouseDown={(event) => event.preventDefault()}
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            onTaskOpenSession(row.task);
+                          }}
+                          className="inline-flex max-w-[160px] shrink-0 items-center gap-1 rounded border border-sky-400/60 bg-sky-500/20 px-1 py-0.5 text-[10px] font-medium text-sky-100 transition hover:bg-sky-500/35 hover:text-white"
+                        >
+                          <Loader2 size={10} className="shrink-0 animate-spin" />
+                          <span className="truncate">
+                            В работе · {executingSession.title || executingSession.id}
+                          </span>
+                        </button>
+                      ) : (
+                        <span
+                          title={`Статус: ${TASK_STATUS_LABELS[row.task.status]}`}
+                          className={`shrink-0 rounded border px-1 text-[9px] font-medium ${taskStatusToneClass(
+                            row.task.status,
+                          )}`}
+                        >
+                          {TASK_STATUS_SHORT_LABELS[row.task.status]}
+                        </span>
+                      ))}
+                    {row.task.status !== 'done' && !inProgress && (
                       <span
                         title={`Статус: ${TASK_STATUS_LABELS[row.task.status]}`}
                         className={`shrink-0 rounded border px-1 text-[9px] font-medium ${taskStatusToneClass(

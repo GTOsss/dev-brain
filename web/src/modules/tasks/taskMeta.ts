@@ -23,7 +23,12 @@ export interface ParsedTaskFrontmatter {
 export function normalizeTaskStatusInput(value: unknown): TaskStatus | undefined {
   if (typeof value !== 'string') return undefined;
   const normalized = value.trim().toLowerCase();
-  if (normalized === 'draft' || normalized === 'ready' || normalized === 'done') {
+  if (
+    normalized === 'draft' ||
+    normalized === 'ready' ||
+    normalized === 'in-progress' ||
+    normalized === 'done'
+  ) {
     return normalized;
   }
   return undefined;
@@ -230,14 +235,19 @@ export function parseTaskFrontmatter(content: string): {
   };
 }
 
-/** Обновляет метаданные задачи из содержимого открытого md-файла (сохраняя id/path/status). */
+/** Обновляет метаданные задачи из содержимого открытого md-файла (сохраняя id/path/исполнителя). */
 export function applyTaskContentToMeta(task: ProjectTask, content: string): ProjectTask {
   const parsed = parseTaskFrontmatter(content);
   if (!parsed.hasFrontmatter) return task;
+  const parsedStatus = parsed.data.status ?? 'draft';
+  // Эффективный статус «В работе» задаётся сервером по активной AI-сессии:
+  // правка frontmatter в буфере не должна временно его сбрасывать (кроме `done`).
+  const status: TaskStatus =
+    task.executingSession && parsedStatus !== 'done' ? 'in-progress' : parsedStatus;
   return {
     ...task,
     title: parsed.data.title || task.id,
-    status: parsed.data.status ?? 'draft',
+    status,
     type: normalizeTaskTypeInput(parsed.data.type),
     scope: normalizeTaskScopeInput(parsed.data.scope),
     priority: parsed.data.priority ?? 5,
@@ -248,6 +258,7 @@ export function applyTaskContentToMeta(task: ProjectTask, content: string): Proj
     externalUrl: parsed.data.externalUrl ?? null,
     worktree: parsed.data.worktree === true,
     hasBody: parsed.body.trim().length > 0,
+    executingSession: parsedStatus === 'done' ? null : task.executingSession ?? null,
   };
 }
 

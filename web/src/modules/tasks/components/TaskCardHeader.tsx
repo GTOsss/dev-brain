@@ -1,11 +1,13 @@
 import { useEffect, useState } from 'react';
 import {
+  ArrowUpRight,
   Check,
   Clock,
   ExternalLink,
   FileText,
   GitBranch,
   Link2,
+  Loader2,
   Trash2,
 } from 'lucide-react';
 import {
@@ -25,6 +27,7 @@ import {
 } from '@/modules/spec';
 import { useTasksStore } from '../store';
 import { formatTaskDate, priorityToneClass, taskStatusToneClass } from '../taskView';
+import { openSessionById } from '@/modules/sessions/openSession';
 
 export function TaskCardHeader({ task }: { task: ProjectTask }) {
   const activeProjectId = useProjectsStore((state) => state.activeProjectId);
@@ -52,6 +55,8 @@ export function TaskCardHeader({ task }: { task: ProjectTask }) {
   };
 
   const done = task.status === 'done';
+  const inProgress = task.status === 'in-progress';
+  const executingSession = task.executingSession ?? null;
   const hasExternalLink = Boolean(task.externalUrl);
 
   const openSpecPath = (specPath: string) => {
@@ -103,6 +108,30 @@ export function TaskCardHeader({ task }: { task: ProjectTask }) {
         >
           Приоритет {task.priority}
         </span>
+        {inProgress &&
+          (executingSession ? (
+            <button
+              type="button"
+              data-task-executing-session={executingSession.id}
+              title={`Задача в работе: выполняет AI-сессия «${executingSession.title || executingSession.id}» (${executingSession.id}). Открыть сессию.`}
+              onClick={() => openSessionById(executingSession.id)}
+              className="inline-flex max-w-[280px] shrink-0 items-center gap-1 rounded border border-sky-400/60 bg-sky-500/20 px-1.5 py-0.5 text-[11px] font-medium text-sky-100 transition hover:bg-sky-500/35 hover:text-white"
+            >
+              <Loader2 size={11} className="shrink-0 animate-spin" />
+              <span className="truncate">
+                В работе: {executingSession.title || executingSession.id}
+              </span>
+              <ArrowUpRight size={11} className="shrink-0" />
+            </button>
+          ) : (
+            <span
+              data-task-executing-session="true"
+              className="inline-flex shrink-0 items-center gap-1 rounded border border-sky-400/60 bg-sky-500/20 px-1.5 py-0.5 text-[11px] font-medium text-sky-100"
+            >
+              <Loader2 size={11} className="animate-spin" />
+              В работе
+            </span>
+          ))}
         <span className="inline-flex shrink-0 items-center gap-1">
           <select
             data-task-type={task.type}
@@ -150,7 +179,11 @@ export function TaskCardHeader({ task }: { task: ProjectTask }) {
               ? 'Черновик: harness не выполняет задачу — сначала сверьтесь со спецификацией и причешите её по skill task'
               : task.status === 'ready'
                 ? 'Готово к работе: harness выполняет задачу (и worktree, если включён)'
-                : 'Выполнено'
+                : task.status === 'in-progress'
+                  ? executingSession
+                    ? `В работе: задачу выполняет AI-сессия «${executingSession.title || executingSession.id}». Статус снимается автоматически после завершения; можно отметить «Выполнено»`
+                    : 'В работе: статус выставляется автоматически, пока задачу выполняет AI-сессия'
+                  : 'Выполнено'
           }
           aria-label="Статус задачи"
           onChange={(event) => {
@@ -161,7 +194,12 @@ export function TaskCardHeader({ task }: { task: ProjectTask }) {
           )}`}
         >
           {TASK_STATUSES.map((status) => (
-            <option key={status} value={status} className="bg-[#1e1f22] text-slate-200">
+            <option
+              key={status}
+              value={status}
+              disabled={status === 'in-progress'}
+              className="bg-[#1e1f22] text-slate-200"
+            >
               {TASK_STATUS_LABELS[status]}
             </option>
           ))}

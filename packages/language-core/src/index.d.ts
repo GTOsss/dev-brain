@@ -301,7 +301,7 @@ export interface TaskDefaultsSettings {
 
 export interface TasksProjectSettings {
   sort?: 'created' | 'priority';
-  statusFilter?: 'all' | 'draft' | 'ready' | 'done';
+  statusFilter?: 'all' | 'draft' | 'ready' | 'in-progress' | 'done';
   defaults?: TaskDefaultsSettings;
   [key: string]: unknown;
 }

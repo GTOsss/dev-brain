@@ -3,6 +3,7 @@ import type {
   ProjectSpecSection,
   ProjectTask,
 } from '@/shared/types';
+import { TASK_STATUS_LABELS } from '@/shared/types';
 import { formatSpecDisplayName } from '@/shared/specPaths';
 import { resolveSpecLink } from '@/modules/spec/links';
 import type { SpecViewMode } from '@/modules/spec/view';
@@ -149,7 +150,8 @@ export function specFileSearchHaystack(
 
 /** Строка поиска (Speed Search) по задаче. */
 export function taskSearchHaystack(task: ProjectTask): string {
-  return `${task.title} ${task.id} ${task.path} ${task.spec.join(' ')}`.toLowerCase();
+  const session = task.executingSession;
+  return `${task.title} ${task.id} ${task.path} ${task.spec.join(' ')} ${task.status} ${TASK_STATUS_LABELS[task.status]}${session ? ` ${session.title} ${session.id}` : ''}`.toLowerCase();
 }
 
 export interface SpecSearchFileMatch {

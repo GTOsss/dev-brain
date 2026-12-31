@@ -329,7 +329,7 @@ const taskDefaultsSchema = z
 const tasksSettingsSchema = z
   .object({
     sort: z.enum(['created', 'priority']).optional(),
-    statusFilter: z.enum(['all', 'draft', 'ready', 'done']).optional().catch(undefined),
+    statusFilter: z.enum(['all', 'draft', 'ready', 'in-progress', 'done']).optional().catch(undefined),
     defaults: taskDefaultsSchema,
   })
   .passthrough();

@@ -132,7 +132,17 @@
   необходимости спецификация, код проекта не меняется; при `worktree: true` черновика
   отдельная ветка создаётся сразу и подготовка идёт в её worktree, без флага — в основной
   папке. Задача с `worktree: true` в статусе `done` сразу получает ответное сообщение
-  ассистента без запуска harness. Подробно —
+  ассистента без запуска harness.
+- Связь с задачами в статусе «В работе»: пока у сессии есть активный прогон (`session_runs`
+  `starting`/`running`), задачи из `session.origin.tasks` (`/.task-manager/<id>.md`) и
+  `session.worktree.taskId` получают на сервере эффективный статус `in-progress` с
+  `executingSession` (см. 10-1); файл задачи не переписывается, после завершения прогона
+  статус возвращается к значению frontmatter. Попытка отправить первое сообщение в новую
+  сессию по задаче в `in-progress` от другой сессии не запускает harness: `onSend` отвечает
+  через `replyWithoutRun` сообщением о том, что задача уже выполняется, с заголовком и id
+  сессии-исполнителя; сессия-исполнитель (и активный прогон) продолжает работу, а задача в
+  `done` приоритетнее `in-progress`. После `createRun` и в `finally` `onSend` рассылается
+  `tasks:changed { projectId }` для live-обновления списка задач. Подробно —
   `.spec/8-ai-сессии/8-7-многозадачность-worktree.md`.
 
 ### Сохранение, восстановление и надёжность ответа
@@ -185,7 +195,7 @@
 
 | Файл | Роль |
 | --- | --- |
-| `server/src/sessions/sessions.gateway.ts` | Socket.IO: send/form/permission, live-состояние, трансляция событий, фиксация результатов/ошибок, восстановление потерянных прогонов (`recoverOrFailRun`), broadcast комментариев; заголовок сессии и busy-статусы — в 8-1 |
+| `server/src/sessions/sessions.gateway.ts` | Socket.IO: send/form/permission, live-состояние, трансляция событий, фиксация результатов/ошибок, восстановление потерянных прогонов (`recoverOrFailRun`), broadcast комментариев, `notifyTasksChanged` (`tasks:changed`), гейт `in-progress` задач (`buildTaskInProgressMessage`); заголовок сессии и busy-статусы — в 8-1 |
 | `server/src/sessions/sessions.service.ts` | Сообщения/`session_runs`, `setActionComment` под pessimistic-блокировкой, `findSessionContext`, `updateMessage`/`upsertAssistantMessage` |
 | `server/src/sessions/sessions.controller.ts` | Endpoint комментария к действию (см. 8-3) |
 | `server/src/opencode/opencode.service.ts` | Запуск OpenCode-сервера в проекте, обработка SSE, сборка результата (text/reasoning/timeline/usage/files/contextUsage/title/interrupted), `session.renamed` и чтение `title` из `GET /api/session/:id`, `interrupt` через `/api/session/:id/interrupt`, чтение `/context/usage` и лимита модели, `recoverSessionAnswer` (экспорт сессии OpenCode), проверка/перенос `location.directory` сессии (`/api/session/:id/move`), диагностика cwd (`diagnostic`), `completeText`, `streamText`, окружение (`_data`/`_temp`/`_system`, `PWD`/`INIT_CWD`/`OPENCODE_WORKDIR`)/авторизация |
@@ -209,6 +219,7 @@
 | `web/src/modules/sessions/components/ReasoningBlock.tsx` | Сворачиваемый блок рассуждений; блок — шаг harness (`data-harness-step="reasoning"`, `aria-current="step"`) |
 | `web/src/modules/sessions/harnessNavigation.ts` | Общие константы/ключи навигации по шагам harness: `HARNESS_STEP_EVENT`, `HARNESS_STEP_SELECTOR`, `reasoningHarnessStepKey`, `actionHarnessStepKey` |
 | `web/src/modules/sessions/sessionFocus.ts` | Единый фокус при выборе/смене активной сессии: `resolveSessionFocusTarget`, `focusSessionContent`, `requestSessionContentFocus` (ожидание загрузки сообщений, отмена при действии пользователя) |
+| `web/src/modules/sessions/openSession.ts` | Переход к AI-сессии из задач (`openSessionById`: `select` + панель `ai` + `requestSessionContentFocus`) |
 | `web/src/modules/sessions/components/SessionFormPanel.tsx` | Форма вопроса harness + валидация/клавиатура |
 | `web/src/modules/sessions/components/SessionPermissionPanel.tsx` | Карточка подтверждения безопасного режима с подсказкой/оценкой |
 | `web/src/modules/sessions/components/HintMarkdown.tsx` | Компактный Markdown-рендер подсказки |
@@ -274,6 +285,9 @@
 - `action:comment:delta { sessionId, messageId, actionId, delta }`, `action:comment
   { sessionId, messageId, actionId, comment }`, `action:comment:error { sessionId, messageId,
   actionId, message? }` (см. 8-3).
+- `tasks:changed { projectId }` (в комнату пользователя `user:<id>`): эффективные статусы
+  задач проекта могли измениться (старт/завершение прогона сессии); клиент обновляет
+  `useTasksStore` (DOM-событие `dev-brain:tasks-changed` → `refresh()`).
 
 ## Как реализовано
 

@@ -1,5 +1,6 @@
-import { FileText, Folder, ListTodo, X } from 'lucide-react';
+import { FileText, Folder, ListTodo, Loader2, X } from 'lucide-react';
 import { splitSpecSegments, taskIdFromChip, type SpecPathChip } from '@/shared/specPaths';
+import { taskStatusLabel } from '@/shared/types';
 import { useTasksStore } from '@/modules/tasks/store';
 
 interface SpecChipProps {
@@ -9,29 +10,49 @@ interface SpecChipProps {
 
 /**
  * Чип `.spec/` или файла задачи: для файла спецификации показывает раздел
- * (`раздел / файл`), для каталога — только его имя, для задачи — её заголовок.
+ * (`раздел / файл`), для каталога — только его имя, для задачи — её заголовок
+ * и признак «В работе», если задачу прямо сейчас выполняет AI-сессия.
  */
 export function SpecChip({ chip, onRemove }: SpecChipProps) {
-  const taskTitle = useTasksStore((state) => {
-    if (chip.kind !== 'task') return undefined;
+  const task = useTasksStore((state) => {
+    if (chip.kind !== 'task') return null;
     const taskId = taskIdFromChip(chip);
-    const match =
-      state.tasks.find((task) => task.id === taskId) ??
+    return (
+      state.tasks.find((item) => item.id === taskId) ??
       state.tasks.find(
-        (task) => `/${task.path}` === chip.token || task.path === chip.relativePath,
-      );
-    return match ? match.title || match.id : undefined;
+        (item) => `/${item.path}` === chip.token || item.path === chip.relativePath,
+      ) ??
+      null
+    );
   });
-  const label = chip.kind === 'task' ? taskTitle || chip.label : chip.label;
+  const label = chip.kind === 'task' ? task?.title || task?.id || chip.label : chip.label;
+  const inProgress = chip.kind === 'task' && task?.status === 'in-progress';
   return (
     <span
-      className={`spec-chip${chip.kind === 'task' ? ' spec-chip-task' : ''}`}
-      title={chip.relativePath}
+      className={`spec-chip${chip.kind === 'task' ? ' spec-chip-task' : ''}${
+        inProgress ? ' spec-chip-in-progress' : ''
+      }`}
+      title={
+        chip.kind === 'task'
+          ? inProgress
+            ? `${chip.relativePath} — ${taskStatusLabel('in-progress')}${
+                task?.executingSession
+                  ? `: ${task.executingSession.title || task.executingSession.id}`
+                  : ''
+              }`
+            : chip.relativePath
+          : chip.relativePath
+      }
       data-spec-token={chip.token}
       data-spec-token-kind={chip.kind}
+      data-task-status={chip.kind === 'task' && task ? task.status : undefined}
     >
       {chip.kind === 'task' ? (
-        <ListTodo size={12} aria-hidden="true" />
+        inProgress ? (
+          <Loader2 size={12} aria-hidden="true" className="spec-chip-spin" />
+        ) : (
+          <ListTodo size={12} aria-hidden="true" />
+        )
       ) : chip.directoryLabel ? (
         <>
           <span
@@ -50,6 +71,9 @@ export function SpecChip({ chip, onRemove }: SpecChipProps) {
         <FileText size={12} aria-hidden="true" />
       )}
       <span className="spec-chip-text">{label}</span>
+      {inProgress && (
+        <span className="spec-chip-status">в работе</span>
+      )}
       {onRemove && (
         <button
           type="button"

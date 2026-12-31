@@ -13,8 +13,14 @@ export function filterTasksByStatus(
 
 export function taskStatusToneClass(status: TaskStatus): string {
   if (status === 'done') return 'border-emerald-500/50 bg-emerald-950/30 text-emerald-200';
+  if (status === 'in-progress') return 'border-sky-500/60 bg-sky-950/40 text-sky-200';
   if (status === 'ready') return 'border-blue-500/50 bg-blue-950/30 text-blue-200';
   return 'border-amber-500/50 bg-amber-950/30 text-amber-200';
+}
+
+/** Задача сейчас выполняется AI-сессией (эффективный статус «В работе»). */
+export function isTaskInProgress(task: ProjectTask): boolean {
+  return task.status === 'in-progress';
 }
 
 export function compareTasksByPriority(a: ProjectTask, b: ProjectTask): number {

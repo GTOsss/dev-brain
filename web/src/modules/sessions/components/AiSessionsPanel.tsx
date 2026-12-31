@@ -9,6 +9,7 @@ import {
 import {
   FileText,
   GitBranch,
+  ListTodo,
   Loader2,
   Mail,
   MailOpen,
@@ -24,6 +25,8 @@ import { describeSession } from '../sessionPresentation';
 import { requestSessionContentFocus } from '../sessionFocus';
 import { SessionChips } from './SessionChips';
 import { SessionPreview } from './SessionPreview';
+import { useTasksStore } from '@/modules/tasks/store';
+import { findExecutingTaskForSession, openTaskById } from '@/modules/tasks/openTask';
 
 interface SpeedSearchState {
   query: string;
@@ -50,6 +53,7 @@ export function AiSessionsPanel() {
     select,
     setSessionsUnread,
   } = useSessionsStore();
+  const tasks = useTasksStore((state) => state.tasks);
 
   const [cursorId, setCursorId] = useState<string | null>(activeSessionId);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
@@ -585,6 +589,7 @@ export function AiSessionsPanel() {
               const presentation = describeSession(session);
               const displayTitle = presentation.title;
               const unread = presentation.unread;
+              const executingTask = findExecutingTaskForSession(tasks, session.id);
               return (
                 <li
                   key={session.id}
@@ -606,6 +611,7 @@ export function AiSessionsPanel() {
                     data-session-cursor={isCursor ? 'true' : undefined}
                     data-session-unread={unread ? 'true' : 'false'}
                     data-session-kinds={presentation.dots.map((dot) => dot.kind).join(' ') || undefined}
+                    data-session-executing-task={executingTask?.id ?? undefined}
                     onClick={(event) => handleRowClick(event, session.id)}
                     onContextMenu={(event) => handleRowContextMenu(event, session.id)}
                     className={`flex w-full cursor-pointer select-none items-start gap-1.5 px-2 py-1.5 pr-8 text-left text-sm transition ${
@@ -647,6 +653,25 @@ export function AiSessionsPanel() {
                         </span>
                       )}
                       <SessionChips chips={presentation.chips} />
+                      {executingTask && (
+                        <button
+                          type="button"
+                          data-session-executing-task={executingTask.id}
+                          title={`Выполняет задачу «${
+                            executingTask.title || executingTask.id
+                          }» (${executingTask.id}). Открыть карточку задачи.`}
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            openTaskById(executingTask.id);
+                          }}
+                          className="inline-flex min-w-0 items-center gap-1 self-start rounded border border-sky-500/50 bg-sky-950/40 px-1 py-0.5 text-left text-[10px] leading-tight text-sky-200 transition hover:bg-sky-500/25 hover:text-white"
+                        >
+                          <ListTodo size={10} className="shrink-0" />
+                          <span className="truncate">
+                            Выполняет: {executingTask.title || executingTask.id}
+                          </span>
+                        </button>
+                      )}
                       {presentation.preparation && (
                         <span
                           data-session-preparation="true"

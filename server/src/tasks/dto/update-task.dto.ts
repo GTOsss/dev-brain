@@ -1,9 +1,9 @@
 import { Allow, IsBoolean, IsIn, IsOptional, IsString } from 'class-validator';
 
 export class UpdateTaskDto {
-  @IsIn(['draft', 'ready', 'done'])
+  @IsIn(['draft', 'ready', 'in-progress', 'done'])
   @IsOptional()
-  status?: 'draft' | 'ready' | 'done';
+  status?: 'draft' | 'ready' | 'in-progress' | 'done';
 
   /** Флаг «выполнять в отдельной git-ветке (worktree)». */
   @IsBoolean()

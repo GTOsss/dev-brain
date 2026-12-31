@@ -70,19 +70,26 @@ export interface ProjectFileContent {
   mtimeMs: number;
 }
 
-export type TaskStatus = 'draft' | 'ready' | 'done';
+export type TaskStatus = 'draft' | 'ready' | 'in-progress' | 'done';
 
-export const TASK_STATUSES: readonly TaskStatus[] = ['draft', 'ready', 'done'];
+export const TASK_STATUSES: readonly TaskStatus[] = [
+  'draft',
+  'ready',
+  'in-progress',
+  'done',
+];
 
 export const TASK_STATUS_LABELS: Record<TaskStatus, string> = {
   draft: 'Черновик',
   ready: 'Готово к работе',
+  'in-progress': 'В работе',
   done: 'Выполнено',
 };
 
 export const TASK_STATUS_SHORT_LABELS: Record<TaskStatus, string> = {
   draft: 'Черновик',
   ready: 'К работе',
+  'in-progress': 'В работе',
   done: 'Готово',
 };
 
@@ -119,13 +126,21 @@ export const TASK_TYPES: readonly TaskType[] = [
   'revert',
 ];
 
+/** AI-сессия, которая выполняет задачу (эффективный статус `in-progress`). */
+export interface TaskExecutionSession {
+  id: string;
+  title: string;
+}
+
 export interface ProjectTask {
   id: string;
   /** Путь от корня проекта: `.task-manager/<id>.md`. */
   path: string;
   title: string;
-  /** Статус из поля `status` frontmatter (отсутствие поля — `draft`). */
+  /** Эффективный статус: из `status` frontmatter, либо `in-progress`, пока задачу выполняет AI-сессия. */
   status: TaskStatus;
+  /** AI-сессия, выполняющая задачу сейчас (только при статусе `in-progress`). */
+  executingSession?: TaskExecutionSession | null;
   /** Тип Conventional Commits; отсутствие в файле → `chore`. */
   type: TaskType;
   /** Scope Conventional Commits (нормализованный) или null. */

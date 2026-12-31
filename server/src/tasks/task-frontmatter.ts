@@ -1,6 +1,6 @@
 /** Типы и разбор файлов задач `.task-manager/`: YAML-frontmatter + Markdown-тело. */
 
-export type TaskStatus = 'draft' | 'ready' | 'done';
+export type TaskStatus = 'draft' | 'ready' | 'in-progress' | 'done';
 
 export const DEFAULT_TASK_STATUS: TaskStatus = 'draft';
 
@@ -64,13 +64,18 @@ export interface ParsedTaskFile {
 }
 
 export const TASK_DIR_NAME = '.task-manager';
-export const TASK_STATUSES: TaskStatus[] = ['draft', 'ready', 'done'];
+export const TASK_STATUSES: TaskStatus[] = ['draft', 'ready', 'in-progress', 'done'];
 
 /** Разбирает значение статуса; неизвестное/пустое → undefined. */
 export function parseTaskStatus(value: unknown): TaskStatus | undefined {
   if (typeof value !== 'string') return undefined;
   const normalized = value.trim().toLowerCase();
-  if (normalized === 'draft' || normalized === 'ready' || normalized === 'done') {
+  if (
+    normalized === 'draft' ||
+    normalized === 'ready' ||
+    normalized === 'in-progress' ||
+    normalized === 'done'
+  ) {
     return normalized;
   }
   return undefined;

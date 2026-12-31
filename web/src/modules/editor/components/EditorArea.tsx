@@ -54,6 +54,7 @@ import { getActiveLspClient, setEditorRevealHandler } from '../lsp/context';
 import { applyWorkspaceEditClient, executeLspCodeAction, openLspUri, uriToRelative } from '../lsp/applyEdit';
 import { fireInlayHintsChanged, fireSemanticTokensChanged } from '../lsp/providers';
 import { useGitDecorations } from '../git/useGitDecorations';
+import { TaskInProgressNotice } from '@/modules/tasks/components/TaskInProgressNotice';
 import {
   closeActiveEditorTab,
   rebuildProject,
@@ -1611,6 +1612,11 @@ export function EditorArea({ hideTabs = false }: { hideTabs?: boolean } = {}) {
         </div>
       </div>
       )}
+
+      {/* Уведомление «Задача в работе» для открытого md-файла задачи */}
+      {activeRelativePath?.startsWith('.task-manager/') ? (
+        <TaskInProgressNotice relativePath={activeRelativePath} />
+      ) : null}
 
       {/* Хлебные крошки */}
       <div className="flex h-7 shrink-0 items-center gap-1 overflow-hidden border-b border-black/30 bg-[#1d1d26] px-3 text-[11px] text-slate-500">

@@ -734,6 +734,16 @@ export const useSessionsStore = create<SessionsState>((set, get) => ({
       },
     );
 
+    currentSocket.on('tasks:changed', (payload: { projectId?: string }) => {
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(
+          new CustomEvent('dev-brain:tasks-changed', {
+            detail: { projectId: payload?.projectId ?? null },
+          }),
+        );
+      }
+    });
+
     currentSocket.on('session:error', (payload: { sessionId?: string; message: string }) => {
       if (payload.sessionId && payload.sessionId !== get().activeSessionId) return;
       set({

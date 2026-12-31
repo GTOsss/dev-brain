@@ -33,6 +33,7 @@ import { useFileTreeStore } from '@/modules/projects/fileTreeStore';
 import { useEditorStore } from '@/modules/editor/store';
 import { useSpecStore } from '@/modules/spec';
 import { useWorkspaceStore } from '@/modules/workspace/store';
+import { openSessionById } from '@/modules/sessions/openSession';
 import { useTasksStore } from '../store';
 import {
   filterTasksByStatus,
@@ -704,6 +705,11 @@ export function TasksPanel() {
                 title: TASK_STATUS_LABELS.ready,
               },
               {
+                value: 'in-progress' as TaskStatusFilter,
+                label: TASK_STATUS_SHORT_LABELS['in-progress'],
+                title: TASK_STATUS_LABELS['in-progress'],
+              },
+              {
                 value: 'done' as TaskStatusFilter,
                 label: TASK_STATUS_SHORT_LABELS.done,
                 title: TASK_STATUS_LABELS.done,
@@ -765,6 +771,10 @@ export function TasksPanel() {
         onRowContextMenu={handleRowContextMenu}
         onTaskToggleStatus={(task) => {
           void changeStatus(task.id).catch(() => undefined);
+        }}
+        onTaskOpenSession={(task) => {
+          const sessionId = task.executingSession?.id;
+          if (sessionId) openSessionById(sessionId);
         }}
         onFocus={() => setListFocused(true)}
         onBlur={() => {

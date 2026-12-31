@@ -72,22 +72,48 @@ function createSpecIcon(kind: 'folder' | 'file' | 'task'): Element {
   return svg;
 }
 
-function resolveTaskChipTitle(chip: SpecPathChip): string | undefined {
+interface TaskChipInfo {
+  title: string;
+  status: string | null;
+  executingSessionTitle: string | null;
+}
+
+function resolveTaskChipInfo(chip: SpecPathChip): TaskChipInfo | null {
   const tasks = useTasksStore.getState().tasks;
   const match = tasks.find(
     (task) => `/${task.path}` === chip.token || task.path === chip.relativePath,
   );
-  return match ? match.title || match.id : undefined;
+  if (!match) return null;
+  return {
+    title: match.title || match.id,
+    status: match.status,
+    executingSessionTitle: match.executingSession
+      ? match.executingSession.title || match.executingSession.id
+      : null,
+  };
 }
 
 function buildChipElement(chip: SpecPathChip): HTMLSpanElement {
   const el = document.createElement('span');
+  const taskInfo = chip.kind === 'task' ? resolveTaskChipInfo(chip) : null;
+  const inProgress = taskInfo?.status === 'in-progress';
   el.className = chip.kind === 'task' ? 'spec-chip spec-chip-task' : 'spec-chip';
+  if (inProgress) el.classList.add('spec-chip-in-progress');
   el.contentEditable = 'false';
   el.dataset.specToken = chip.token;
   el.dataset.specTokenKind = chip.kind;
-  const labelText = chip.kind === 'task' ? resolveTaskChipTitle(chip) || chip.label : chip.label;
-  el.title = chip.kind === 'task' ? labelText : chip.relativePath;
+  if (chip.kind === 'task' && taskInfo?.status) {
+    el.dataset.taskStatus = taskInfo.status;
+  }
+  const labelText = chip.kind === 'task' ? taskInfo?.title || chip.label : chip.label;
+  el.title =
+    chip.kind === 'task'
+      ? inProgress
+        ? `${chip.relativePath} — в работе${
+            taskInfo?.executingSessionTitle ? `: ${taskInfo.executingSessionTitle}` : ''
+          }`
+        : chip.relativePath
+      : chip.relativePath;
 
   if (chip.kind === 'task') {
     el.appendChild(createSpecIcon('task'));
@@ -116,6 +142,13 @@ function buildChipElement(chip: SpecPathChip): HTMLSpanElement {
   label.className = 'spec-chip-text';
   label.textContent = labelText;
   el.appendChild(label);
+
+  if (inProgress) {
+    const status = document.createElement('span');
+    status.className = 'spec-chip-status';
+    status.textContent = 'в работе';
+    el.appendChild(status);
+  }
 
   const remove = document.createElement('span');
   remove.className = 'spec-chip-remove';

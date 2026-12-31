@@ -44,6 +44,7 @@ import {
 } from '@/modules/tasks/specTree';
 import { SpecTaskTree } from '@/modules/tasks/components/SpecTaskTree';
 import { SpecViewSwitcher } from '@/modules/tasks/components/SpecViewSwitcher';
+import { openSessionById } from '@/modules/sessions/openSession';
 
 interface SpecPickerProps {
   projectId: string;
@@ -655,6 +656,10 @@ export function SpecPicker({
             searchQuery={searchActive ? speedSearch?.query ?? '' : ''}
             isRowSelected={isRowSelected}
             onRowClick={handleRowClick}
+            onTaskOpenSession={(task) => {
+              const sessionId = task.executingSession?.id;
+              if (sessionId) openSessionById(sessionId);
+            }}
             onFocus={() => setListFocused(true)}
             onBlur={() => setListFocused(false)}
             onKeyDown={handleListKeyDown}
@@ -744,6 +749,32 @@ export function SpecPicker({
                     ? formatSpecPath(activeFile.relativePath)
                     : activeTask?.path}
                 </span>
+                {activeTask?.status === 'in-progress' && (
+                  <span
+                    data-spec-task-in-progress="true"
+                    data-task-executing-session={
+                      activeTask.executingSession?.id ?? undefined
+                    }
+                    className="inline-flex shrink-0 items-center gap-1 rounded border border-sky-500/50 bg-sky-950/40 px-1 py-0.5 text-[9px] font-medium text-sky-200"
+                  >
+                    <Loader2 size={9} className="animate-spin" />
+                    В работе
+                    {activeTask.executingSession && (
+                      <button
+                        type="button"
+                        data-task-open-session={activeTask.executingSession.id}
+                        title={`Открыть AI-сессию «${
+                          activeTask.executingSession.title ||
+                          activeTask.executingSession.id
+                        }»`}
+                        onClick={() => openSessionById(activeTask.executingSession!.id)}
+                        className="rounded border border-sky-400/50 px-1 text-[9px] text-sky-100 transition hover:bg-sky-500/35 hover:text-white"
+                      >
+                        Сессия
+                      </button>
+                    )}
+                  </span>
+                )}
                 <button
                   type="button"
                   title={

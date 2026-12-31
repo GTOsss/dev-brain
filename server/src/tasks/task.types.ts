@@ -9,13 +9,22 @@ export type { TaskCreateInput, TaskStatus, TaskType, TaskUpdateInput };
 
 export type TaskSource = 'local' | (string & {});
 
+/** AI-сессия, которая прямо сейчас выполняет задачу (эффективный статус `in-progress`). */
+export interface TaskExecutionSession {
+  id: string;
+  title: string;
+}
+
 /** Унифицированная задача, независимая от хранилища (локальный `.task-manager` / внешний трекер). */
 export interface ProjectTask {
   id: string;
   /** Путь от корня проекта: `.task-manager/<id>.md`. */
   path: string;
   title: string;
+  /** Эффективный статус: из frontmatter, либо `in-progress`, пока задачу выполняет AI-сессия. */
   status: TaskStatus;
+  /** AI-сессия, выполняющая задачу сейчас (только при статусе `in-progress`). */
+  executingSession: TaskExecutionSession | null;
   /** Тип Conventional Commits; отсутствие в файле → `chore`. */
   type: TaskType;
   /** Scope Conventional Commits (нормализованный) или null, если не задан. */

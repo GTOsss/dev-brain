@@ -1,9 +1,10 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { FileText, GitBranch, ShieldCheck } from 'lucide-react';
+import { FileText, GitBranch, ListTodo, ShieldCheck } from 'lucide-react';
 import type { Session } from '@/shared/types';
 import { taskIdFromChip, type SpecPathChip } from '@/shared/specPaths';
 import { useTasksStore } from '@/modules/tasks/store';
+import { findExecutingTaskForSession } from '@/modules/tasks/openTask';
 import { SpecChip } from './SpecChips';
 import type { SessionPresentation } from '../sessionPresentation';
 
@@ -26,6 +27,7 @@ const MAX_PREVIEW_TEXT = 700;
  */
 export function SessionPreview({ session, presentation, anchorRect }: SessionPreviewProps) {
   const tasks = useTasksStore((state) => state.tasks);
+  const executingTask = findExecutingTaskForSession(tasks, session.id);
   const tooltipRef = useRef<HTMLDivElement | null>(null);
   const [position, setPosition] = useState(() => ({
     left: anchorRect.right + TOOLTIP_GAP,
@@ -47,7 +49,7 @@ export function SessionPreview({ session, presentation, anchorRect }: SessionPre
     setPosition((previous) =>
       previous.left === left && previous.top === top ? previous : { left, top },
     );
-  }, [anchorRect, session.id, presentation.title, presentation.plainText, presentation.chips.length]);
+  }, [anchorRect, session.id, presentation.title, presentation.plainText, presentation.chips.length, executingTask?.id]);
 
   const previewText = useMemo(() => {
     const text = presentation.plainText;
@@ -126,6 +128,29 @@ export function SessionPreview({ session, presentation, anchorRect }: SessionPre
       </div>
 
       <div className="mt-2 flex max-h-[60vh] flex-col gap-2.5 overflow-hidden">
+        {executingTask && (
+          <section
+            data-session-preview-executing-task={executingTask?.id ?? undefined}
+            className="flex flex-col gap-1 rounded border border-sky-500/40 bg-sky-950/30 px-2 py-1.5"
+          >
+            <div className="text-[10px] font-semibold uppercase tracking-wider text-sky-300">
+              Выполняет задачу
+            </div>
+            <div
+              data-session-executing-task={executingTask?.id ?? undefined}
+              className="inline-flex min-w-0 items-center gap-1 self-start rounded border border-sky-500/40 bg-sky-500/15 px-1.5 py-0.5 text-left text-[11px] text-sky-100"
+            >
+              <ListTodo size={11} className="shrink-0" />
+              <span className="truncate">
+                {executingTask?.title || executingTask?.id}
+              </span>
+              <span className="shrink-0 font-mono text-[10px] text-sky-300">
+                {executingTask?.id}
+              </span>
+            </div>
+          </section>
+        )}
+
         {presentation.preparation && (
           <section
             data-session-preparation="true"
@@ -210,9 +235,11 @@ export function SessionPreview({ session, presentation, anchorRect }: SessionPre
                             ·{' '}
                             {task.status === 'done'
                               ? 'выполнена'
-                              : task.status === 'draft'
-                                ? 'черновик'
-                                : 'готова к работе'}{' '}
+                              : task.status === 'in-progress'
+                                ? 'в работе'
+                                : task.status === 'draft'
+                                  ? 'черновик'
+                                  : 'готова к работе'}{' '}
                             · приоритет{' '}
                             {task.priority}
                           </span>
