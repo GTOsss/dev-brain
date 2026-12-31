@@ -18,6 +18,7 @@ import {
 } from '@/modules/projects';
 import { AiSessionsPanel, useSessionsStore } from '@/modules/sessions';
 import { HARNESS_STEP_EVENT } from '@/modules/sessions/harnessNavigation';
+import { requestSessionContentFocus } from '@/modules/sessions/sessionFocus';
 import { CommitChangesPanel, useGitCommitStore } from '@/modules/git';
 import { SpecViewSwitcher, TasksPanel, useTasksStore } from '@/modules/tasks';
 import {
@@ -505,7 +506,9 @@ export function AppLayout() {
         const projectId = useProjectsStore.getState().activeProjectId;
         const sessions = useSessionsStore.getState();
         if (!projectId || sessions.loading) return;
-        void sessions.create(projectId);
+        void sessions.create(projectId).then((created) => {
+          if (!created) requestSessionContentFocus();
+        });
         return;
       }
 

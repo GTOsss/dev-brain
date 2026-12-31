@@ -3,7 +3,7 @@ import { io, Socket } from 'socket.io-client';
 import { api } from '@/shared/api/client';
 import { getApiOrigin, isDesktopRuntime } from '@/shared/api/config';
 import { isRuntimeApplyInProgress, useRuntimeStore } from '@/modules/runtime/store';
-import { removeSessionDraft } from './drafts';
+import { readSessionDraft, removeSessionDraft } from './drafts';
 import type {
   ActionCommentAssessment,
   HarnessPreset,
@@ -26,6 +26,8 @@ let socket: Socket | null = null;
 /** Сессия, открытый чат которой пользователь реально видит на экране прямо сейчас. */
 let visibleSessionId: string | null = null;
 const markReadInFlight = new Set<string>();
+/** Запрос создания сессии в полёте — защита от дубликатов при быстрых повторных нажатиях. */
+let createSessionRequest: { projectId: string } | null = null;
 
 function emitSessionVisibility(currentSocket: Socket | null) {
   if (!currentSocket?.connected) return;
@@ -249,7 +251,7 @@ interface SessionsState {
   disconnect: () => void;
   loadHarnessPresets: () => Promise<void>;
   load: (projectId: string) => Promise<void>;
-  create: (projectId: string) => Promise<void>;
+  create: (projectId: string) => Promise<boolean>;
   remove: (id: string) => Promise<void>;
   select: (id: string, options?: { markRead?: boolean }) => Promise<void>;
   /** Помечает сессию прочитанной (оптимистично + `PATCH /sessions/:id`). */
@@ -813,13 +815,35 @@ export const useSessionsStore = create<SessionsState>((set, get) => ({
   },
 
   create: async (projectId) => {
+    // Пока запрос уже выполняется, повторные клики/нажатия игнорируем.
+    if (createSessionRequest?.projectId === projectId) return false;
     set({ error: null });
+
+    // Повторный «+»/хоткей в уже открытом полностью пустом чате
+    // (нет сообщений, пустой/пробельный черновик, сессия не выполняется)
+    // не создаёт дубликат — оставляем текущую сессию активной.
+    const state = get();
+    const activeId = state.activeSessionId;
+    if (
+      activeId &&
+      !state.messagesLoading &&
+      state.sessions.some((item) => item.id === activeId) &&
+      !state.pending &&
+      !state.busySessionIds[activeId] &&
+      state.messages.length === 0 &&
+      readSessionDraft(activeId).trim() === ''
+    ) {
+      return false;
+    }
+
+    const request = { projectId };
+    createSessionRequest = request;
     try {
       const session = await api<Session>('/sessions', {
         method: 'POST',
         body: JSON.stringify({ projectId }),
       });
-      if (get().projectId !== projectId) return;
+      if (get().projectId !== projectId) return false;
       const previous = get().activeSessionId;
       if (previous && previous !== session.id) {
         socket?.emit('session:leave', { sessionId: previous });
@@ -835,8 +859,12 @@ export const useSessionsStore = create<SessionsState>((set, get) => ({
         actionCommentStreaming: {},
       }));
       if (socket?.connected) socket.emit('session:join', { sessionId: session.id });
+      return true;
     } catch (error) {
       set({ error: error instanceof Error ? error.message : 'Не удалось создать сессию' });
+      return false;
+    } finally {
+      if (createSessionRequest === request) createSessionRequest = null;
     }
   },
 

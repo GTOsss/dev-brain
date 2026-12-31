@@ -547,7 +547,12 @@ export function AiSessionsPanel() {
           type="button"
           title="Новая AI-сессия (Ctrl+Alt+N)"
           disabled={!activeProjectId || loading}
-          onClick={() => activeProjectId && void create(activeProjectId)}
+          onClick={() => {
+            if (!activeProjectId) return;
+            void create(activeProjectId).then((created) => {
+              if (!created) requestSessionContentFocus();
+            });
+          }}
           className="rounded p-1 text-slate-300 transition hover:bg-white/10 hover:text-white disabled:cursor-default disabled:opacity-40"
         >
           <Plus size={15} />
