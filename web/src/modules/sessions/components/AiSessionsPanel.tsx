@@ -21,6 +21,7 @@ import { getListPageStep, getPageTargetIndex } from '@/shared/ui/listKeyboard';
 import { useProjectsStore } from '@/modules/projects';
 import { useSessionsStore } from '@/modules/sessions/store';
 import { describeSession } from '../sessionPresentation';
+import { requestSessionContentFocus } from '../sessionFocus';
 import { SessionChips } from './SessionChips';
 import { SessionPreview } from './SessionPreview';
 
@@ -33,23 +34,6 @@ interface SessionContextMenuState {
   x: number;
   y: number;
   sessionIds: string[];
-}
-
-function focusSessionContent() {
-  const focus = () => {
-    const specPicker = document.querySelector<HTMLElement>('[data-spec-picker="true"]');
-    if (specPicker) {
-      specPicker.focus({ preventScroll: true });
-      return;
-    }
-    document
-      .querySelector<HTMLElement>('[data-session-composer="true"]')
-      ?.focus({ preventScroll: true });
-  };
-  window.requestAnimationFrame(() => {
-    focus();
-    window.requestAnimationFrame(focus);
-  });
 }
 
 export function AiSessionsPanel() {
@@ -251,7 +235,7 @@ export function AiSessionsPanel() {
     setSelectedIds(new Set([id]));
     setSelectionAnchorId(id);
     void select(id);
-    focusSessionContent();
+    requestSessionContentFocus(id);
   };
 
   const getRangeIds = (fromId: string, toId: string): string[] => {

@@ -17,6 +17,7 @@ import {
   useProjectsStore,
 } from '@/modules/projects';
 import { AiSessionsPanel, useSessionsStore } from '@/modules/sessions';
+import { HARNESS_STEP_EVENT } from '@/modules/sessions/harnessNavigation';
 import { CommitChangesPanel, useGitCommitStore } from '@/modules/git';
 import { SpecViewSwitcher, TasksPanel, useTasksStore } from '@/modules/tasks';
 import {
@@ -41,6 +42,7 @@ import {
 } from '@/modules/editor/commands';
 import {
   getEditorTabNavigationShortcut,
+  getHarnessStepShortcut,
   getPanelResizeShortcut,
   isCloseEditorTabShortcut,
   isCopyRelativePathShortcut,
@@ -443,20 +445,33 @@ export function AppLayout() {
         return;
       }
 
-      // Ctrl+Shift+Alt+↑/↓ — переход по Git-изменениям внутри активного файла.
-      if (
-        isMod &&
-        event.shiftKey &&
-        event.altKey &&
-        (event.key === 'ArrowUp' || event.key === 'ArrowDown')
-      ) {
+      // Ctrl+Shift+Alt+↑/↓: в открытом AI-чате — переход по шагам harness
+      // (рассуждения/действия), вне чата — переход по Git-изменениям активного файла.
+      const harnessStepDirection = getHarnessStepShortcut(event);
+      if (harnessStepDirection) {
         event.preventDefault();
         event.stopPropagation();
         if (event.repeat) return;
-        const direction = event.key === 'ArrowDown' ? 'next' : 'prev';
-        window.dispatchEvent(
-          new CustomEvent('dev-brain:git-change', { detail: { direction } }),
-        );
+        const activeElement = document.activeElement as HTMLElement | null;
+        const workspace = useWorkspaceStore.getState();
+        const sessions = useSessionsStore.getState();
+        const aiChatOpen =
+          workspace.activePanel === 'ai' &&
+          Boolean(sessions.activeSessionId) &&
+          !activeElement?.closest('.monaco-editor');
+        if (aiChatOpen) {
+          window.dispatchEvent(
+            new CustomEvent(HARNESS_STEP_EVENT, {
+              detail: { direction: harnessStepDirection },
+            }),
+          );
+        } else {
+          window.dispatchEvent(
+            new CustomEvent('dev-brain:git-change', {
+              detail: { direction: harnessStepDirection },
+            }),
+          );
+        }
         return;
       }
 

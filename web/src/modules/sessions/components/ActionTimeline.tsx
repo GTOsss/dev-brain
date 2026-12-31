@@ -12,6 +12,7 @@ import type { MessageAction } from '@/shared/types';
 import { MarkdownContent } from '@/shared/ui/MarkdownContent';
 import { useWorkspaceStore } from '@/modules/workspace/store';
 import { useActionFoldingStore } from '../actionFolding';
+import { actionHarnessStepKey } from '../harnessNavigation';
 import { useSessionsStore } from '../store';
 import {
   formatMetadataFields,
@@ -26,6 +27,8 @@ interface ActionTimelineProps {
   rawMode?: boolean;
   sessionId?: string | null;
   messageId?: string | null;
+  /** Ключ текущего выбранного шага harness (для подсветки действия). */
+  selectedStepKey?: string | null;
 }
 
 function formatValue(value: unknown) {
@@ -121,12 +124,14 @@ function ActionItem({
   rawMode,
   sessionId,
   messageId,
+  selected,
 }: {
   action: MessageAction;
   projectPath?: string | null;
   rawMode: boolean;
   sessionId?: string | null;
   messageId?: string | null;
+  selected: boolean;
 }) {
   const openStored = useActionFoldingStore((state) => Boolean(state.expanded[action.id]));
   const setOpen = useActionFoldingStore((state) => state.setOpen);
@@ -182,6 +187,10 @@ function ActionItem({
     <details
       open={open}
       data-harness-action={action.id}
+      data-harness-step="action"
+      data-harness-step-key={actionHarnessStepKey(action.id)}
+      data-harness-step-selected={selected ? 'true' : undefined}
+      aria-current={selected ? 'step' : undefined}
       onToggle={(event) => {
         if (alwaysOpen) {
           if (!event.currentTarget.open) event.currentTarget.open = true;
@@ -190,7 +199,7 @@ function ActionItem({
         const nextOpen = event.currentTarget.open;
         if (nextOpen !== open) setOpen(action.id, nextOpen);
       }}
-      className="group"
+      className={`group ${selected ? 'harness-step-selected' : ''}`}
     >
       <summary
         className={`flex list-none items-center gap-2 px-2.5 py-1.5 text-xs text-slate-300 transition ${
@@ -372,6 +381,7 @@ export function ActionTimeline({
   rawMode = false,
   sessionId,
   messageId,
+  selectedStepKey = null,
 }: ActionTimelineProps) {
   if (!actions.length) return null;
 
@@ -390,6 +400,7 @@ export function ActionTimeline({
             rawMode={rawMode}
             sessionId={sessionId}
             messageId={messageId}
+            selected={selectedStepKey === actionHarnessStepKey(action.id)}
           />
         ))}
       </div>

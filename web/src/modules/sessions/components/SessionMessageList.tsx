@@ -1,4 +1,11 @@
-import { useEffect, useLayoutEffect, useRef, type ReactNode } from 'react';
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+  type UIEvent as ReactUIEvent,
+} from 'react';
 import { FileCode2, Loader2 } from 'lucide-react';
 import type {
   Message,
@@ -10,6 +17,11 @@ import { MarkdownContent } from '@/shared/ui/MarkdownContent';
 import { getFoldAllShortcut } from '@/shared/ui/shortcuts';
 import { useWorkspaceStore } from '@/modules/workspace/store';
 import { setAllHarnessActionsOpen } from '../actionFolding';
+import {
+  HARNESS_STEP_EVENT,
+  HARNESS_STEP_SELECTOR,
+  reasoningHarnessStepKey,
+} from '../harnessNavigation';
 import { ActionTimeline } from './ActionTimeline';
 import { ReasoningBlock } from './ReasoningBlock';
 import { SpecTokenText } from './SpecChips';
@@ -68,6 +80,8 @@ function TimelineContent({
   sessionId,
   messageId,
   files = [],
+  selectedStepKey = null,
+  stepScope = 'live',
 }: {
   segments: MessageTimelineSegment[];
   actions: MessageAction[];
@@ -77,6 +91,8 @@ function TimelineContent({
   sessionId?: string | null;
   messageId?: string | null;
   files?: string[];
+  selectedStepKey?: string | null;
+  stepScope?: string;
 }) {
   const actionsById = new Map(actions.map((action) => [action.id, action]));
   const nodes: ReactNode[] = [];
@@ -100,6 +116,7 @@ function TimelineContent({
         rawMode={rawTools}
         sessionId={sessionId}
         messageId={messageId}
+        selectedStepKey={selectedStepKey}
       />,
     );
     pendingActions = [];
@@ -117,8 +134,15 @@ function TimelineContent({
     if (segment.type === 'reasoning') {
       if (!segment.content.trim()) return;
       const isActive = streamingReasoning && index === segments.length - 1;
+      const stepKey = reasoningHarnessStepKey(stepScope, index);
       nodes.push(
-        <ReasoningBlock key={`reasoning-${index}`} content={segment.content} streaming={isActive} />,
+        <ReasoningBlock
+          key={`reasoning-${index}`}
+          content={segment.content}
+          streaming={isActive}
+          stepKey={stepKey}
+          selected={selectedStepKey === stepKey}
+        />,
       );
     } else {
       if (!segment.content.trim()) return;
@@ -192,12 +216,15 @@ function MessageBubble({
   sessionId,
   projectPath,
   rawTools,
+  selectedStepKey,
 }: {
   message: Message;
   sessionId?: string | null;
   projectPath?: string | null;
   rawTools?: boolean;
+  selectedStepKey?: string | null;
 }) {
+  const stepScope = `message:${message.id}`;
   const role = String(message.role).toLowerCase();
   const isUser = role === 'user';
   const reasoning = message.meta?.reasoning ?? '';
@@ -270,10 +297,18 @@ function MessageBubble({
             sessionId={sessionId}
             messageId={message.id}
             files={generatedFiles}
+            selectedStepKey={selectedStepKey}
+            stepScope={stepScope}
           />
         ) : (
           <div className="flex flex-col gap-3">
-            {reasoning && <ReasoningBlock content={reasoning} />}
+            {reasoning && (
+              <ReasoningBlock
+                content={reasoning}
+                stepKey={reasoningHarnessStepKey(stepScope, 0)}
+                selected={selectedStepKey === reasoningHarnessStepKey(stepScope, 0)}
+              />
+            )}
             {actions.length > 0 && (
               <ActionTimeline
                 actions={actions}
@@ -281,6 +316,7 @@ function MessageBubble({
                 rawMode={rawTools}
                 sessionId={sessionId}
                 messageId={message.id}
+                selectedStepKey={selectedStepKey}
               />
             )}
             {role === 'assistant' ? (
@@ -317,9 +353,27 @@ export function SessionMessageList({
   rawTools,
 }: SessionMessageListProps) {
   const bottomRef = useRef<HTMLDivElement>(null);
+  const feedRef = useRef<HTMLDivElement>(null);
   const lastSessionRef = useRef<string | null>(null);
   const autoScroll = useWorkspaceStore((s) => s.autoScroll);
   const fullWidth = useWorkspaceStore((s) => s.fullWidth);
+  // Выделение хранится вместе с id сессии: в другую сессию оно не протекает
+  // даже на один рендер до сброса эффектом.
+  const sessionIdRef = useRef(sessionId);
+  sessionIdRef.current = sessionId;
+  const [selectedStep, setSelectedStep] = useState<{
+    sessionId: string;
+    key: string;
+  } | null>(null);
+  const selectedStepKey =
+    selectedStep && selectedStep.sessionId === sessionId ? selectedStep.key : null;
+  const selectedStepKeyRef = useRef<string | null>(null);
+  selectedStepKeyRef.current = selectedStepKey;
+  // Автопрокрутка к низу работает только пока пользователь «приклеен» к низу ленты:
+  // ручная прокрутка вверх или навигация по шагам отключают её до возврата к низу.
+  const pinnedToBottomRef = useRef(true);
+  const lastScrollTopRef = useRef(0);
+  const prevAutoScrollRef = useRef(autoScroll);
   // Комментарий к действию (подсказка) не должен запускать автоскролл чата:
   // зависимости от сообщений и liveActions сворачиваем к значимым для ленты полям.
   const liveActionsScrollKey = liveActions
@@ -358,15 +412,106 @@ export function SessionMessageList({
     return () => window.removeEventListener('keydown', handleKeyDown, true);
   }, [messages, liveActions]);
 
+  // Сброс выделения при смене сессии и «привязки» автопрокрутки к низу.
+  useEffect(() => {
+    selectedStepKeyRef.current = null;
+    setSelectedStep(null);
+    pinnedToBottomRef.current = true;
+    lastScrollTopRef.current = 0;
+  }, [sessionId]);
+
+  // Выбранный шаг мог исчезнуть (например, live-сообщение заменилось сохранённым):
+  // сбрасываем «повисшее» выделение.
+  useEffect(() => {
+    if (!selectedStepKey) return;
+    const feed = feedRef.current;
+    if (!feed) return;
+    const exists = Array.from(
+      feed.querySelectorAll<HTMLElement>(HARNESS_STEP_SELECTOR),
+    ).some((step) => step.dataset.harnessStepKey === selectedStepKey);
+    if (!exists) {
+      selectedStepKeyRef.current = null;
+      setSelectedStep(null);
+    }
+  }, [selectedStepKey, messages, liveTimeline, liveActions]);
+
+  // Ctrl/Cmd+Shift+Alt+↑/↓ в AI-чате (событие приходит из AppLayout):
+  // последовательный обход шагов harness (рассуждения и действия, включая live).
+  useEffect(() => {
+    const handleStepNavigation = (event: Event) => {
+      const detail = (event as CustomEvent<{ direction?: string }>).detail;
+      const direction = detail?.direction;
+      if (direction !== 'prev' && direction !== 'next') return;
+      const feed = feedRef.current;
+      if (!feed) return;
+      const steps = Array.from(feed.querySelectorAll<HTMLElement>(HARNESS_STEP_SELECTOR));
+      if (steps.length === 0) {
+        selectedStepKeyRef.current = null;
+        setSelectedStep(null);
+        return;
+      }
+      const currentKey = selectedStepKeyRef.current;
+      const currentIndex = currentKey
+        ? steps.findIndex((step) => step.dataset.harnessStepKey === currentKey)
+        : -1;
+      let nextIndex: number;
+      if (currentIndex < 0) {
+        nextIndex = direction === 'next' ? 0 : steps.length - 1;
+      } else if (direction === 'next') {
+        nextIndex = Math.min(steps.length - 1, currentIndex + 1);
+      } else {
+        nextIndex = Math.max(0, currentIndex - 1);
+      }
+      const nextStep = steps[nextIndex];
+      const nextKey = nextStep.dataset.harnessStepKey ?? null;
+      selectedStepKeyRef.current = nextKey;
+      setSelectedStep(nextKey ? { sessionId: sessionIdRef.current, key: nextKey } : null);
+      // Пользователь ушёл смотреть историю/шаги — live-обновления не должны
+      // возвращать ленту вниз, пока он снова не прокрутит её к низу.
+      pinnedToBottomRef.current = false;
+      nextStep.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    };
+    window.addEventListener(HARNESS_STEP_EVENT, handleStepNavigation);
+    return () => window.removeEventListener(HARNESS_STEP_EVENT, handleStepNavigation);
+  }, []);
+
+  const handleFeedScroll = (event: ReactUIEvent<HTMLDivElement>) => {
+    const element = event.currentTarget;
+    const top = element.scrollTop;
+    const previousTop = lastScrollTopRef.current;
+    lastScrollTopRef.current = top;
+    const distanceFromBottom = element.scrollHeight - top - element.clientHeight;
+    if (distanceFromBottom <= 24) {
+      pinnedToBottomRef.current = true;
+      return;
+    }
+    // Прокрутка вверх (колесо/клавиши/скролбар/навигация по шагам) снимает «привязку» к низу.
+    if (top < previousTop - 1) {
+      pinnedToBottomRef.current = false;
+    }
+  };
+
   useLayoutEffect(() => {
-    if (!autoScroll) return;
+    if (!autoScroll) {
+      prevAutoScrollRef.current = false;
+      return;
+    }
+    if (!prevAutoScrollRef.current) {
+      prevAutoScrollRef.current = true;
+      pinnedToBottomRef.current = true;
+    }
     const hasContent =
       messages.length > 0 ||
       Boolean(streaming || reasoningStreaming || pending || liveTimeline.length > 0 || error);
     if (!hasContent) return;
-    const behavior: ScrollBehavior = lastSessionRef.current === sessionId ? 'smooth' : 'auto';
+    const sessionChanged = lastSessionRef.current !== sessionId;
+    if (sessionChanged) {
+      pinnedToBottomRef.current = true;
+      lastSessionRef.current = sessionId;
+    }
+    if (!pinnedToBottomRef.current) return;
+    const behavior: ScrollBehavior = sessionChanged ? 'auto' : 'smooth';
     bottomRef.current?.scrollIntoView({ behavior });
-    lastSessionRef.current = sessionId;
   }, [
     autoScroll,
     sessionId,
@@ -385,8 +530,10 @@ export function SessionMessageList({
 
   return (
     <div
+      ref={feedRef}
       data-chat-scroll="true"
       tabIndex={-1}
+      onScroll={handleFeedScroll}
       className="min-h-0 flex-1 overflow-y-auto p-5 outline-none"
     >
       <div
@@ -399,6 +546,7 @@ export function SessionMessageList({
             sessionId={sessionId}
             projectPath={projectPath}
             rawTools={rawTools}
+            selectedStepKey={selectedStepKey}
           />
         ))}
 
@@ -421,6 +569,8 @@ export function SessionMessageList({
                 projectPath={projectPath}
                 rawTools={rawTools}
                 sessionId={sessionId}
+                selectedStepKey={selectedStepKey}
+                stepScope="live"
               />
             ) : (
               <div className="text-sm leading-relaxed">

@@ -46,6 +46,23 @@ export function getPanelResizeShortcut(event: KeyboardEvent): PanelResizeDirecti
   return null;
 }
 
+export type HarnessStepShortcutDirection = 'prev' | 'next';
+
+/**
+ * Ctrl/Cmd+Shift+Alt+↑/↓ — переход по шагам harness в открытом AI-чате.
+ * Вне AI-чата то же сочетание остаётся навигацией по Git-изменениям
+ * (разрешение контекста делает `AppLayout`).
+ */
+export function getHarnessStepShortcut(
+  event: KeyboardEvent,
+): HarnessStepShortcutDirection | null {
+  if (event.getModifierState('AltGraph')) return null;
+  if (!(event.ctrlKey || event.metaKey) || !event.shiftKey || !event.altKey) return null;
+  if (event.key === 'ArrowUp' || event.code === 'ArrowUp') return 'prev';
+  if (event.key === 'ArrowDown' || event.code === 'ArrowDown') return 'next';
+  return null;
+}
+
 export type SessionToolbarShortcut =
   | 'safe-mode'
   | 'auto-scroll'

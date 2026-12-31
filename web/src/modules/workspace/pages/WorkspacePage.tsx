@@ -28,6 +28,7 @@ import { SessionMessageList } from '@/modules/sessions/components/SessionMessage
 import { SessionPermissionPanel } from '@/modules/sessions/components/SessionPermissionPanel';
 import { SpecPicker } from '@/modules/sessions/components/SpecPicker';
 import { SpecChip } from '@/modules/sessions/components/SpecChips';
+import { requestSessionContentFocus } from '@/modules/sessions/sessionFocus';
 import { describeSession } from '@/modules/sessions/sessionPresentation';
 import { CommitMainView } from '@/modules/git';
 import { TasksMainView } from '@/modules/tasks';
@@ -160,6 +161,7 @@ export function WorkspacePage() {
   const [composerTaskPaths, setComposerTaskPaths] = useState<string[]>([]);
   const tasksMainView = useWorkspaceStore((s) => s.tasksMainView);
   const presetMenuRef = useRef<HTMLDivElement | null>(null);
+  const panelRef = useRef<HTMLDivElement | null>(null);
   const previousSessionRef = useRef<string | null>(null);
   const specInsertCounterRef = useRef(0);
 
@@ -231,25 +233,14 @@ export function WorkspacePage() {
     );
   }, [activeSessionId]);
 
+  // Единая точка фокуса при смене активной сессии: ждёт загрузку сообщений
+  // (см. sessionFocus.ts) и сама выбирает цель — SpecPicker, композер или ленту.
   useEffect(() => {
     const previous = previousSessionRef.current;
     previousSessionRef.current = activeSessionId;
     if (!activeSessionId || previous === activeSessionId) return;
     if (activePanel !== 'ai' || !sidebarVisible) return;
-    const focus = () => {
-      const specPicker = document.querySelector<HTMLElement>('[data-spec-picker="true"]');
-      if (specPicker) {
-        specPicker.focus({ preventScroll: true });
-        return;
-      }
-      document
-        .querySelector<HTMLElement>('[data-session-composer="true"]')
-        ?.focus({ preventScroll: true });
-    };
-    window.requestAnimationFrame(() => {
-      focus();
-      window.requestAnimationFrame(focus);
-    });
+    requestSessionContentFocus(activeSessionId);
   }, [activeSessionId, activePanel, sidebarVisible]);
 
   const activeProject = projects.find((p) => p.id === activeProjectId) ?? null;
@@ -294,6 +285,42 @@ export function WorkspacePage() {
     },
     [],
   );
+  // Esc вне композера (фокус на тулбаре/потерян при disabled-композере/на body)
+  // возвращает фокус в ленту, чтобы историю можно было прокручивать клавиатурой.
+  useEffect(() => {
+    if (!chatVisible) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (
+        event.key !== 'Escape' ||
+        event.isComposing ||
+        event.ctrlKey ||
+        event.metaKey ||
+        event.altKey ||
+        event.shiftKey
+      ) {
+        return;
+      }
+      if (presetMenuOpen || permissions.length > 0 || forms.length > 0) return;
+      const active = document.activeElement as HTMLElement | null;
+      const panel = panelRef.current;
+      if (active && active !== document.body && active !== document.documentElement) {
+        if (!panel || !panel.contains(active)) return;
+        if (active.closest('[data-chat-scroll="true"]')) return;
+        // Esc из самого композера обрабатывает SessionComposer (с учётом IME).
+        if (active.closest('[data-session-composer="true"]')) return;
+        if (active.closest('input, textarea, select')) return;
+      }
+      const feed =
+        panel?.querySelector<HTMLElement>('[data-chat-scroll="true"]') ??
+        document.querySelector<HTMLElement>('[data-chat-scroll="true"]');
+      if (!feed) return;
+      event.preventDefault();
+      event.stopPropagation();
+      feed.focus({ preventScroll: true });
+    };
+    window.addEventListener('keydown', handleKeyDown, true);
+    return () => window.removeEventListener('keydown', handleKeyDown, true);
+  }, [chatVisible, presetMenuOpen, permissions.length, forms.length]);
 
   // Пока пользователь удерживает Alt, кнопки панели AI-сессии показывают свои Alt-связки.
   useEffect(() => {
@@ -493,7 +520,11 @@ export function WorkspacePage() {
     : null;
 
   return (
-    <div className="flex h-full min-w-0 flex-col bg-[#1e1f22]">
+    <div
+      ref={panelRef}
+      data-ai-session-panel="true"
+      className="flex h-full min-w-0 flex-col bg-[#1e1f22]"
+    >
       <div className="flex min-h-10 shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b border-black/40 bg-[#2b2d30] px-4 py-1">
         <div className="flex min-w-0 items-center gap-2">
           <MessageSquare size={15} className="shrink-0 text-blue-400" />

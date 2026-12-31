@@ -81,6 +81,31 @@
   раскрываемый `<details>` с запоминанием состояния (`actionFolding.ts`), режим «Все вызовы
   раскрыты», читаемый вид (поля/команда/результат/ошибка/метаданные плитками) и raw JSON, кнопка
   «Объяснить действие с помощью LLM» (только CLI-действия; см. 8-3).
+- Навигация по шагам harness в ленте AI-сессии: в открытом AI-чате
+  (`activePanel === 'ai'`, есть активная сессия, фокус не в Monaco) `Ctrl/Cmd+Shift+Alt+↑/↓`
+  последовательно выбирает предыдущий/следующий шаг harness по всей истории и live-сообщению в
+  хронологическом порядке — блок рассуждений (`ReasoningBlock`) или отдельное действие
+  (`ActionItem` в `ActionTimeline`, включая сгруппированный таймлайн). Первое нажатие `↓` от
+  невыбранного состояния выбирает первый шаг, `↑` — последний; на границах список не
+  зацикливается. Выбранный шаг прокручивается в видимую область ленты (`scrollIntoView`,
+  `block: 'nearest'`), заметно подсвечивается (акцентная sky-обводка, левая полоса и подложка
+  `.harness-step-selected`, не меняющая вёрстку и не зависящая от раскрытия `<details>`),
+  помечается программно: `data-harness-step="reasoning|action"`,
+  `data-harness-step-key`, `data-harness-step-selected="true"` и `aria-current="step"`.
+  Выделение хранится по стабильному ключу шага (`reasoning` — `scope:reasoning:<index>`,
+  `action` — `action:<actionId>`) и сохраняется при стриминге и приходе новых сообщений;
+  сбрасывается при смене сессии и при исчезновении шага (например, live-сообщение заменено
+  сохранённым). Вне AI-чата (редактор/Monaco, просмотр спецификации) это же сочетание остаётся
+  переходом по Git-изменениям; в AI-чате `dev-brain:git-change` не отправляется. Подробно о
+  хоткее и конфликтах — `.spec/9-хоткеи/9-1-хоткеи-и-их-поведение.md`.
+- Фокус при выборе/смене активной сессии (`AiSessionsPanel` и `WorkspacePage`) идёт через единый
+  `requestSessionContentFocus` (`sessionFocus.ts`): ждёт окончания загрузки сообщений и выбирает
+  предсказуемую цель — пустой чат: `SpecPicker`; чат с историей: композер, если он доступен, а
+  для идущей сессии с `disabled`-композером (или открытой формой/подтверждением) — лента
+  `[data-chat-scroll="true"]`. Если композер блокируется, пока в нём был фокус (отправка,
+  идущая генерация, потеря соединения), `SessionComposer` переводит фокус в ленту. `Esc` в
+  композере и `Esc` в панели AI-сессии (когда фокус на тулбаре/потерян на `body`) возвращают
+  фокус в ленту.
 - `toolDisplay.ts`: разбор `input` (объект/JSON/raw-текст), определение shell-подобных
   инструментов, детект оболочки (powershell/cmd/bash/…), срез `pwd`, подписи полей, summary для
   grep/glob/read/write/edit/webfetch и shell; правила синхронизированы с серверным
@@ -179,14 +204,17 @@
 | `web/src/modules/sessions/store.ts` | Zustand-стор: сокет, REST, всё live-состояние, обработчики событий harness, actions (`send`, `stopGeneration`, формы, разрешения) |
 | `web/src/modules/sessions/toolDisplay.ts` | Форматирование `input`/metadata инструментов и summary |
 | `web/src/modules/sessions/actionFolding.ts` | Состояние раскрытия действий, раскрыть/свернуть все |
-| `web/src/modules/sessions/components/SessionMessageList.tsx` | Лента сообщений, таймлайн, live-сообщение, файлы, ответы форм, чипы `/.spec/...` в сообщениях пользователя, автоскролл, хоткеи сворачивания |
-| `web/src/modules/sessions/components/ActionTimeline.tsx` | Карточка действия: поля, читаемый/raw вид, объяснение LLM |
-| `web/src/modules/sessions/components/ReasoningBlock.tsx` | Сворачиваемый блок рассуждений |
+| `web/src/modules/sessions/components/SessionMessageList.tsx` | Лента сообщений, таймлайн, live-сообщение, файлы, ответы форм, чипы `/.spec/...` в сообщениях пользователя, автоскролл с привязкой к низу (`pinnedToBottom`), хоткеи сворачивания, навигация по шагам harness (`data-harness-step`, `harness-step-selected`) |
+| `web/src/modules/sessions/components/ActionTimeline.tsx` | Карточка действия: поля, читаемый/raw вид, объяснение LLM; действие — шаг harness (`data-harness-step="action"`, `aria-current="step"`) |
+| `web/src/modules/sessions/components/ReasoningBlock.tsx` | Сворачиваемый блок рассуждений; блок — шаг harness (`data-harness-step="reasoning"`, `aria-current="step"`) |
+| `web/src/modules/sessions/harnessNavigation.ts` | Общие константы/ключи навигации по шагам harness: `HARNESS_STEP_EVENT`, `HARNESS_STEP_SELECTOR`, `reasoningHarnessStepKey`, `actionHarnessStepKey` |
+| `web/src/modules/sessions/sessionFocus.ts` | Единый фокус при выборе/смене активной сессии: `resolveSessionFocusTarget`, `focusSessionContent`, `requestSessionContentFocus` (ожидание загрузки сообщений, отмена при действии пользователя) |
 | `web/src/modules/sessions/components/SessionFormPanel.tsx` | Форма вопроса harness + валидация/клавиатура |
 | `web/src/modules/sessions/components/SessionPermissionPanel.tsx` | Карточка подтверждения безопасного режима с подсказкой/оценкой |
 | `web/src/modules/sessions/components/HintMarkdown.tsx` | Компактный Markdown-рендер подсказки |
 | `web/src/modules/sessions/components/ContextUsageBadge.tsx` | Компактный бейдж контекста в композере: иконка, процент, токены/окно, прогресс-бар, tooltip; без статического текста «Контекст:» |
-| `web/src/modules/workspace/pages/WorkspacePage.tsx` | Панель AI-сессии: тулбар (меню пресета, кнопка Stop), лента, нижний док, `SESSION_DOCK_HEIGHT`, Alt-хоткеи; передаёт `contextUsage` в `SessionComposer` |
+| `web/src/modules/workspace/pages/WorkspacePage.tsx` | Панель AI-сессии: тулбар (меню пресета, кнопка Stop), лента, нижний док, `SESSION_DOCK_HEIGHT`, Alt-хоткеи; передаёт `contextUsage` в `SessionComposer`; запрос единого фокуса при смене сессии (`requestSessionContentFocus`), `Esc` в панели → фокус в ленту (`data-ai-session-panel`) |
+| `web/src/modules/sessions/components/AiSessionsPanel.tsx` | Список AI-сессий; `openSession` после `select` запрашивает единый фокус `requestSessionContentFocus(id)` |
 | `web/src/shared/types.ts` | Типы `Message`, `MessageAction`, `OpencodeContextUsage`, `OpencodeForm*`, `SessionPermission`, `HarnessPreset` |
 
 Композер, черновики, инлайн-чипы спецификации (`SessionComposer`, `SpecTokenInput`,
@@ -265,6 +293,41 @@ forms[], permissions[], contextUsage, pendingFormAnswer, lastCommittedMessageId 
 рендерит сегменты: `action` группируются в один `ActionTimeline`, `reasoning` — `ReasoningBlock`,
 `text` — `MarkdownContent`. Для старых сообщений без `meta.timeline` используется fallback:
 reasoning → actions → content.
+
+### Навигация по шагам harness, фокус и прокрутка истории
+
+- `AppLayout` по `getHarnessStepShortcut` (`Ctrl/Cmd+Shift+Alt+↑/↓`, без `AltGraph`) проверяет
+  контекст: при `activePanel === 'ai'`, наличии `activeSessionId` и фокусе вне `.monaco-editor`
+  диспатчит `CustomEvent('dev-brain:harness-step', { detail: { direction: 'prev' | 'next' } })`,
+  иначе — прежний `dev-brain:git-change`. `SessionMessageList` слушает `dev-brain:harness-step`,
+  собирает шаги из DOM по `[data-harness-step]` в порядке документа (история + live-сообщение),
+  ищет текущий по `selectedStepKey`, переходит к соседнему (без зацикливания; от невыбранного
+  состояния `next` → первый, `prev` → последний), обновляет `selectedStepKey` и делает
+  `scrollIntoView({ block: 'nearest', inline: 'nearest' })`. Ключи шагов формируют
+  `reasoningHarnessStepKey(scope, index)` (`message:<id>:reasoning:<i>` / `live:reasoning:<i>`)
+  и `actionHarnessStepKey(actionId)` (`action:<id>`, одинаков для live и сохранённого
+  сообщения). `selectedStepKey` сбрасывается при смене `sessionId` и когда выбранный шаг исчез
+  из ленты.
+- Подсветка: на `<details>` шага (рассуждение/действие) выставляются `data-harness-step`,
+  `data-harness-step-key`, `data-harness-step-selected="true"` и `aria-current="step"`; класс
+  `.harness-step-selected` (в `styles.css`) даёт sky-обводку `outline` с отрицательным offset,
+  левую полосу через `inset box-shadow` и подложку, не меняя размеры/раскрытие `<details>`.
+- Автопрокрутка ленты: `SessionMessageList` держит `pinnedToBottomRef` (обновляется в
+  `onScroll`: у низа — `true`, прокрутка вверх — `false`) и `useLayoutEffect` скроллит к низу
+  только при включённом тумблере `Автопрокрутка` и привязке к низу. Навигация по шагам снимает
+  привязку (до возврата к низу), смена сессии и включение тумблера — сбрасывают её к низу;
+  live-обновления больше не возвращают ленту вниз, если пользователь ушёл смотреть историю.
+- Фокус: `requestSessionContentFocus(sessionId)` отменяет предыдущий запрос, ждёт
+  `messagesLoading === false` (rAF, до 4 с), отменяется при действии пользователя
+  (`pointerdown`/`keydown`/`wheel`) и фокусирует `resolveSessionFocusTarget()`: `SpecPicker`
+  (пустой чат) → композер (`[data-session-composer="true"]`, если `contenteditable !== 'false'`
+  и сессия не `pending`/`busySessionIds`/не отключена) → лента `[data-chat-scroll="true"]`.
+  Запрос вызывают `AiSessionsPanel.openSession` и эффект `WorkspacePage` по `activeSessionId`.
+  `SessionComposer` при переходе `busy` в `true`, если фокус был в композере, переводит его в
+  ленту. `Esc` в композере и глобальный capture-обработчик `Esc` в `WorkspacePage` (при
+  видимом чате, кроме открытых форм/подтверждений и меню пресета) фокусируют ленту — включая
+  случай, когда фокус потерялся на `body`. Сфокусированная лента (`tabIndex={-1}`) нативно
+  прокручивается `↑/↓`, `PageUp/PageDown`, `Home/End`.
 
 ### Каталог прогона и сессии OpenCode (cwd)
 
@@ -427,6 +490,15 @@ reasoning → actions → content.
   `recoveredFrom`/`lost` в `SessionMessageList.tsx`.
 - UI таймлайна/форматирования/рассуждений: `SessionMessageList.tsx`, `ActionTimeline.tsx`,
   `toolDisplay.ts`, `ReasoningBlock.tsx`.
+- Навигация по шагам harness (хоткей и подсветка), автопрокрутка с привязкой к низу:
+  `getHarnessStepShortcut` в `web/src/shared/ui/shortcuts.ts`, ветка `aiChatOpen` и
+  `dev-brain:harness-step` в `AppLayout.tsx`, `harnessNavigation.ts`, `SessionMessageList.tsx`
+  (`selectedStepKey`, `pinnedToBottomRef`, `data-harness-step*`), `ReasoningBlock.tsx`,
+  `ActionTimeline.tsx` (`ActionItem.selected`), стили `.harness-step-selected` в `styles.css`.
+- Фокус при выборе/смене сессии и `Esc` в ленту: `sessionFocus.ts`
+  (`requestSessionContentFocus`, `resolveSessionFocusTarget`), `AiSessionsPanel.tsx` (`openSession`),
+  `WorkspacePage.tsx` (эффект `activeSessionId` и `Esc`-обработчик), `SessionComposer.tsx`
+  (`busy`-эффект и `Esc`).
 - Формы вопросов: `SessionFormPanel.tsx`, `normalizeForm` в `opencode.service.ts`,
   `buildFormAnswers`/`flushPendingFormAnswer` в `sessions.gateway.ts`.
 - Пресеты/модели: `server/src/harness/harness-presets.service.ts`

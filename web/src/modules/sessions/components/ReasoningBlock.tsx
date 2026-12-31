@@ -6,6 +6,10 @@ import { useWorkspaceStore } from '@/modules/workspace/store';
 interface ReasoningBlockProps {
   content: string;
   streaming?: boolean;
+  /** Стабильный ключ шага harness для навигации по шагам. */
+  stepKey?: string;
+  /** Текущий выбранный шаг harness. */
+  selected?: boolean;
 }
 
 /**
@@ -24,7 +28,12 @@ function reasoningKey(content: string): string {
   return `${normalized.length}:${(hash >>> 0).toString(36)}`;
 }
 
-export function ReasoningBlock({ content, streaming = false }: ReasoningBlockProps) {
+export function ReasoningBlock({
+  content,
+  streaming = false,
+  stepKey,
+  selected = false,
+}: ReasoningBlockProps) {
   const key = reasoningKey(content);
   const [open, setOpen] = useState(() => streaming || expandedReasoning.has(key));
   const bodyRef = useRef<HTMLDivElement>(null);
@@ -63,8 +72,14 @@ export function ReasoningBlock({ content, streaming = false }: ReasoningBlockPro
   return (
     <details
       open={open}
+      data-harness-step="reasoning"
+      data-harness-step-key={stepKey}
+      data-harness-step-selected={selected ? 'true' : undefined}
+      aria-current={selected ? 'step' : undefined}
       onToggle={(event) => handleToggle(event.currentTarget.open)}
-      className="group overflow-hidden rounded-lg border border-violet-500/30 bg-violet-950/20"
+      className={`group overflow-hidden rounded-lg border border-violet-500/30 bg-violet-950/20 ${
+        selected ? 'harness-step-selected' : ''
+      }`}
     >
       <summary className="flex cursor-pointer list-none items-center gap-1.5 px-2.5 py-1.5 text-[11px] font-semibold uppercase tracking-wide text-violet-300 transition hover:bg-violet-500/10">
         <ChevronRight

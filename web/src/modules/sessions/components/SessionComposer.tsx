@@ -70,6 +70,9 @@ export function SessionComposer({
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
   const editorRef = useRef<SpecTokenInputHandle>(null);
+  const formRef = useRef<HTMLFormElement>(null);
+  const composerFocusedRef = useRef(false);
+  const busyRef = useRef(false);
   const inputValueRef = useRef(input);
   const lastInsertIdRef = useRef<number | null>(null);
   const fullWidth = useWorkspaceStore((s) => s.fullWidth);
@@ -118,6 +121,24 @@ export function SessionComposer({
   }, [input, onSpecTokensChange, onTaskTokensChange]);
 
   const busy = disabled || sending || enablingWorktree;
+  busyRef.current = busy;
+
+  // Если композер заблокировался, пока в нём был фокус (отправка, идущая генерация
+  // или потеря соединения), браузер может потерять фокус вместе с contenteditable:
+  // переводим его в ленту, чтобы можно было прокручивать историю с клавиатуры.
+  useEffect(() => {
+    if (!busy) return;
+    const active = document.activeElement;
+    const focusInside = Boolean(
+      formRef.current && active && formRef.current.contains(active),
+    );
+    if (!focusInside && !composerFocusedRef.current) return;
+    composerFocusedRef.current = false;
+    document
+      .querySelector<HTMLElement>('[data-chat-scroll="true"]')
+      ?.focus({ preventScroll: true });
+  }, [busy]);
+
   const worktreeActive = Boolean(worktree && !worktree.mergedAt && !worktree.missingAt);
   const worktreeState = worktreeActive
     ? 'active'
@@ -185,11 +206,18 @@ export function SessionComposer({
 
   return (
     <form
+      ref={formRef}
       className={
         docked
           ? 'flex h-full min-h-0 flex-col overflow-hidden border-t border-black/40 bg-[#2b2d30] px-4 py-3'
           : 'shrink-0 border-t border-black/40 bg-[#2b2d30] px-4 py-3'
       }
+      onFocusCapture={() => {
+        composerFocusedRef.current = true;
+      }}
+      onBlurCapture={() => {
+        if (!busyRef.current) composerFocusedRef.current = false;
+      }}
       onSubmit={submit}
     >
       <div
