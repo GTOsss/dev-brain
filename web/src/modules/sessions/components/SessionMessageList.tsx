@@ -362,7 +362,7 @@ export function SessionMessageList({
   const sessionIdRef = useRef(sessionId);
   sessionIdRef.current = sessionId;
   const [selectedStep, setSelectedStep] = useState<{
-    sessionId: string;
+    sessionId: string | null;
     key: string;
   } | null>(null);
   const selectedStepKey =
