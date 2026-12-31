@@ -249,31 +249,11 @@
   color: #fff;
 }
 
-/* Чип задачи в статусе «В работе» (выполняется AI-сессией) */
-
-.spec-chip-in-progress {
-  border-color: rgba(56, 189, 248, 0.65);
-  background: rgba(14, 165, 233, 0.2);
-  color: #e0f2fe;
-}
-
-.spec-chip-in-progress svg {
-  color: #7dd3fc;
-}
+/* Чип задачи в статусе «В работе» (выполняется AI-сессией):
+   цвет остаётся обычным цветом задачи, крутится loader вместо иконки */
 
 .spec-chip-in-progress > svg {
   animation: spec-chip-spin 1s linear infinite;
-}
-
-.spec-chip-status {
-  flex-shrink: 0;
-  border-radius: 0.25rem;
-  background: rgba(14, 165, 233, 0.3);
-  padding: 0 0.25rem;
-  font-size: 0.625rem;
-  font-weight: 600;
-  line-height: 1rem;
-  color: #e0f2fe;
 }
 
 .spec-chip-spin {

@@ -25,6 +25,7 @@ const FILE_ICON_PATHS =
   '<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M10 9H8"/><path d="M16 13H8"/><path d="M16 17H8"/>';
 const TASK_ICON_PATHS =
   '<rect width="8" height="4" x="8" y="2" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><path d="M12 11h4"/><path d="M12 16h4"/><path d="M8 11h.01"/><path d="M8 16h.01"/>';
+const LOADER_ICON_PATHS = '<path d="M21 12a9 9 0 1 1-6.219-8.56"/>';
 
 export interface SpecTokenInputHandle {
   /** Текущая (или последняя сохранённая) позиция курсора в тексте черновика. */
@@ -58,14 +59,16 @@ function isChipElement(node: Node): node is HTMLElement {
   );
 }
 
-function createSpecIcon(kind: 'folder' | 'file' | 'task'): Element {
+function createSpecIcon(kind: 'folder' | 'file' | 'task' | 'loader'): Element {
   const wrapper = document.createElement('span');
   const paths =
     kind === 'folder'
       ? FOLDER_ICON_PATHS
       : kind === 'task'
         ? TASK_ICON_PATHS
-        : FILE_ICON_PATHS;
+        : kind === 'loader'
+          ? LOADER_ICON_PATHS
+          : FILE_ICON_PATHS;
   wrapper.innerHTML = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths}</svg>`;
   const svg = wrapper.firstElementChild;
   if (!svg) return document.createElement('span');
@@ -116,7 +119,7 @@ function buildChipElement(chip: SpecPathChip): HTMLSpanElement {
       : chip.relativePath;
 
   if (chip.kind === 'task') {
-    el.appendChild(createSpecIcon('task'));
+    el.appendChild(createSpecIcon(inProgress ? 'loader' : 'task'));
   } else if (chip.directoryLabel) {
     const dir = document.createElement('span');
     dir.className = 'spec-chip-dir';
@@ -142,13 +145,6 @@ function buildChipElement(chip: SpecPathChip): HTMLSpanElement {
   label.className = 'spec-chip-text';
   label.textContent = labelText;
   el.appendChild(label);
-
-  if (inProgress) {
-    const status = document.createElement('span');
-    status.className = 'spec-chip-status';
-    status.textContent = 'в работе';
-    el.appendChild(status);
-  }
 
   const remove = document.createElement('span');
   remove.className = 'spec-chip-remove';

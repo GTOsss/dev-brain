@@ -71,9 +71,6 @@ export function SpecChip({ chip, onRemove }: SpecChipProps) {
         <FileText size={12} aria-hidden="true" />
       )}
       <span className="spec-chip-text">{label}</span>
-      {inProgress && (
-        <span className="spec-chip-status">в работе</span>
-      )}
       {onRemove && (
         <button
           type="button"

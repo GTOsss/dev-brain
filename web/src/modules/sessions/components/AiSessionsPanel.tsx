@@ -19,6 +19,7 @@ import {
   X,
 } from 'lucide-react';
 import { getListPageStep, getPageTargetIndex } from '@/shared/ui/listKeyboard';
+import { taskIdFromChip } from '@/shared/specPaths';
 import { useProjectsStore } from '@/modules/projects';
 import { useSessionsStore } from '@/modules/sessions/store';
 import { describeSession } from '../sessionPresentation';
@@ -590,6 +591,12 @@ export function AiSessionsPanel() {
               const displayTitle = presentation.title;
               const unread = presentation.unread;
               const executingTask = findExecutingTaskForSession(tasks, session.id);
+              const executingTaskId = executingTask?.id ?? null;
+              const executingTaskInChips =
+                executingTaskId !== null &&
+                presentation.taskChips.some(
+                  (chip) => taskIdFromChip(chip) === executingTaskId,
+                );
               return (
                 <li
                   key={session.id}
@@ -658,8 +665,13 @@ export function AiSessionsPanel() {
                             {renderSessionTitle(displayTitle)}
                           </span>
                         )}
-                        <SessionChips chips={presentation.chips} />
-                        {executingTask && (
+                        <SessionChips
+                          chips={presentation.chips}
+                          executingTaskId={executingTaskId}
+                          executingTaskTitle={executingTask?.title}
+                          onExecutingTaskClick={openTaskById}
+                        />
+                        {executingTask && !executingTaskInChips && (
                           <button
                             type="button"
                             data-session-executing-task={executingTask.id}
