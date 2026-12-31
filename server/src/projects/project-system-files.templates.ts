@@ -361,6 +361,10 @@ const AGENTS_TEMPLATE = `# Инструкции для AI-агента
 Локальный таск-менеджер проекта — \`.task-manager/\` (статусы \`draft\`, \`ready\`, \`in-progress\`, \`done\` в поле \`status\` frontmatter), правила ведения
 описаны в skill \`.opencode/skills/task/SKILL.md\`. Любое изменение функционала или контрактов
 сопровождайте актуализацией спецификации в \`.spec/\` в том же изменении, что и код.
+
+Скрытые каталоги (\`.spec\`, \`.task-manager\`, \`.opencode\`): инструмент \`glob\` по умолчанию
+их пропускает. Передавайте \`hidden: true\` и указывайте каталог в \`path\`, например
+\`{"pattern": "**/*.md", "path": ".spec", "hidden": true}\`, либо используйте shell/read.
 `;
 
 const SPEC_ENTRY_TEMPLATE = `# О проекте

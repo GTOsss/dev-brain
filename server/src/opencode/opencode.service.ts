@@ -9,6 +9,7 @@ import * as path from 'path';
 import { HarnessPresetsService } from '../harness/harness-presets.service';
 import { buildTitleAgentConfig } from '../harness/session-title-config';
 import { stripNullChars } from '../common/sanitize';
+import { HARNESS_INSTRUCTIONS, HARNESS_INSTRUCTIONS_FILE_NAME } from './harness-instructions';
 import {
   extractOpencodeSessionDirectory,
   isSameSessionDirectory,
@@ -166,6 +167,11 @@ export class OpencodeService {
 
   private get tempDir() {
     return path.join(this.serviceDir, '_temp');
+  }
+
+  /** Файл общих инструкций harness, подключаемый через `instructions` в `opencode.json`. */
+  private get harnessInstructionsPath() {
+    return path.join(this.systemDir, HARNESS_INSTRUCTIONS_FILE_NAME);
   }
 
   /**
@@ -390,6 +396,9 @@ export class OpencodeService {
     const config: Record<string, unknown> = {
       $schema: 'https://opencode.ai/config.json',
       mcp,
+      // Общие инструкции Dev Brain (в т.ч. hidden: true для glob в .spec/.task-manager)
+      // подключаются ко всем сессиям harness без правки AGENTS.md проекта.
+      instructions: [this.harnessInstructionsPath],
     };
     const providers = this.harnessPresets.buildOpencodeProviders();
     if (Object.keys(providers).length > 0) config.provider = providers;
@@ -449,6 +458,7 @@ export class OpencodeService {
       fs.mkdir(this.persistentDataDir, { recursive: true }),
       ...tempSubdirs.map((sub) => fs.mkdir(path.join(this.tempDir, sub), { recursive: true })),
     ]);
+    await fs.writeFile(this.harnessInstructionsPath, HARNESS_INSTRUCTIONS, 'utf8');
     const configPath = options?.configPath ?? path.join(this.systemDir, 'opencode.json');
     await fs.mkdir(path.dirname(configPath), { recursive: true });
     await fs.writeFile(

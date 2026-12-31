@@ -36,6 +36,15 @@
   а постоянное хранилище OpenCode (`opencode.db` с сессиями/сообщениями, auth) — в
   `<DATA_DIR>/opencode/_data` (старый `_temp/data` однократно мигрируется в `_data`). Для
   моделей `opencode-go/*` выполняется одноразовый импорт глобальной авторизации.
+- Общие инструкции harness Dev Brain: `prepareEnvironment` пишет
+  `<DATA_DIR>/opencode/_system/harness-instructions.md` (`harness-instructions.ts`) и
+  подключает его через поле `instructions` сгенерированного `opencode.json`
+  (`OpencodeService.buildOpencodeConfig`). Файл содержит правило про `glob` OpenCode:
+  по умолчанию он пропускает скрытые каталоги (`.spec`, `.task-manager`, `.opencode`),
+  поэтому нужно передавать `hidden: true` и каталог в `path` (например,
+  `{ "pattern": "**/*.md", "path": ".spec", "hidden": true }`) либо использовать
+  shell/read. Инструкция действует для любой сессии harness и уже открытых проектов
+  без ручной правки их `AGENTS.md`.
 - Каталог сессии OpenCode: сессия привязана к `location.directory` навсегда —
   `POST /api/session` с существующим `id` игнорирует новый `location.directory`. Перед промптом
   `opencode.service.run` читает `GET /api/session/:id`: при расхождении `location.directory` с
@@ -202,6 +211,7 @@
 | `server/src/sessions/sessions.controller.ts` | Endpoint комментария к действию (см. 8-3) |
 | `server/src/opencode/opencode.service.ts` | Запуск OpenCode-сервера в проекте, обработка SSE, сборка результата (text/reasoning/timeline/usage/files/contextUsage/title/interrupted), `session.renamed` и чтение `title` из `GET /api/session/:id`, `interrupt` через `/api/session/:id/interrupt`, чтение `/context/usage` и лимита модели, `recoverSessionAnswer` (экспорт сессии OpenCode), проверка/перенос `location.directory` сессии (`/api/session/:id/move`), диагностика cwd (`diagnostic`), `completeText`, `streamText`, окружение (`_data`/`_temp`/`_system`, `PWD`/`INIT_CWD`/`OPENCODE_WORKDIR`)/авторизация |
 | `server/src/opencode/opencode-session-location.ts` | Нормализация/сравнение каталогов прогона и извлечение `location.directory` из ответа OpenCode (`normalizeSessionDirectory`, `isSameSessionDirectory`, `extractOpencodeSessionDirectory`) |
+| `server/src/opencode/harness-instructions.ts` | Текст общих инструкций harness (`HARNESS_INSTRUCTIONS`, `HARNESS_INSTRUCTIONS_FILE_NAME`): правило про `glob`/`hidden: true` и `path` для скрытых каталогов `.spec`/`.task-manager`/`.opencode` |
 | `server/src/opencode/opencode.types.ts` | Контракт `OpencodeEvent/Action/Form/Permission/Result/ContextUsage/ActionComment/Assessment/RecoveredAnswer`, события `title`/`diagnostic`, `OpencodeResult.title`, `MessageMeta` (`contextUsage`, `interrupted`, `recoveredFrom`, `lost`, `error`) |
 | `server/src/opencode/harness-runner.service.ts` | Управление detached-прогонами на диске (`_runs/<sessionId>`), архивирование прогонов в `_history`, `followRun`, control-очередь (`stopRun`), спавн воркера с `cwd = projectPath` и `PWD`/`INIT_CWD = projectPath` |
 | `server/src/opencode/harness-worker.ts` | Detached-воркер одного прогона: `events.jsonl` (включая `diagnostic` с cwd/env), `state.json`, `result.json`, `worker.pid`, опрос `control/*.json` (`stop`, `form-*`, `permission-reply`) |
@@ -372,6 +382,11 @@ reasoning → actions → content.
   с реальным `opencode serve` (если бинарник найден) — сценарий «сессия создана в основном
   каталоге → move в worktree → shell печатает cwd worktree, файл создаётся в worktree, а не в
   основном каталоге».
+- Инструкции harness: `server/test/harness-instructions.test.ts` (в `test:language`) проверяет
+  содержимое `HARNESS_INSTRUCTIONS` (правило `hidden: true` + `path`, скрытые каталоги),
+  наличие правила в шаблоне `AGENTS.md`, а также что `prepareEnvironment` генерирует
+  `opencode.json` с `instructions: [<DATA_DIR>/opencode/_system/harness-instructions.md]` и
+  пишет сам файл инструкций.
 
 ### Detached-прогон (`harness-runner.service.ts` / `harness-worker.ts`)
 
@@ -459,6 +474,10 @@ reasoning → actions → content.
 - `meta.usage`/`meta.steps`/стоимость сохраняются, но отдельно в UI не отображаются (контекстный
   бейдж показывает только токены активного контекста и размер окна).
 - Удалённые файлы в `meta.files` не определяются; при недоступности манифеста список пуст.
+- Инструмент `glob` OpenCode по умолчанию не ищет в скрытых каталогах (`.spec`,
+  `.task-manager`, `.opencode`): в каждой сессии harness получает инструкцию передавать
+  `hidden: true` и каталог в `path` (см. выше и `harness-instructions.ts`), но жёстко изменить
+  поведение самого инструмента Dev Brain не может.
 - При отсутствии `opencodeSessionId` контекст — грубая склейка последних 10 сообщений, а не
   полноценная история.
 - Восстановление из OpenCode (`recoverSessionAnswer`) не восстанавливает `meta.files`, `usage`,
