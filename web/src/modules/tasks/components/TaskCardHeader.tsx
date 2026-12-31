@@ -8,7 +8,14 @@ import {
   Link2,
   Trash2,
 } from 'lucide-react';
-import { TASK_TYPES, type ProjectTask, type TaskType } from '@/shared/types';
+import {
+  TASK_STATUSES,
+  TASK_STATUS_LABELS,
+  TASK_TYPES,
+  type ProjectTask,
+  type TaskStatus,
+  type TaskType,
+} from '@/shared/types';
 import { formatSpecPath } from '@/shared/specPaths';
 import { useProjectsStore } from '@/modules/projects/store';
 import { useWorkspaceStore } from '@/modules/workspace/store';
@@ -17,7 +24,7 @@ import {
   useSpecStore,
 } from '@/modules/spec';
 import { useTasksStore } from '../store';
-import { formatTaskDate, priorityToneClass } from '../taskView';
+import { formatTaskDate, priorityToneClass, taskStatusToneClass } from '../taskView';
 
 export function TaskCardHeader({ task }: { task: ProjectTask }) {
   const activeProjectId = useProjectsStore((state) => state.activeProjectId);
@@ -68,7 +75,7 @@ export function TaskCardHeader({ task }: { task: ProjectTask }) {
           type="button"
           role="checkbox"
           aria-checked={done}
-          title={done ? 'Вернуть в todo' : 'Отметить done'}
+          title={done ? 'Вернуть в работу (Готово к работе)' : 'Отметить выполненной'}
           onClick={() => {
             void changeStatus(task.id).catch(() => undefined);
           }}
@@ -135,9 +142,30 @@ export function TaskCardHeader({ task }: { task: ProjectTask }) {
             className="w-24 rounded border border-slate-700 bg-[#1e1f22] px-1.5 py-0.5 font-mono text-[11px] text-slate-200 outline-none placeholder:text-slate-600 focus:border-blue-500"
           />
         </span>
-        <span className="shrink-0 rounded border border-slate-700 bg-[#1e1f22] px-1.5 py-0.5 text-[11px] text-slate-300">
-          {done ? 'Done' : 'Todo'}
-        </span>
+        <select
+          data-task-status={task.status}
+          value={task.status}
+          title={
+            task.status === 'draft'
+              ? 'Черновик: harness не выполняет задачу — сначала сверьтесь со спецификацией и причешите её по skill task'
+              : task.status === 'ready'
+                ? 'Готово к работе: harness выполняет задачу (и worktree, если включён)'
+                : 'Выполнено'
+          }
+          aria-label="Статус задачи"
+          onChange={(event) => {
+            void changeStatus(task.id, event.target.value as TaskStatus).catch(() => undefined);
+          }}
+          className={`shrink-0 rounded border px-1.5 py-0.5 text-[11px] outline-none focus:border-blue-500 ${taskStatusToneClass(
+            task.status,
+          )}`}
+        >
+          {TASK_STATUSES.map((status) => (
+            <option key={status} value={status} className="bg-[#1e1f22] text-slate-200">
+              {TASK_STATUS_LABELS[status]}
+            </option>
+          ))}
+        </select>
         <button
           type="button"
           role="checkbox"
@@ -145,7 +173,9 @@ export function TaskCardHeader({ task }: { task: ProjectTask }) {
           data-task-worktree={task.worktree ? 'true' : 'false'}
           title={
             task.worktree
-              ? 'Задача выполняется в отдельной git-ветке (worktree): сессия с этой задачей получит свою ветку, которую нужно влить обратно одним squash-коммитом'
+              ? task.status === 'ready'
+                ? 'Задача выполняется в отдельной git-ветке (worktree): сессия с этой задачей получит свою ветку, которую нужно влить обратно одним squash-коммитом'
+                : 'Отдельная ветка (worktree) срабатывает только для задачи в статусе «Готово к работе»'
               : 'Выполнять задачу в отдельной git-ветке (worktree), чтобы не было конфликтов с основной веткой'
           }
           onClick={() => {

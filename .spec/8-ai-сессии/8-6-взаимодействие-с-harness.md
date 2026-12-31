@@ -97,10 +97,12 @@
 ### Сессионный git-worktree (отдельная ветка)
 
 - Если сообщение сессии (первое или сохранённое `session.origin.tasks`) ссылается на
-  причёсанную задачу с флагом `worktree: true` (заполнены `type`/`scope` и есть описание),
-  harness запускается в отдельной git-ветке/worktree этой сессии (`job.projectPath` = каталог
-  проекта внутри worktree, `.task-manager` синхронизируется из основной папки), а в списке
-  сессий показывается статус ветки до её вмерживания. Подробно —
+  задачу с флагом `worktree: true` в статусе `ready` («Готово к работе»), harness запускается
+  в отдельной git-ветке/worktree этой сессии (`job.projectPath` = каталог проекта внутри
+  worktree, `.task-manager` синхронизируется из основной папки), а в списке сессий показывается
+  статус ветки до её вмерживания. Задачи не в статусе `ready` harness не выполняет: `draft`
+  причёсывается в основной папке (без worktree), а задача с `worktree: true` в другом статусе
+  сразу получает ответное сообщение ассистента без запуска harness. Подробно —
   `.spec/8-ai-сессии/8-7-многозадачность-worktree.md`.
 
 ### Сохранение, восстановление и надёжность ответа
@@ -315,8 +317,9 @@ reasoning → actions → content.
 
 ### Worktree: создание и вмерживание
 
-- Сессионный worktree создаётся в `SessionsGateway.onSend` (ссылка на причёсанную задачу
-  с `worktree: true` из первого сообщения или сохранённого `session.origin.tasks`) и
+- Сессионный worktree создаётся в `SessionsGateway.onSend` (ссылка на задачу с
+  `worktree: true` в статусе `ready` из первого сообщения или сохранённого
+  `session.origin.tasks`) и
   вмерживается через `POST /sessions/:id/worktree/merge`: git-мерж выполняет detached
   `merge-worker.ts` с атомарным `merge-tree`/`commit-tree`/`update-ref`, журналом job'а и
   восстановлением после перезапуска API; `POST /worktrees/merge` для CLI возвращает тот же

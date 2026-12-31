@@ -12,7 +12,7 @@ export type TaskSource = 'local' | (string & {});
 /** Унифицированная задача, независимая от хранилища (локальный `.task-manager` / внешний трекер). */
 export interface ProjectTask {
   id: string;
-  /** Путь от корня проекта: `.task-manager/todo/<id>.md`. */
+  /** Путь от корня проекта: `.task-manager/<id>.md` (легаси: `.task-manager/{todo,done}/<id>.md`). */
   path: string;
   title: string;
   status: TaskStatus;
@@ -31,7 +31,7 @@ export interface ProjectTask {
   source: TaskSource;
   externalId: string | null;
   externalUrl: string | null;
-  /** Выполнять задачу в отдельной git-ветке через worktree AI-сессии. */
+  /** Выполнять задачу в отдельной git-ветке через worktree AI-сессии (только в статусе `ready`). */
   worktree: boolean;
   /** В теле файла задачи есть непустое описание (не черновик после Shift+Insert). */
   hasBody: boolean;

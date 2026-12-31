@@ -1,7 +1,7 @@
-import type { ProjectTask } from '@/shared/types';
+import type { ProjectTask, TaskStatus } from '@/shared/types';
 
 export type TaskSort = 'created' | 'priority';
-export type TaskStatusFilter = 'all' | 'todo' | 'done';
+export type TaskStatusFilter = 'all' | TaskStatus;
 
 export function filterTasksByStatus(
   tasks: ProjectTask[],
@@ -9,6 +9,12 @@ export function filterTasksByStatus(
 ): ProjectTask[] {
   if (filter === 'all') return tasks;
   return tasks.filter((task) => task.status === filter);
+}
+
+export function taskStatusToneClass(status: TaskStatus): string {
+  if (status === 'done') return 'border-emerald-500/50 bg-emerald-950/30 text-emerald-200';
+  if (status === 'ready') return 'border-blue-500/50 bg-blue-950/30 text-blue-200';
+  return 'border-amber-500/50 bg-amber-950/30 text-amber-200';
 }
 
 export function compareTasksByPriority(a: ProjectTask, b: ProjectTask): number {

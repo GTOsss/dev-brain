@@ -40,7 +40,8 @@ function readSort(): TaskSort {
 function readStatusFilter(): TaskStatusFilter {
   try {
     const raw = localStorage.getItem(FILTER_KEY);
-    if (raw === 'todo' || raw === 'done') return raw;
+    if (raw === 'todo') return 'draft';
+    if (raw === 'draft' || raw === 'ready' || raw === 'done') return raw;
   } catch {
     // localStorage может быть недоступен
   }
@@ -67,6 +68,9 @@ function sanitizeTaskDefaults(raw: unknown): TaskDefaults {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
   const source = raw as Record<string, unknown>;
   const result: TaskDefaults = {};
+  if (source.status === 'draft' || source.status === 'ready' || source.status === 'done') {
+    result.status = source.status;
+  }
   if (
     typeof source.priority === 'number' &&
     Number.isInteger(source.priority) &&
@@ -95,6 +99,7 @@ function sanitizeTaskDefaults(raw: unknown): TaskDefaults {
 interface CreateTaskOptions {
   title?: string;
   spec?: string[];
+  status?: TaskStatus;
   type?: TaskType;
   scope?: string | null;
   priority?: number;
@@ -282,6 +287,7 @@ export const useTasksStore = create<TasksState>((set, get) => ({
       if (value !== undefined) payload[key] = value;
     };
     // Явно переданные при создании поля имеют приоритет над настройками по умолчанию.
+    put('status', options?.status ?? defaults.status);
     put('type', options?.type ?? defaults.type);
     put('scope', options?.scope !== undefined ? options.scope : defaults.scope);
     put('priority', options?.priority !== undefined ? options.priority : defaults.priority);
@@ -338,24 +344,11 @@ export const useTasksStore = create<TasksState>((set, get) => ({
     if (!projectId) return;
     const task = get().tasks.find((item) => item.id === taskId);
     if (!task) return;
-    const nextStatus: TaskStatus = status ?? (task.status === 'todo' ? 'done' : 'todo');
+    const nextStatus: TaskStatus = status ?? (task.status === 'done' ? 'ready' : 'done');
     if (nextStatus === task.status) return;
     try {
-      const updated = await api<ProjectTask>(
-        `/projects/${projectId}/tasks/${encodeURIComponent(task.id)}`,
-        {
-          method: 'PATCH',
-          body: JSON.stringify({ status: nextStatus }),
-        },
-      );
+      const updated = await patchTaskMetadata(projectId, task, { status: nextStatus });
       if (get().projectId !== projectId) return;
-      if (updated.path !== task.path) {
-        await documentService.renamePath(task.path, updated.path);
-        const tree = useFileTreeStore.getState();
-        if (tree.openedFilePath === task.path) {
-          tree.openFile(updated.path);
-        }
-      }
       set((state) => ({
         tasks: state.tasks.map((item) => (item.id === updated.id ? updated : item)),
         selectedTaskId:
@@ -458,6 +451,7 @@ export const useTasksStore = create<TasksState>((set, get) => ({
       const next = applyTaskContentToMeta(task, content);
       const changed =
         next.title !== task.title ||
+        next.status !== task.status ||
         next.type !== task.type ||
         next.scope !== task.scope ||
         next.priority !== task.priority ||
@@ -485,7 +479,8 @@ export const useTasksStore = create<TasksState>((set, get) => ({
     }
     if (
       settings.statusFilter === 'all' ||
-      settings.statusFilter === 'todo' ||
+      settings.statusFilter === 'draft' ||
+      settings.statusFilter === 'ready' ||
       settings.statusFilter === 'done'
     ) {
       persistString(FILTER_KEY, settings.statusFilter);

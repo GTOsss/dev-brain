@@ -18,12 +18,16 @@ import {
   ListTodo,
   Loader2,
 } from 'lucide-react';
-import type { ProjectTask } from '@/shared/types';
+import {
+  TASK_STATUS_LABELS,
+  TASK_STATUS_SHORT_LABELS,
+  type ProjectTask,
+} from '@/shared/types';
 import { formatSpecDisplayName, formatSpecPath } from '@/shared/specPaths';
 import { useFileTreeStore } from '@/modules/projects/fileTreeStore';
 import { buildGitTreeLookup, resolvePathGitStatus } from '@/modules/projects/gitTree';
 import { GIT_STATUS_LABELS, getGitStatusVisual } from '@/modules/git/status';
-import { priorityToneClass } from '../taskView';
+import { priorityToneClass, taskStatusToneClass } from '../taskView';
 import type { SpecTreeRow } from '../specTree';
 
 export type SpecTaskTreeVariant = 'compact' | 'full';
@@ -85,7 +89,7 @@ function TaskCheckbox({
       type="button"
       role="checkbox"
       aria-checked={done}
-      title={done ? 'Вернуть в todo (Space)' : 'Отметить done (Space)'}
+      title={done ? 'Вернуть в работу (Space)' : 'Отметить выполненной (Space)'}
       onMouseDown={(event) => event.preventDefault()}
       onClick={(event) => {
         event.stopPropagation();
@@ -636,12 +640,14 @@ export function SpecTaskTree({
                 {...selectedAttrs}
                 data-task-row="true"
                 data-task-id={row.task.id}
+                data-task-status={row.task.status}
                 data-spec-task-id={row.task.id}
                 data-task-highlight={highlightAttr}
                 title={
-                  gitStatus
+                  (gitStatus
                     ? `${label}\n${row.task.path} — ${GIT_STATUS_LABELS[gitStatus]}`
-                    : `${label}\n${row.task.path}`
+                    : `${label}\n${row.task.path}`) +
+                  `\nСтатус: ${TASK_STATUS_LABELS[row.task.status]}`
                 }
                 onMouseDown={(event) => event.preventDefault()}
                 onClick={(event) => onRowClick(row, event)}
@@ -698,7 +704,7 @@ export function SpecTaskTree({
                         <HighlightedText text={label} query={searchQuery} />
                       </span>
                       <span className="block truncate text-[9px] leading-3 text-slate-500">
-                        Задача · {row.task.status}
+                        Задача · {TASK_STATUS_SHORT_LABELS[row.task.status]}
                       </span>
                     </span>
                     {row.task.worktree && (
@@ -734,6 +740,16 @@ export function SpecTaskTree({
                     >
                       <HighlightedText text={label} query={searchQuery} />
                     </span>
+                    {row.task.status !== 'done' && (
+                      <span
+                        title={`Статус: ${TASK_STATUS_LABELS[row.task.status]}`}
+                        className={`shrink-0 rounded border px-1 text-[9px] font-medium ${taskStatusToneClass(
+                          row.task.status,
+                        )}`}
+                      >
+                        {TASK_STATUS_SHORT_LABELS[row.task.status]}
+                      </span>
+                    )}
                     {row.task.worktree && (
                       <span
                         title="Выполнять в отдельной ветке (worktree)"

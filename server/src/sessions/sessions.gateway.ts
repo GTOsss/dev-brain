@@ -174,8 +174,59 @@ function buildFormAnswers(form: OpencodeForm, answer: OpencodeFormAnswer): Messa
   };
 }
 
+const TASK_STATUS_LABELS: Record<ProjectTask['status'], string> = {
+  draft: 'Черновик',
+  ready: 'Готово к работе',
+  done: 'Выполнено',
+};
+
+/** Отдельная ветка (worktree) включается только для задачи с флагом в статусе «Готово к работе». */
 function isTaskReadyForWorktree(task: ProjectTask): boolean {
-  return Boolean(task.worktree && task.scope && task.hasBody);
+  return Boolean(task.worktree && task.status === 'ready');
+}
+
+/** Ответ harness без запуска: задача с флагом worktree не в статусе «Готово к работе». */
+function buildWorktreeNotReadyMessage(task: ProjectTask): string {
+  return (
+    `Задача «${task.title || task.id}» (${task.id}) в статусе «${TASK_STATUS_LABELS[task.status]}» — ` +
+    `отдельная ветка (worktree) и выполнение доступны только в статусе «Готово к работе». ` +
+    `Сначала сверьтесь со спецификацией и причешите задачу по skill task (${task.path}), ` +
+    `переведите её в статус «Готово к работе» и отправьте сообщение ещё раз.`
+  );
+}
+
+/** Ответ harness без запуска: задача не в статусе «Готово к работе» и без worktree. */
+function buildTaskNotReadyMessage(task: ProjectTask): string {
+  return (
+    `Задача «${task.title || task.id}» (${task.id}) в статусе «${TASK_STATUS_LABELS[task.status]}» — ` +
+    `harness выполняет задачи только в статусе «Готово к работе». ` +
+    `Переведите задачу в этот статус и отправьте сообщение ещё раз.`
+  );
+}
+
+/** Дополнительная инструкция для прогона задачи в статусе draft: только причёсывание. */
+function buildDraftPolishPrompt(draftTasks: ProjectTask[], userPrompt: string): string {
+  const list = draftTasks
+    .map(
+      (task) =>
+        `- «${task.title || task.id}» (${task.id}), файл ${task.path} — статус «Черновик» (draft)`,
+    )
+    .join('\n');
+  return [
+    'Режим черновика: задача(и) ниже в статусе «Черновик» (draft).',
+    list,
+    '',
+    'НЕ выполняй саму задачу и не вноси изменения в код проекта.',
+    'Сверься со спецификацией (.spec/) и причеши файл(ы) задачи по skill .opencode/skills/task/SKILL.md:',
+    'проверь и дозаполни title, type, scope, priority, spec и тело (цель, контекст, критерии готовности).',
+    'Затем переведи задачу в статус «Готово к работе»: измени в frontmatter файла задачи поле',
+    '`status: draft` на `status: ready` (файл не перемещай — статус хранится в поле frontmatter).',
+    'После причёсывания коротко отчитайся, что задача готова к работе; реализацию выполнять не нужно —',
+    'её запустят следующим сообщением.',
+    '',
+    'Запрос пользователя:',
+    userPrompt,
+  ].join('\n');
 }
 
 function formatFormAnswersText(formAnswers: MessageFormAnswers): string {
@@ -240,32 +291,60 @@ export class SessionsGateway implements OnGatewayConnection, OnModuleInit {
     });
   }
 
-  /**
-   * Задача из сообщений сессии, для которой включён режим отдельной ветки и
-   * которая уже причёсана (заполнены scope и описание); черновик после
-   * Shift+Insert сначала причёсывается в основной папке.
-   */
-  private async findWorktreeTask(
+  /** Задачи проекта, на которые ссылаются токены сообщения (в порядке токенов). */
+  private async findReferencedTasks(
     ownerId: string,
     projectId: string,
     taskTokens: string[],
-  ): Promise<ProjectTask | null> {
+  ): Promise<ProjectTask[]> {
     const ids = taskTokens
       .map((token) => /\/([^/]+)\.md$/i.exec(token)?.[1] ?? null)
       .filter((id): id is string => Boolean(id));
-    if (ids.length === 0) return null;
+    if (ids.length === 0) return [];
     try {
       const { tasks } = await this.tasks.list(ownerId, projectId);
-      for (const id of ids) {
+      const result: ProjectTask[] = [];
+      const seen = new Set<string>();
+      for (const token of taskTokens) {
+        const id = /\/([^/]+)\.md$/i.exec(token)?.[1] ?? null;
+        if (!id || seen.has(id)) continue;
         const task = tasks.find((item) => item.id === id);
-        if (task && isTaskReadyForWorktree(task)) return task;
+        if (!task) continue;
+        seen.add(id);
+        result.push(task);
       }
+      return result;
     } catch (error) {
       this.logger.warn(
-        `Не удалось проверить флаг worktree задач проекта ${projectId}: ${errorMessage(error)}`,
+        `Не удалось проверить статусы задач проекта ${projectId}: ${errorMessage(error)}`,
       );
+      return [];
     }
-    return null;
+  }
+
+  /** Ответное сообщение ассистента без запуска harness (сессия сразу освобождается). */
+  private async replyWithoutRun(
+    room: string,
+    sessionId: string,
+    content: string,
+  ): Promise<void> {
+    try {
+      const message = await this.sessions.addMessage(
+        sessionId,
+        MessageRole.ASSISTANT,
+        content,
+      );
+      this.emitToRoom(room, 'message:done', message);
+    } catch (error) {
+      this.logger.error(
+        `Не удалось сохранить ответное сообщение в сессии ${sessionId}: ${errorMessage(error)}`,
+      );
+      this.emitToRoom(room, 'tool:event', {
+        sessionId,
+        type: 'error',
+        content,
+      });
+    }
   }
 
   /**
@@ -706,17 +785,50 @@ export class SessionsGateway implements OnGatewayConnection, OnModuleInit {
 
       try {
         // Отдельная ветка: если сообщение ссылается на задачу с
-        // `worktree: true`, сессия выполняется в своём git-worktree; дальше
-        // все прогоны сессии идут в том же каталоге до вмерживания ветки.
-        // Токены задач берём и из сохранённого origin: непричёсанная задача
-        // сначала обрабатывается в основной папке, а worktree создаётся на
-        // следующем сообщении, когда метаданные уже заполнены.
+        // `worktree: true` в статусе «Готово к работе» (ready), сессия
+        // выполняется в своём git-worktree; дальше все прогоны сессии идут
+        // в том же каталоге до вмерживания ветки.
+        // Токены задач берём и из сохранённого origin: черновик (draft) сначала
+        // причёсывается в основной папке, а worktree создаётся на следующем
+        // сообщении, когда задача переведена в ready.
         const originTasks = origin?.tasks ?? session.origin?.tasks ?? [];
         let runProjectPath = project.path;
         const activeWorktree =
           session.worktree && !session.worktree.mergedAt && !session.worktree.missingAt
             ? session.worktree
             : null;
+        const referencedTasks =
+          originTasks.length > 0
+            ? await this.findReferencedTasks(user.id, project.id, originTasks)
+            : [];
+        const draftTasks: ProjectTask[] = [];
+        // Проверка статуса задачи действует до первого запуска harness / создания
+        // ветки: повторные сообщения в уже идущей сессии продолжают диалог.
+        const gateTaskStatus = !session.opencodeSessionId && !activeWorktree;
+        if (gateTaskStatus && referencedTasks.length > 0) {
+          const notReady = referencedTasks.filter((task) => task.status !== 'ready');
+          if (notReady.length > 0) {
+            const blockedWorktree = notReady.find((task) => task.worktree);
+            if (blockedWorktree) {
+              await this.replyWithoutRun(
+                room,
+                sessionId,
+                buildWorktreeNotReadyMessage(blockedWorktree),
+              );
+              return;
+            }
+            const nonDraft = notReady.filter((task) => task.status !== 'draft');
+            if (nonDraft.length > 0) {
+              await this.replyWithoutRun(
+                room,
+                sessionId,
+                buildTaskNotReadyMessage(nonDraft[0]),
+              );
+              return;
+            }
+            draftTasks.push(...notReady);
+          }
+        }
         if (activeWorktree) {
           if (!activeWorktree.path || !existsSync(activeWorktree.path)) {
             throw new Error(
@@ -724,12 +836,12 @@ export class SessionsGateway implements OnGatewayConnection, OnModuleInit {
             );
           }
           runProjectPath = activeWorktree.path;
-        } else if (!session.worktree && originTasks.length > 0) {
-          const worktreeTask = await this.findWorktreeTask(
-            user.id,
-            project.id,
-            originTasks,
-          );
+        } else if (
+          !session.worktree &&
+          originTasks.length > 0 &&
+          draftTasks.length === 0
+        ) {
+          const worktreeTask = referencedTasks.find(isTaskReadyForWorktree) ?? null;
           if (worktreeTask) {
             const worktree = await this.worktrees.createForSession({
               sessionId,
@@ -764,6 +876,9 @@ export class SessionsGateway implements OnGatewayConnection, OnModuleInit {
               .join('\n\n');
             opencodePrompt = `Контекст предыдущей переписки:\n${transcript}\n\nТекущий запрос:\n${content}`;
           }
+        }
+        if (draftTasks.length > 0) {
+          opencodePrompt = buildDraftPolishPrompt(draftTasks, opencodePrompt);
         }
 
         // Фиксируем прогон в БД ДО запуска воркера: после F5/рестарта бэкенд

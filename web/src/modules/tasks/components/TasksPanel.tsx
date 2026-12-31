@@ -16,7 +16,11 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import type { ProjectTask } from '@/shared/types';
+import {
+  TASK_STATUS_LABELS,
+  TASK_STATUS_SHORT_LABELS,
+  type ProjectTask,
+} from '@/shared/types';
 import {
   getListNavigationKey,
   getListNavigationTargetIndex,
@@ -619,15 +623,29 @@ export function TasksPanel() {
         <div className="flex shrink-0 flex-wrap items-center gap-1 border-b border-black/20 px-2 py-1.5">
           <div className="flex items-center overflow-hidden rounded border border-slate-700 bg-[#1e1f22]">
             {([
-              { value: 'all' as TaskStatusFilter, label: 'Все' },
-              { value: 'todo' as TaskStatusFilter, label: 'Todo' },
-              { value: 'done' as TaskStatusFilter, label: 'Done' },
+              { value: 'all' as TaskStatusFilter, label: 'Все', title: 'Все задачи' },
+              {
+                value: 'draft' as TaskStatusFilter,
+                label: TASK_STATUS_SHORT_LABELS.draft,
+                title: TASK_STATUS_LABELS.draft,
+              },
+              {
+                value: 'ready' as TaskStatusFilter,
+                label: TASK_STATUS_SHORT_LABELS.ready,
+                title: TASK_STATUS_LABELS.ready,
+              },
+              {
+                value: 'done' as TaskStatusFilter,
+                label: TASK_STATUS_SHORT_LABELS.done,
+                title: TASK_STATUS_LABELS.done,
+              },
             ]).map((item) => {
               const active = statusFilter === item.value;
               return (
                 <button
                   key={item.value}
                   type="button"
+                  title={item.title}
                   aria-pressed={active}
                   onClick={() => setStatusFilter(item.value)}
                   className={`px-1.5 py-1 text-[11px] transition ${
@@ -750,17 +768,26 @@ export function TasksPanel() {
             style={{ left: contextMenu.x, top: contextMenu.y }}
             onMouseDown={(event) => event.stopPropagation()}
           >
-            <button
-              type="button"
-              onClick={() => {
-                setContextMenu(null);
-                void changeStatus(task.id).catch(() => undefined);
-              }}
-              className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-xs text-slate-200 transition hover:bg-white/10"
-            >
-              <Check size={12} />
-              {task.status === 'todo' ? 'Отметить done' : 'Вернуть в todo'}
-            </button>
+            {([
+              { status: 'draft' as const, label: 'В черновик' },
+              { status: 'ready' as const, label: 'Готово к работе' },
+              { status: 'done' as const, label: 'Выполнено' },
+            ] as const)
+              .filter((item) => item.status !== task.status)
+              .map((item) => (
+                <button
+                  key={item.status}
+                  type="button"
+                  onClick={() => {
+                    setContextMenu(null);
+                    void changeStatus(task.id, item.status).catch(() => undefined);
+                  }}
+                  className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-xs text-slate-200 transition hover:bg-white/10"
+                >
+                  <Check size={12} />
+                  {item.label}
+                </button>
+              ))}
             <button
               type="button"
               onClick={() => {

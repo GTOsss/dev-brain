@@ -286,6 +286,8 @@ export type TaskType =
 
 /** Параметры новой задачи по умолчанию (`tasks.defaults`). */
 export interface TaskDefaultsSettings {
+  /** Статус новой задачи: `draft` (по умолчанию), `ready` или `done`. */
+  status?: 'draft' | 'ready' | 'done';
   /** Целое 1–10. */
   priority?: number;
   worktree?: boolean;
@@ -299,7 +301,7 @@ export interface TaskDefaultsSettings {
 
 export interface TasksProjectSettings {
   sort?: 'created' | 'priority';
-  statusFilter?: 'all' | 'todo' | 'done';
+  statusFilter?: 'all' | 'draft' | 'ready' | 'done';
   defaults?: TaskDefaultsSettings;
   [key: string]: unknown;
 }

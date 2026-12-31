@@ -27,12 +27,12 @@ function compareNaturalNames(a: string, b: string): number {
   return a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' });
 }
 
-/** Является ли файл задачей из `.task-manager/todo|done/<id>.md`. */
+/** Является ли файл задачей из `.task-manager/<id>.md` или легаси `.task-manager/{todo,done}/<id>.md`. */
 export function isTaskFilePath(projectPath: string, filePath: string): boolean {
   const relative = path.relative(path.resolve(projectPath), path.resolve(filePath));
   if (!relative || relative.startsWith('..') || path.isAbsolute(relative)) return false;
   const normalized = relative.split(path.sep).join('/');
-  return /^\.task-manager\/(?:todo|done)\/[^/]+\.md$/i.test(normalized);
+  return /^\.task-manager\/(?:(?:todo|done)\/[^/]+|[^/]+)\.md$/i.test(normalized);
 }
 
 /** Разделы и `.md`-файлы `.spec/` в формате путей для поля `spec`. */

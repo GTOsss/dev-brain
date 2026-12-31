@@ -26,8 +26,8 @@ export class CreateTaskDto {
   spec?: unknown;
 
   @IsOptional()
-  @IsIn(['todo', 'done'])
-  status?: 'todo' | 'done';
+  @IsIn(['draft', 'ready', 'done'])
+  status?: 'draft' | 'ready' | 'done';
 
   /** Выполнять задачу в отдельной git-ветке через worktree. */
   @IsBoolean()

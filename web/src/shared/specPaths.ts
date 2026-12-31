@@ -26,7 +26,7 @@ export interface SpecPathChip {
   kind: RefTokenKind;
   /** Исходный токен `/.spec/...` / `/.task-manager/...` без пробелов. */
   token: string;
-  /** Для `.spec/` — путь внутри `.spec/`; для задачи — путь `.task-manager/<status>/<id>.md`. */
+  /** Для `.spec/` — путь внутри `.spec/`; для задачи — путь `.task-manager/<id>.md` (легаси `{todo,done}`). */
   relativePath: string;
   /** Чистое имя файла или каталога для показа на чипе. */
   label: string;
@@ -35,7 +35,7 @@ export interface SpecPathChip {
   isDirectory: boolean;
 }
 
-/** ID задачи (`t-...`) из чипа `.task-manager/<status>/<id>.md`, не зависящий от статуса. */
+/** ID задачи (`t-...`) из чипа `.task-manager/.../<id>.md`, не зависящий от пути/статуса. */
 export function taskIdFromChip(chip: SpecPathChip): string | null {
   if (chip.kind !== 'task') return null;
   const segments = chip.relativePath.split('/').filter(Boolean);

@@ -240,13 +240,13 @@ export class WorktreesService {
     };
   }
 
-  /** Зеркалирует `.task-manager/{todo,done}/*.md` основной папки в worktree. */
+  /** Зеркалирует `.task-manager/*.md` и легаси `{todo,done}/*.md` основной папки в worktree. */
   private async syncTaskFiles(sourceProjectPath: string, targetWorkPath: string): Promise<void> {
     const sourceTaskRoot = path.join(sourceProjectPath, '.task-manager');
     const targetTaskRoot = path.join(targetWorkPath, '.task-manager');
-    for (const status of ['todo', 'done']) {
-      const sourceDir = path.join(sourceTaskRoot, status);
-      const targetDir = path.join(targetTaskRoot, status);
+    for (const dirName of ['', 'todo', 'done']) {
+      const sourceDir = dirName ? path.join(sourceTaskRoot, dirName) : sourceTaskRoot;
+      const targetDir = dirName ? path.join(targetTaskRoot, dirName) : targetTaskRoot;
       let sourceEntries: Dirent[] = [];
       try {
         sourceEntries = await fs.readdir(sourceDir, { withFileTypes: true });

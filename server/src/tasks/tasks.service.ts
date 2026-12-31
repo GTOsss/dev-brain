@@ -46,6 +46,9 @@ export class TasksService {
     const provider = this.providerForSource('local');
     const defaults = await this.taskDefaultsFor(project.path);
     const merged: TaskCreateInput = { ...input };
+    if (merged.status === undefined && defaults.status !== undefined) {
+      merged.status = defaults.status;
+    }
     if (merged.priority === undefined && defaults.priority !== undefined) {
       merged.priority = defaults.priority;
     }

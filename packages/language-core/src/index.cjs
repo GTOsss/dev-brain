@@ -310,6 +310,7 @@ const taskTypeSchema = z.enum([
 // чтобы опечатка в settings.json не ломала валидацию файла и создание задач.
 const taskDefaultsSchema = z
   .object({
+    status: z.enum(['draft', 'ready', 'done']).optional().catch(undefined),
     priority: z.number().int().min(1).max(10).optional().catch(undefined),
     worktree: z.boolean().optional().catch(undefined),
     type: taskTypeSchema.optional().catch(undefined),
@@ -328,7 +329,7 @@ const taskDefaultsSchema = z
 const tasksSettingsSchema = z
   .object({
     sort: z.enum(['created', 'priority']).optional(),
-    statusFilter: z.enum(['all', 'todo', 'done']).optional(),
+    statusFilter: z.enum(['all', 'draft', 'ready', 'done']).optional().catch(undefined),
     defaults: taskDefaultsSchema,
   })
   .passthrough();

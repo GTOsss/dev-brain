@@ -1,6 +1,8 @@
 /** Типы и разбор файлов задач `.task-manager/`: YAML-frontmatter + Markdown-тело. */
 
-export type TaskStatus = 'todo' | 'done';
+export type TaskStatus = 'draft' | 'ready' | 'done';
+
+export const DEFAULT_TASK_STATUS: TaskStatus = 'draft';
 
 export const TASK_TYPES = [
   'feat',
@@ -40,6 +42,8 @@ export interface TaskUpdateInput {
 
 export interface TaskFrontmatterData {
   title?: string;
+  /** Статус задачи из frontmatter; отсутствие — fallback по каталогу/`draft`. */
+  status?: TaskStatus;
   /** Тип Conventional Commits; отсутствие в файле читается как `chore` в ProjectTask. */
   type?: TaskType;
   /** Область Conventional Commits (нормализованная строка) или null, если не задана. */
@@ -60,7 +64,28 @@ export interface ParsedTaskFile {
 }
 
 export const TASK_DIR_NAME = '.task-manager';
-export const TASK_STATUSES: TaskStatus[] = ['todo', 'done'];
+export const TASK_STATUSES: TaskStatus[] = ['draft', 'ready', 'done'];
+/** Легаси-каталоги статусов (`todo/` и `done/`): читаются как fallback, если в файле нет поля `status`. */
+export const LEGACY_TASK_STATUS_DIRS: Array<{ dir: string; fallbackStatus: TaskStatus }> = [
+  { dir: 'todo', fallbackStatus: 'draft' },
+  { dir: 'done', fallbackStatus: 'done' },
+];
+
+/** Разбирает значение статуса; легаси-`todo` → `draft`; неизвестное/пустое → undefined. */
+export function parseTaskStatus(value: unknown): TaskStatus | undefined {
+  if (typeof value !== 'string') return undefined;
+  const normalized = value.trim().toLowerCase();
+  if (normalized === 'draft' || normalized === 'ready' || normalized === 'done') {
+    return normalized;
+  }
+  if (normalized === 'todo') return 'draft';
+  return undefined;
+}
+
+/** Нормализует статус задачи; легаси-`todo` читается как `draft`, неизвестное → `draft`. */
+export function normalizeTaskStatus(value: unknown): TaskStatus {
+  return parseTaskStatus(value) ?? DEFAULT_TASK_STATUS;
+}
 export const TASK_MAX_FILE_BYTES = 64 * 1024;
 export const TASK_MAX_COUNT = 5000;
 export const TASK_SCOPE_MAX_LENGTH = 40;
@@ -260,6 +285,7 @@ export function parseTaskFrontmatter(content: string): ParsedTaskFile {
   const data: TaskFrontmatterData = {
     spec: normalizeSpecPaths(raw.spec),
     title: typeof raw.title === 'string' && raw.title.trim() ? raw.title.trim() : undefined,
+    status: parseTaskStatus(raw.status),
     type:
       raw.type === undefined || raw.type === null || raw.type === ''
         ? undefined
@@ -295,6 +321,7 @@ export function serializeNewTaskFile(input: {
   priority: number;
   createdAt: string;
   spec: string[];
+  status?: string;
   worktree?: boolean;
   type?: string;
   scope?: string | null;
@@ -308,6 +335,7 @@ export function serializeNewTaskFile(input: {
   if (scope) {
     lines.push(`scope: ${scope}`);
   }
+  lines.push(`status: ${normalizeTaskStatus(input.status)}`);
   lines.push(
     `priority: ${normalizePriority(input.priority)}`,
     `createdAt: ${input.createdAt}`,

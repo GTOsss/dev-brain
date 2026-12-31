@@ -70,7 +70,25 @@ export interface ProjectFileContent {
   mtimeMs: number;
 }
 
-export type TaskStatus = 'todo' | 'done';
+export type TaskStatus = 'draft' | 'ready' | 'done';
+
+export const TASK_STATUSES: readonly TaskStatus[] = ['draft', 'ready', 'done'];
+
+export const TASK_STATUS_LABELS: Record<TaskStatus, string> = {
+  draft: 'Черновик',
+  ready: 'Готово к работе',
+  done: 'Выполнено',
+};
+
+export const TASK_STATUS_SHORT_LABELS: Record<TaskStatus, string> = {
+  draft: 'Черновик',
+  ready: 'К работе',
+  done: 'Готово',
+};
+
+export function taskStatusLabel(status: TaskStatus): string {
+  return TASK_STATUS_LABELS[status] ?? status;
+}
 
 export type TaskSource = 'local' | (string & {});
 
@@ -103,9 +121,10 @@ export const TASK_TYPES: readonly TaskType[] = [
 
 export interface ProjectTask {
   id: string;
-  /** Путь от корня проекта: `.task-manager/todo/<id>.md`. */
+  /** Путь от корня проекта: `.task-manager/<id>.md` (легаси: `.task-manager/{todo,done}/<id>.md`). */
   path: string;
   title: string;
+  /** Статус из поля `status` frontmatter (fallback — легаси-каталог/draft). */
   status: TaskStatus;
   /** Тип Conventional Commits; отсутствие в файле → `chore`. */
   type: TaskType;
@@ -120,7 +139,7 @@ export interface ProjectTask {
   source: TaskSource;
   externalId: string | null;
   externalUrl: string | null;
-  /** Выполнять задачу в отдельной git-ветке (worktree AI-сессии). */
+  /** Выполнять задачу в отдельной git-ветке (worktree AI-сессии; срабатывает только в статусе `ready`). */
   worktree: boolean;
   /** В теле файла есть непустое описание. */
   hasBody: boolean;

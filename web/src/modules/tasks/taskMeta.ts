@@ -1,8 +1,14 @@
-import { TASK_TYPES, type ProjectTask, type TaskType } from '@/shared/types';
+import {
+  TASK_TYPES,
+  type ProjectTask,
+  type TaskStatus,
+  type TaskType,
+} from '@/shared/types';
 import { normalizeSpecRelativePath } from '@/modules/spec/links';
 
 export interface ParsedTaskFrontmatter {
   title?: string;
+  status?: TaskStatus;
   type?: TaskType;
   scope?: string | null;
   priority?: number;
@@ -12,6 +18,22 @@ export interface ParsedTaskFrontmatter {
   externalId?: string | null;
   externalUrl?: string | null;
   worktree?: boolean;
+}
+
+export function normalizeTaskStatusInput(value: unknown): TaskStatus | undefined {
+  if (typeof value !== 'string') return undefined;
+  const normalized = value.trim().toLowerCase();
+  if (normalized === 'draft' || normalized === 'ready' || normalized === 'done') {
+    return normalized;
+  }
+  if (normalized === 'todo') return 'draft';
+  return undefined;
+}
+
+/** Fallback статуса по пути (легаси-каталоги `todo`/`done`), если поля `status` в файле нет. */
+export function fallbackTaskStatusFromPath(relativePath: string): TaskStatus {
+  if (/^\.task-manager\/done\//i.test(relativePath)) return 'done';
+  return 'draft';
 }
 
 export function normalizeTaskTypeInput(value: unknown): TaskType {
@@ -190,6 +212,7 @@ export function parseTaskFrontmatter(content: string): {
   return {
     data: {
       title: typeof raw.title === 'string' && raw.title.trim() ? raw.title.trim() : undefined,
+      status: normalizeTaskStatusInput(raw.status),
       type:
         raw.type === undefined || raw.type === null || raw.type === ''
           ? undefined
@@ -221,6 +244,7 @@ export function applyTaskContentToMeta(task: ProjectTask, content: string): Proj
   return {
     ...task,
     title: parsed.data.title || task.id,
+    status: parsed.data.status ?? fallbackTaskStatusFromPath(task.path),
     type: normalizeTaskTypeInput(parsed.data.type),
     scope: normalizeTaskScopeInput(parsed.data.scope),
     priority: parsed.data.priority ?? 5,
