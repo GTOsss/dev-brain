@@ -1,0 +1,186 @@
+# Changelog
+
+## [0.1.0] - 2027-01-01
+
+- [`c45c4d3`](https://github.com/GTOsss/dev-brain/commit/c45c4d3927982955b114f86037f5c6e720a0bedc) — Initial commit
+- [`d57308c`](https://github.com/GTOsss/dev-brain/commit/d57308c0d91be76aaa51ed8012d2d45558eeee87) — feat: дерево изменений в панели коммита и доработки чата
+- [`775dc9c`](https://github.com/GTOsss/dev-brain/commit/775dc9c4f85ed076d1b9b51871a6f147c5d1373a) — feat: редактор Monaco, языковые паки и LSP-интеграция
+- [`771dd21`](https://github.com/GTOsss/dev-brain/commit/771dd21730fb2113384767fa17143e685849700a) — feat: устойчивые прогоны сессий, таймауты и восстановление после перезапуска
+- [`bb2c81b`](https://github.com/GTOsss/dev-brain/commit/bb2c81bdceb49edf74eef4492aec6146d3a83800) — feat: навигация с клавиатуры, черновики редактора и git-декорации
+  - Проводник проекта: создание папок, переименование по F2, поиск и клавиатурная навигация (Alt+1/Esc/Enter)\n- Редактор: восстановление черновиков, подсветка git-изменений и контент файла из HEAD\n- Горячие клавиши для дерева файлов, списка чатов и панели коммита (Ctrl+K, Tab, Esc)\n- Обновлены AGENTS.md и todo.md
+- [`24d32c9`](https://github.com/GTOsss/dev-brain/commit/24d32c9003759c9c916086f5a36edc2a51afa122) — feat: индексация изменений по Ctrl+Alt+A и доработки IDE
+- [`4b7e1c9`](https://github.com/GTOsss/dev-brain/commit/4b7e1c902033650cabe9e5975b916131690e69ac) — feat: добавлен desktop-режим UI на Tauri
+- [`c4048a0`](https://github.com/GTOsss/dev-brain/commit/c4048a01f8c2684c0d90ab102d27ffb3007f1ee4) — feat: встроенный выбор папки проекта в WebUI
+  - Диалог обзора папок на сервере вместо системного выбора через PowerShell
+  - Защита WebSocket-шлюза языков от ошибок сокета и падений при ECONNRESET
+  - Добавлен Cargo.lock для desktop-сборки
+- [`3d6d544`](https://github.com/GTOsss/dev-brain/commit/3d6d5449349aeff5a2aff9f11bde3e0109c4e930) — feat: удаление файлов в проводнике, unicode-подсветка и доработки редактора
+  - добавлено удаление файлов и папок в проводнике с подтверждением и клавиатурной навигацией в контекстном меню
+  - отключена подсветка неоднозначных unicode-символов в markdown и plaintext
+  - исправлена обработка комментариев и строк в TextMate-теме
+  - повышена устойчивость JSON Language Provider при освобождении ресурсов
+  - добавлена команда commit в AGENTS.md и скилл commit
+- [`7e214a0`](https://github.com/GTOsss/dev-brain/commit/7e214a0367b2a65bacc118ccd0a549c0d21bce17) — feat: статус untracked, черновики сессий и навигация PageUp/PageDown
+  - выделен статус untracked для неотслеживаемых файлов Git
+  - Ctrl+Alt+A для индексации работает на уровне окна
+  - добавлены PageUp/PageDown в списках, поиск по папкам в проводнике
+  - сохранение черновиков сообщений AI-сессий
+  - исключение кэша harness из манифеста проекта
+- [`71daaba`](https://github.com/GTOsss/dev-brain/commit/71daaba9b0d25d86eeb0684b9f5000e782800c96) — feat(sessions): интерактивные формы вопросов harness
+- [`bffe542`](https://github.com/GTOsss/dev-brain/commit/bffe5420451a4645ed4886f03f72a212b23facad) — feat(sessions): сворачивание действий harness и markdown в рассуждениях
+- [`9cf0b4b`](https://github.com/GTOsss/dev-brain/commit/9cf0b4bf90bb948dd0549360026af6ee3e9d8155) — feat(sessions): человекочитаемое отображение инструментов и raw-режим
+  Добавлена настройка Raw JSON для показа исходного ввода инструментов. По умолчанию shell-команды показываются с оболочкой и командой, пути сокращаются относительно каталога проекта, метаданные выводятся полями.
+- [`0470529`](https://github.com/GTOsss/dev-brain/commit/0470529c4741d5cafda497bbdaca10472ef63909) — fix(sessions): очистка NUL-символов перед сохранением и статус FAILED при ошибке harness
+  Строки, действия и метаданные очищаются от \\u0000, который не принимает PostgreSQL. При ошибке сохранения результата harness прогон помечается как FAILED.
+- [`ca63ec9`](https://github.com/GTOsss/dev-brain/commit/ca63ec9ac48380147189a3b8c59b8f7d90d43723) — feat(workspace): добавить переключатели ширины, высоты блоков и раскрытия вызовов
+- [`e1e28ba`](https://github.com/GTOsss/dev-brain/commit/e1e28ba1f7b41c25633b40438a1a3e0cf46cb9ff) — feat(sessions): комментарии ИИ к действиям harness
+- [`f5d4ec0`](https://github.com/GTOsss/dev-brain/commit/f5d4ec0cb1f7de718488265a74e78d00ab575415) — feat(sessions): добавить безопасный режим с подтверждением действий harness
+- [`9725f2b`](https://github.com/GTOsss/dev-brain/commit/9725f2b8c22896551372d7cd2e7f3ace0b77208f) — feat: оценка риска действий harness, Alt-связки и Markdown-превью
+  - LLM-оценка опасности, эффекта и чувствительности действий в панели подтверждения
+  - синхронизация активного credential OpenCode и сброс кэша при ошибках авторизации
+  - Alt-связки кнопок панели AI-сессии с подсказками при удержании Alt
+  - режимы исходник/разделённый/превью для Markdown-файлов в редакторе
+  - живая спецификация в spec/ и обновление AGENTS.md и todo
+- [`c4009a5`](https://github.com/GTOsss/dev-brain/commit/c4009a5966a956fe3c21d59972cd79e6dfe6e0ee) — feat(sessions): восстановление потерянных ответов harness, постоянные данные OpenCode и обзорщик спецификации
+- [`8196592`](https://github.com/GTOsss/dev-brain/commit/8196592db0e05b30e595f000e41b53689a2e7615) — refactor(spec): перенести спецификацию в .spec и обновить обзорщик
+  - спецификация и ссылки перенесены из spec/ в системную директорию .spec/
+  - обзорщик читает .spec, вставляет /.spec/... и поддерживает ширину панели и хоткеи
+  - добавлены Shift+Tab/прокрутка превью и ignore для .spec в индексе и LSP-watcher
+  - обновлены скилл spec и AGENTS.md
+- [`1649500`](https://github.com/GTOsss/dev-brain/commit/1649500ccdce02315a8a0ef99c4f7cc701ad4dea) — feat(spec): вставлять путь раздела по Enter и вынести хоткеи дерева в shortcuts
+  - Enter/Space на разделе спецификации подставляет путь каталога в композер, раскрытие — ←/→
+  - getTreeFoldAllShortcut: Ctrl+Num± и Ctrl+=/- для раскрытия/сворачивания всех разделов
+  - добавлен раздел спецификации 9-хоткеи и актуализированы связанные файлы
+- [`b811af3`](https://github.com/GTOsss/dev-brain/commit/b811af368c8698dc6eaf7100191d0a2031fd86a7) — feat(sessions): добавить остановку генерации, индикатор контекста и live-статусы занятости чатов
+  - кнопка Stop и прерывание текущего шага OpenCode
+  - бейдж заполненности контекстного окна сессии
+  - синхронизация статусов занятости всех AI-сессий по сокету
+  - горячие клавиши Alt+стрелки и Ctrl+F4 для вкладок редактора
+- [`44ff2b3`](https://github.com/GTOsss/dev-brain/commit/44ff2b385d672051c4f57fc8a20778e5e9854e64) — feat(sessions): инлайн-чипы спецификации в композере и спецификация
+- [`b8303be`](https://github.com/GTOsss/dev-brain/commit/b8303be70bfe83007352f6e4a92b3413433fdb51) — feat(tasks): добавить раздел задач, сайдбар спецификации и доработки сессий
+  - серверный модуль задач (локальный провайдер, фронтматтер, CRUD)
+  - веб-модуль задач: панель, карточки, метаданные и основной вид
+  - модуль спецификации: сайдбар, основной вид, ссылки между разделами
+  - улучшения редактора, сессий и название сессии OpenCode
+  - актуализирована спецификация в .spec
+- [`fb406cc`](https://github.com/GTOsss/dev-brain/commit/fb406cc2b9e2fecfba87ea1785911e80f758e3f4) — feat(tasks): объединить задачи и спецификацию в раздел Alt+3
+  - убрать отдельный раздел Alt+4 и SpecSidebar, объединить дерево .spec/ и задачи в TasksPanel (режимы Всё/Задачи)
+
+  - добавить редактирование исходника спецификации (SpecSourceEditor) и сохранение документов
+
+  - поддержать чипы и заголовки сессий для ссылок на задачи .task-manager
+
+  - доработать SpecPicker, композер и рабочую область под объединённый раздел
+
+  - актуализировать спецификацию и задачи
+- [`fe9c2a8`](https://github.com/GTOsss/dev-brain/commit/fe9c2a87e64e0e92a68b56119bfc9a6dbc46a191) — docs(spec): разделить спеку AI-сессий на список и взаимодействие с harness
+- [`7754de7`](https://github.com/GTOsss/dev-brain/commit/7754de7fc1c421c0880dfea689c95de01aed8bca) — feat(tasks): переход в редактор по Enter и возврат фокуса по Esc в дереве задач
+  Enter открывает задачу или спеку для редактирования с фокусом в редакторе, Esc возвращает фокус в активную область редактирования. Состояние курсора дерева сохраняется при потере фокуса. Обновлены спека, скилл task и задачи.
+- [`9d81182`](https://github.com/GTOsss/dev-brain/commit/9d81182d8fbae887e159a291884840a4d9ce86eb) — fix(tasks): сделать выбор задачи и спецификации взаимоисключающим
+- [`5cdd32b`](https://github.com/GTOsss/dev-brain/commit/5cdd32b7e2919585f15b1bd20027a9973b5b801c) — feat(projects): создавать системный набор файлов при открытии проекта
+- [`2c70807`](https://github.com/GTOsss/dev-brain/commit/2c708078a782d08540abea707878dd580ad836b4) — docs(spec): актуализировать раздел задач и спецификации
+- [`9db95da`](https://github.com/GTOsss/dev-brain/commit/9db95da510b9209831d253f8cc2e37eba8c85057) — feat(tasks): добавить автодополнение спецификаций в поле spec задач
+- [`9e90fa8`](https://github.com/GTOsss/dev-brain/commit/9e90fa8493b87abdac742aeb87504a4910996432) — feat(tasks): сгруппировать задачи под спеками в обзорщике и вынести общее дерево
+- [`3e57e07`](https://github.com/GTOsss/dev-brain/commit/3e57e0780923e275854430973d00f43d6334e215) — feat: переименовать AI IDE в Dev Brain и доработать AI-сессии
+  - переименовать пакеты, настройки, протокол и темы в Dev Brain
+  - добавить происхождение сессий, конфиг заголовков, чипы и preview в списке AI-сессий
+  - добавить мультикурсор WebStorm и актуализировать спецификации и задачи
+- [`bb8d2cc`](https://github.com/GTOsss/dev-brain/commit/bb8d2cc7dad5482fcc5e2baa1749fe3e70d2d63d) — feat(tasks): объединить режимы «Всё / Спека / Задачи» и добавить поиск по спецификации
+- [`ddbdec7`](https://github.com/GTOsss/dev-brain/commit/ddbdec73acf4a76263728458cc59d5d24f17630e) — feat(sessions): выделить окончательный ответ LLM и показывать изменённые файлы перед ним
+  - подсветка финального ответа в ленте сообщений
+  - блок изменённых файлов перед окончательным ответом
+  - актуализирована спека harness и задачи
+- [`dce852d`](https://github.com/GTOsss/dev-brain/commit/dce852d36037150a737078b04cd40afb6afe98a7) — feat(settings): хранить настройки проекта в .dev-brain/settings.json
+- [`7a34714`](https://github.com/GTOsss/dev-brain/commit/7a34714724aa992d9bcd64b5e0f4cf2d3ad9e426) — feat(sessions): добавить git-worktree для задач и сессий
+- [`304b69c`](https://github.com/GTOsss/dev-brain/commit/304b69ca2ad648c891c919c42ff1c3e4f5ed31f8) — chore(tasks): обновить задачи и команды в AGENTS.md
+- [`43d7891`](https://github.com/GTOsss/dev-brain/commit/43d78916fe9c472ad25b3d599b4884c996181f5d) — docs(spec): вынести worktree в отдельную спеку 8-7 и обновить задачи
+- [`b88789c`](https://github.com/GTOsss/dev-brain/commit/b88789c305abed4640ea1124ae235b6fda9c4433) — chore(git): игнорировать каталог data/worktrees
+- [`836041f`](https://github.com/GTOsss/dev-brain/commit/836041f9441db2e0d296607f6388e3bfd6d775dc) — feat(git): показывать git-статусы в деревьях спецификации и задач
+- [`a72d1aa`](https://github.com/GTOsss/dev-brain/commit/a72d1aa492518776d699e4b3afc9d0fccc85a168) — feat(git): squash-мерж worktree и сверка статусов сессий
+- [`eeaf75d`](https://github.com/GTOsss/dev-brain/commit/eeaf75d99ab762db5a7bb9c31e87ace3f4eaacb0) — feat(git): уточнить squash-мерж в UI и подсказках
+- [`a6bfd16`](https://github.com/GTOsss/dev-brain/commit/a6bfd16faf994ab9766c9b2c7fef5e8a29ec8a1c) — feat(sessions): включить отдельную ветку вручную из композера
+- [`bb63b07`](https://github.com/GTOsss/dev-brain/commit/bb63b07c0825aaacb2d5f9dd9d0a9c94823ab9e5) — feat(worktree): настраиваемый коммит мержа и ветка по задаче
+- [`c54aace`](https://github.com/GTOsss/dev-brain/commit/c54aacee6559a93aa1f30ab306adaf666faabcb7) — chore(tasks): добавить задачи и флаг worktree
+- [`12ec5ef`](https://github.com/GTOsss/dev-brain/commit/12ec5ef1e6dd8ee87e6342f85dd1f6847de99d84) — docs(spec): добавить спеку подсказок хоткеев в интерфейсе
+  Добавлен раздел 9-2 «Подсказки хоткеев»: Alt-удержание, hover-title, постоянные подсказки. Обновлены ссылки в связанных спеках, задача t-20261230-183001 перенесена в done.
+- [`3de849c`](https://github.com/GTOsss/dev-brain/commit/3de849cba91ddfe468c09c2c62ee6e422e65565f) — fix(worktree): дозаполнять заголовок ручного worktree после первого сообщения
+- [`8f499ef`](https://github.com/GTOsss/dev-brain/commit/8f499ef9c129a1fa4882221a99fbebec89f7d40a) — feat(tasks): настройки задач по умолчанию (шаблон при создании) [t-20261230-200416]
+- [`e2a44f0`](https://github.com/GTOsss/dev-brain/commit/e2a44f02793f89c80685f68013d19f9d591e9433) — feat(worktree): трансформации подстановок в шаблоне коммита мержа
+  Дефолтный шаблон использует lowerFirst для заголовка задачи; поддержаны трансформации |lowerFirst, |lower, |upper. Актуализирована спека и задачи.
+- [`f4227ce`](https://github.com/GTOsss/dev-brain/commit/f4227cec43cc89c395fc9ba3ee2f78b3a8688ed6) — fix(worktree): openCode-воркер запускается в cwd основной папки вместо worktree сессии [t-20261230-212905]
+- [`7ad067a`](https://github.com/GTOsss/dev-brain/commit/7ad067a937e1debe03e2c5c6e1e4aeb6b86eab1f) — feat(worktree): сохранение изменений пользователя при принятии изменений из worktree [t-20261230-210653]
+- [`ec738d2`](https://github.com/GTOsss/dev-brain/commit/ec738d2a56e0a91e3ceabf978cfd315b3f23c977) — docs(tasks): детализировать задачи sync scroll и подсветки задач в дереве
+- [`3e6297a`](https://github.com/GTOsss/dev-brain/commit/3e6297a04bdfbb1a84edcaa7d7d0ca655e8d118c) — feat(build): запуск desktop-приложения из собранных файлов
+  - scripts/start.mjs: поднимает собранный API (DEV_BRAIN_STATIC_WEB=0) и запускает Tauri exe
+  - npm-скрипты build/start/start:web и пустой beforeBuildCommand в Tauri
+  - актуализирована спецификация и README, добавлены задачи t-20261230-224246*
+  - мелкие правки типов и диагностик в редакторе
+- [`bb63e1e`](https://github.com/GTOsss/dev-brain/commit/bb63e1ef0a9a2420cd9d5b54af2aa03d28ecda0a) — feat(editor): sync scroll в md preview [t-20261230-163347]
+- [`aaedfc8`](https://github.com/GTOsss/dev-brain/commit/aaedfc8ca75df7eb7fedcc67f7cbe60d6892273a) — docs(spec): актуализировать архитектуру проекта и задачу hot-update
+- [`36af572`](https://github.com/GTOsss/dev-brain/commit/36af572f3847c0e8e694f0d27a6d7bc0ba30df8a) — fix(editor): исправить тип scrollContainerRef в MarkdownPreview
+- [`63ddd56`](https://github.com/GTOsss/dev-brain/commit/63ddd5625d7578e376167f4b3a1dd31043a595f2) — docs(tasks): добавить задачу про иконку worktree в SpecPicker
+- [`b0df4a1`](https://github.com/GTOsss/dev-brain/commit/b0df4a12ac8f4f56300b5998d53b5a92454e1701) — feat(runtime): добавить runtime-супервизор с apply и rollback
+- [`af5afec`](https://github.com/GTOsss/dev-brain/commit/af5afec5cfa50a72d173a4090c0bfc6438d48ace) — feat(runtime): добавить версионируемые релизные сборки [t-20261230-224246]
+- [`41948df`](https://github.com/GTOsss/dev-brain/commit/41948dfd938976537a516685dcbf67cc66089276) — docs(tasks): добавить задачи про режим RO и перенос счетчика токенов
+- [`da995eb`](https://github.com/GTOsss/dev-brain/commit/da995eb5728157b585845914778b3f08f87af80d) — feat(desktop): запустить Tauri в runtime-режиме
+- [`4f7b6e1`](https://github.com/GTOsss/dev-brain/commit/4f7b6e1c221b17546c5615bc3fde677ed54bbba5) — docs(tasks): обновить задачу про иконку ветки и добавить задачи о таймере и glob
+- [`d49954e`](https://github.com/GTOsss/dev-brain/commit/d49954e578a5318419ac65bb763e3b35ce1dc92a) — docs(tasks): добавить задачу об уведомлении о завершении операции
+- [`1a7fe53`](https://github.com/GTOsss/dev-brain/commit/1a7fe53aa1f887633827293f9a90ca3842efddf2) — docs(tasks): убрать выполненную задачу про SpecPicker и worktree
+- [`4f21654`](https://github.com/GTOsss/dev-brain/commit/4f216545420d115e1e1c05fc8b7df7c373a59e8a) — feat(sessions): иконка ветки и приоритет в SpecPicker, блокировка отправки при включении worktree [t-20261230-231245]
+- [`7902dde`](https://github.com/GTOsss/dev-brain/commit/7902dde4acd8df8fbe0aa80932a1b5149b422773) — docs(spec): актуализировать иконку ветки в компактном дереве задач
+- [`88cdbeb`](https://github.com/GTOsss/dev-brain/commit/88cdbeb46602da402d4898581ad42329011fe5f0) — feat(worktree): добавить detached-мерж с журналом и восстановлением
+- [`cf22375`](https://github.com/GTOsss/dev-brain/commit/cf2237520873ce836aa4bd4e336f88c7716bb1b8) — docs(tasks): добавить задачу об отмене зачёркивания выполненных задач
+- [`e3376db`](https://github.com/GTOsss/dev-brain/commit/e3376dbf67d2efdf00230941b39699bcc6bad179) — feat(worktree): объединить бейджи отдельной ветки в тулбаре в одну иконку с тултипом
+- [`56405a5`](https://github.com/GTOsss/dev-brain/commit/56405a5269c5546d8483ed4e72b2a355c8c26913) — docs(tasks): причесать задачи по skill task и добавить новые
+- [`3cb3494`](https://github.com/GTOsss/dev-brain/commit/3cb34948198bea486e8139df70a0d56b2b9d72f7) — feat(tasks): подсветка выбранной задачи в обозревателе и дереве спек [t-20261230-174931]
+- [`9edca75`](https://github.com/GTOsss/dev-brain/commit/9edca75f26b070c7ac3294df7a67fd5565993a56) — feat(runtime): кнопка «Обновить версию» и сценарий применения релиза в UI [t-20261230-224246-3]
+- [`b5ffd11`](https://github.com/GTOsss/dev-brain/commit/b5ffd11029bb60c0b20df406febb16d9e77e8bf2) — feat(sessions): переместить счетчик токенов [t-20261231-000008]
+- [`0b923f4`](https://github.com/GTOsss/dev-brain/commit/0b923f4d47bb31f813d730248e105ace34940743) — feat(tasks): статусы задач [t-20261230-210837]
+- [`0dbbf4d`](https://github.com/GTOsss/dev-brain/commit/0dbbf4d3a340f17f7cb54e312d601d7eecfe6601) — feat(tasks): подготовительный режим черновиков и плоская структура задач
+- [`b747a0f`](https://github.com/GTOsss/dev-brain/commit/b747a0f39ce1f17cad0c5d4cc097d9f289a7911b) — feat(runtime): кнопка «Обновить версию» и сценарий применения релиза в UI [t-20261230-224246-3]
+- [`c2df24f`](https://github.com/GTOsss/dev-brain/commit/c2df24febf1ab00d05bc8f8f229744c40bc96e53) — chore(tasks): задача по ошибке merge-job и игнор data/merge-jobs/
+- [`c8a7dc1`](https://github.com/GTOsss/dev-brain/commit/c8a7dc195cb46f24a9f95475070362fe236799bf) — fix(sessions): разделение ошибок соединения и действий, состояние кнопки мержа и восстановление после сетевой ошибки [t-20261230-224246-6]
+- [`f552a0a`](https://github.com/GTOsss/dev-brain/commit/f552a0a35fbe1da855fe0bc89c8388fbb4ee412d) — chore: исправить логику поиска [t-20261230-173111]
+- [`cfdad71`](https://github.com/GTOsss/dev-brain/commit/cfdad7192551366bba281664155b8b91e82fb5e0) — chore: связь выполняемой задачи в harness с задачами в проекте [t-20261231-005053]
+- [`1f79ea1`](https://github.com/GTOsss/dev-brain/commit/1f79ea1fc626cd9f297df14fd5bdac97dc1586d3) — feat(runtime): кнопка «Обновить версию» и сценарий применения релиза в UI [t-20261230-224246-3]
+- [`741484a`](https://github.com/GTOsss/dev-brain/commit/741484a09d715e40af7dbf38d899aff81c03b83b) — chore: непрочтенные сессии [t-20261230-201543]
+- [`546cc59`](https://github.com/GTOsss/dev-brain/commit/546cc59c736e3e76b08ada4d308848d8eddeca8d) — chore: не нужно перечеркивать выполненные задачи [t-20261231-005707]
+- [`d2e309b`](https://github.com/GTOsss/dev-brain/commit/d2e309b2792b2c81588ff6ba08536efe9574093f) — chore: уведомление о завершении [t-20261231-002757]
+- [`2959692`](https://github.com/GTOsss/dev-brain/commit/2959692939e890591db643a2d30e49afea82499f) — chore: исследовать причину ошибки [t-20261231-024927]
+- [`7c26868`](https://github.com/GTOsss/dev-brain/commit/7c26868666bad455777f33bf79d078a1119e7ab6) — chore: навигация по шагам harness через клавиатуру [t-20261230-175131]
+- [`86df736`](https://github.com/GTOsss/dev-brain/commit/86df73637837a72f1eca3f281b60e61e84389e0b) — feat(sessions): непрочитанные AI-сессии [t-20261230-201543]
+- [`5ee180e`](https://github.com/GTOsss/dev-brain/commit/5ee180ece5012c033176bfeb7b76fdc80ddc538f) — feat(sessions): навигация по шагам harness через клавиатуру [t-20261230-175131]
+- [`a72603d`](https://github.com/GTOsss/dev-brain/commit/a72603d988d3c91d6a52066da0d14ff28eec899e) — fix(sessions): исправить тип выбранного шага в навигации harness
+- [`ab98e06`](https://github.com/GTOsss/dev-brain/commit/ab98e063b24eec651ec2ece63725a8b4fdea6a1e) — chore: не дублировать "новую сессию" [t-20261231-004736]
+- [`dfa661d`](https://github.com/GTOsss/dev-brain/commit/dfa661da5d867ace4df6d95632e116e0c800d115) — docs(agents): описать команду release
+- [`350c934`](https://github.com/GTOsss/dev-brain/commit/350c934d0a1f4c73375208d174806b9b4e0f2be9) — feat(ui): кнопка Help с меню About — сведения о релизе, обновления и changelog [t-20261231-010352]
+- [`898f12c`](https://github.com/GTOsss/dev-brain/commit/898f12c33ce0e48e02201058b30dc426eaed53b8) — chore(dev-brain): создай задачу для этого кейса, когда UI говорит: З… [705e1561]
+- [`235cb1b`](https://github.com/GTOsss/dev-brain/commit/235cb1b6add31565e0e17b3d867f29c7be17fb27) — fix(tasks): перепрыгивать по совпадениям поиска без фильтрации дерева [t-20261230-173111]
+- [`d1442fd`](https://github.com/GTOsss/dev-brain/commit/d1442fd7503577d42f1377d9b67eff02259983f0) — feat(tasks): связь выполняемой задачи в harness с задачами в проекте [t-20261231-005053]
+- [`d1b9bb9`](https://github.com/GTOsss/dev-brain/commit/d1b9bb9f17ef392e1407d9c3afc455fa7cd95312) — chore: уточнить описание задачи и перевести в ready [t-20261231-065044]
+- [`fee3f51`](https://github.com/GTOsss/dev-brain/commit/fee3f51647d3242007985146d828c85ac2c46d1d) — feat(ui): кнопка Help с меню About — сведения о релизе, обновления и changelog [t-20261231-010352]
+- [`aadfcf0`](https://github.com/GTOsss/dev-brain/commit/aadfcf0590c39e0ea28314e429caf9c3ca06eb4e) — chore: реализовать окно просмотра истории git (по аналогии с webstorm, alt + 9) [t-20261230-130932]
+- [`5e0d724`](https://github.com/GTOsss/dev-brain/commit/5e0d72431bfd9d85e6b986340caad0e684cdfdc7) — chore(tasks): уточнить задачу о подготовительном режиме для done-задач [t-20261231-065044]
+- [`00b5864`](https://github.com/GTOsss/dev-brain/commit/00b5864a937c16ceac77f1ce61bfad2a56c752de) — fix(sessions): сессия по done-задаче переводится в «Подготовку к работе» [t-20261231-065044]
+- [`b2e04f9`](https://github.com/GTOsss/dev-brain/commit/b2e04f98c8e896c7807db0c0da8035b6a1fd4f95) — chore(tasks): добавить задачу о приглушении прочитанных AI-сессий [t-20261231-043931]
+- [`725b9c1`](https://github.com/GTOsss/dev-brain/commit/725b9c1b69b4068bfe2aa5110f258b5021fd0c00) — fix(sessions): приглушать прочитанные AI-сессии прозрачностью содержимого
+- [`7458feb`](https://github.com/GTOsss/dev-brain/commit/7458febb4540db3cf28703cff7521a3c56eb0cff) — chore(tasks): добавить задачу о дублировании ссылки на задачу в списке AI-сессий [t-20261231-050925]
+- [`d4514be`](https://github.com/GTOsss/dev-brain/commit/d4514bea9b263c8a5cf09f434d03fea375bf0e7d) — chore(tasks): добавить задачи об условиях тускнеющих чатов и детализации предупреждения подготовки
+- [`e6f3436`](https://github.com/GTOsss/dev-brain/commit/e6f34368435cd052606435568a02480b1946444a) — fix(tasks): не нужно перечеркивать выполненные задачи [t-20261231-005707]
+- [`a25b6ea`](https://github.com/GTOsss/dev-brain/commit/a25b6eafc0c4d5bc7158f4bb97cb8f11e96e0372) — chore(tasks): детализировать задачу о дублировании ссылки на задачу в списке AI-сессий [t-20261231-050925]
+- [`db3cd15`](https://github.com/GTOsss/dev-brain/commit/db3cd150e3a8bbd5510bc2ecab05d1c97ec3c7b3) — docs(tasks): уточнить поведение ссылки на задачу и повысить приоритет задачи
+- [`d9c796c`](https://github.com/GTOsss/dev-brain/commit/d9c796c77d3840db589faca6241f286aaf71aa94) — fix(sessions): в списке AI сессий не должна дублироваться ссылка к задаче [t-20261231-050925]
+- [`5d09b73`](https://github.com/GTOsss/dev-brain/commit/5d09b7303366fbe71ac7b7caf5361145bb775603) — chore(tasks): добавить задачу о баге с окном обновления
+- [`d8f076b`](https://github.com/GTOsss/dev-brain/commit/d8f076b32139e5482482529a5ca8f4ba3cb74853) — chore: баг с окном обновления (about) [t-20261231-054439]
+- [`c842148`](https://github.com/GTOsss/dev-brain/commit/c842148c36c890ee9c2b361c0e29fa185f8f8b19) — fix(runtime): окно About предлагает более старый релиз как обновление (даунгрейд) [t-20261231-054439]
+- [`e3842bd`](https://github.com/GTOsss/dev-brain/commit/e3842bdb11b41853690a49b008859afaab99842a) — fix(sessions): не дублировать "новую сессию" [t-20261231-004736]
+- [`802cf75`](https://github.com/GTOsss/dev-brain/commit/802cf75ae786825c83257782b22254389ce61e10) — chore: исправить условия тускнеющих чатов [t-20261231-051246]
+- [`5bc2cb1`](https://github.com/GTOsss/dev-brain/commit/5bc2cb1971b2589ae3aaf55179e4a6fbce6cfe56) — fix(sessions): добавлять harness инструкцию про скрытые каталоги для glob [t-20261231-001943]
+  - общий файл инструкций harness подключается через instructions в opencode.json
+  - правило hidden: true + path для .spec/.task-manager/.opencode
+  - правило добавлено в шаблон AGENTS.md
+  - тест harness-instructions.test.ts и актуализация спеки 8-6 и 6
+- [`61b7b27`](https://github.com/GTOsss/dev-brain/commit/61b7b27604a034e2d19fa72c2b202030a987c3f7) — chore(tasks): добавить задачи о хранении инструкций harness и удалении чата с worktree
+- [`d1967ae`](https://github.com/GTOsss/dev-brain/commit/d1967aefebc119cac0f343d5490599c381caae60) — chore(tasks): создавать задачи сразу причёсанными в статусе ready
+  Обновлены skill task и его шаблон в server: агент сразу сверяется со спекой и кодом, выполняет явно запрошенные действия с задачами и создаёт новые задачи в статусе ready. Актуализированы спеки и добавлена задача t-20270101-051547 на semver/changelog/историю релизов.
+- [`9000428`](https://github.com/GTOsss/dev-brain/commit/900042818aa5784eece9873ecfd059262c058b2a) — feat(release): semver-версии, changelog и история релизов в About
