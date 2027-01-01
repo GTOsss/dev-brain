@@ -1,5 +1,12 @@
-import { useEffect, useMemo, useState } from 'react';
 import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type SyntheticEvent as ReactSyntheticEvent,
+} from 'react';
+import {
+  AlertTriangle,
   Check,
   Download,
   FolderOpen,
@@ -54,6 +61,206 @@ function pickSettings(settings: ProjectSettings | undefined): ProjectSettings {
   };
 }
 
+interface LanguageConfirmDialogProps {
+  title: string;
+  message: string;
+  confirmLabel: string;
+  busyLabel: string;
+  tone?: 'danger' | 'primary';
+  /** Идёт выполнение подтверждённой операции: кнопки заблокированы, закрытие игнорируется. */
+  busy?: boolean;
+  onCancel: () => void;
+  onConfirm: () => void;
+}
+
+/**
+ * Локальное модальное подтверждение внутри диалога «Языки и языковые серверы»
+ * (регламент модальных окон — 9-1.4): `Esc`/клик по фону — отмена, `Ctrl/Cmd+Enter` —
+ * подтверждение, фокус внутрь (на «Отмена») и возврат после закрытия.
+ */
+function LanguageConfirmDialog({
+  title,
+  message,
+  confirmLabel,
+  busyLabel,
+  tone = 'primary',
+  busy = false,
+  onCancel,
+  onConfirm,
+}: LanguageConfirmDialogProps) {
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  const cancelRef = useRef<HTMLButtonElement | null>(null);
+  const restoreFocusRef = useRef<HTMLElement | null>(null);
+  const onCancelRef = useRef(onCancel);
+  const onConfirmRef = useRef(onConfirm);
+  const busyRef = useRef(busy);
+  const submittingRef = useRef(false);
+  const [submitting, setSubmitting] = useState(false);
+  onCancelRef.current = onCancel;
+  onConfirmRef.current = onConfirm;
+  busyRef.current = busy;
+  const locked = busy || submitting;
+
+  useEffect(() => {
+    restoreFocusRef.current =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    cancelRef.current?.focus({ preventScroll: true });
+    const isLocked = () => busyRef.current || submittingRef.current;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.isComposing) return;
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
+        if (!isLocked()) onCancelRef.current();
+        return;
+      }
+      if (
+        event.key === 'Enter' &&
+        (event.ctrlKey || event.metaKey) &&
+        !event.altKey &&
+        !event.shiftKey
+      ) {
+        event.preventDefault();
+        event.stopPropagation();
+        if (event.repeat || isLocked()) return;
+        submittingRef.current = true;
+        setSubmitting(true);
+        onConfirmRef.current();
+        return;
+      }
+      if (event.key === 'Tab') {
+        const root = dialogRef.current;
+        if (!root) return;
+        const focusables = root.querySelectorAll<HTMLElement>(
+          'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+        );
+        if (focusables.length === 0) {
+          event.preventDefault();
+          root.focus({ preventScroll: true });
+          return;
+        }
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        const active = document.activeElement;
+        if (event.shiftKey) {
+          if (active === first || active === root || !root.contains(active)) {
+            event.preventDefault();
+            last.focus();
+          }
+        } else if (active === last || !root.contains(active)) {
+          event.preventDefault();
+          first.focus();
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown, true);
+      const restore = restoreFocusRef.current;
+      if (restore?.isConnected) {
+        restore.focus?.({ preventScroll: true });
+      } else {
+        document
+          .querySelector<HTMLElement>('[data-language-settings-dialog="true"]')
+          ?.focus({ preventScroll: true });
+      }
+    };
+    // Фокус ставится и возвращается один раз за жизнь подтверждения.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const dismissOnBackdrop = (event: ReactSyntheticEvent<HTMLDivElement>) => {
+    if (event.target !== event.currentTarget) return;
+    event.stopPropagation();
+    if (busyRef.current || submittingRef.current) return;
+    onCancelRef.current();
+  };
+
+  const handleConfirm = () => {
+    if (busyRef.current || submittingRef.current) return;
+    submittingRef.current = true;
+    setSubmitting(true);
+    onConfirmRef.current();
+  };
+
+  const danger = tone === 'danger';
+  const Icon = danger ? Trash2 : AlertTriangle;
+  return (
+    <div
+      data-language-confirm-backdrop="true"
+      className="fixed inset-0 z-[200] flex items-center justify-center bg-black/55 p-4"
+      onMouseDown={dismissOnBackdrop}
+    >
+      <div
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="language-confirm-title"
+        aria-describedby="language-confirm-message"
+        data-language-confirm-dialog="true"
+        tabIndex={-1}
+        className="w-[min(460px,94vw)] rounded-xl border border-slate-700 bg-[#2b2d30] p-4 shadow-2xl outline-none"
+        onMouseDown={(event) => event.stopPropagation()}
+      >
+        <div className="mb-2 flex items-center gap-2 text-sm font-semibold text-slate-100">
+          <Icon size={16} className={`shrink-0 ${danger ? 'text-rose-400' : 'text-amber-400'}`} />
+          <span id="language-confirm-title">{title}</span>
+        </div>
+
+        <p
+          id="language-confirm-message"
+          className="mb-3 break-words text-xs leading-relaxed text-slate-300"
+        >
+          {message}
+        </p>
+
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          <span className="mr-auto text-[11px] text-slate-500">
+            Ctrl+Enter — подтвердить · Esc — отмена
+          </span>
+          <button
+            ref={cancelRef}
+            type="button"
+            data-language-confirm-cancel="true"
+            title="Отмена (Esc)"
+            disabled={locked}
+            onClick={() => {
+              if (busyRef.current || submittingRef.current) return;
+              onCancelRef.current();
+            }}
+            className="rounded-md border border-slate-600 px-3 py-1.5 text-xs text-slate-300 transition hover:bg-white/5 hover:text-white disabled:cursor-default disabled:opacity-40"
+          >
+            Отмена
+          </button>
+          <button
+            type="button"
+            data-language-confirm-submit="true"
+            title={`${confirmLabel} (Ctrl+Enter)`}
+            disabled={locked}
+            onClick={handleConfirm}
+            className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold text-white transition disabled:cursor-default disabled:opacity-50 ${
+              danger ? 'bg-rose-600 hover:bg-rose-500' : 'bg-blue-600 hover:bg-blue-500'
+            }`}
+          >
+            {locked ? (
+              <Loader2 size={12} className="animate-spin" />
+            ) : danger ? (
+              <Trash2 size={12} />
+            ) : (
+              <Download size={12} />
+            )}
+            {locked ? busyLabel : confirmLabel}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+type LanguageConfirmRequest =
+  | { kind: 'remove-pack'; packId: string }
+  | { kind: 'install-server'; server: any };
+
 export function LanguageSettingsDialog() {
   const open = useLanguageSettingsDialogStore((state) => state.open);
   const setOpen = useLanguageSettingsDialogStore((state) => state.setOpen);
@@ -85,6 +292,15 @@ export function LanguageSettingsDialog() {
   const [packPath, setPackPath] = useState('');
   const [associationsText, setAssociationsText] = useState('{}');
   const [associationsError, setAssociationsError] = useState<string | null>(null);
+  const [confirmRequest, setConfirmRequest] = useState<LanguageConfirmRequest | null>(null);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  const restoreFocusRef = useRef<HTMLElement | null>(null);
+  const setOpenRef = useRef(setOpen);
+  const confirmOpenRef = useRef(false);
+  const busyRef = useRef(false);
+  setOpenRef.current = setOpen;
+  confirmOpenRef.current = confirmRequest !== null;
+  busyRef.current = busy !== null;
 
   useEffect(() => {
     if (!open) return;
@@ -97,6 +313,63 @@ export function LanguageSettingsDialog() {
   useEffect(() => {
     if (!open) return;
     void loadServers();
+  }, [open]);
+
+  // Регламент модальных окон (9-1.4): фокус внутрь, Tab-ловушка, Esc/клик по фону —
+  // закрытие (кроме времени выполнения операции), возврат фокуса после закрытия.
+  // Пока открыто подтверждение (верхний слой), клавиши обрабатывает только оно.
+  useEffect(() => {
+    if (!open) return;
+    restoreFocusRef.current =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    dialogRef.current?.focus({ preventScroll: true });
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (confirmOpenRef.current) return;
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
+        if (!busyRef.current) setOpenRef.current(false);
+        return;
+      }
+      if (event.key === 'Tab') {
+        const root = dialogRef.current;
+        if (!root) return;
+        const focusables = root.querySelectorAll<HTMLElement>(
+          'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+        );
+        if (focusables.length === 0) {
+          event.preventDefault();
+          root.focus({ preventScroll: true });
+          return;
+        }
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        const active = document.activeElement;
+        if (event.shiftKey) {
+          if (active === first || active === root || !root.contains(active)) {
+            event.preventDefault();
+            last.focus();
+          }
+        } else if (active === last || !root.contains(active)) {
+          event.preventDefault();
+          first.focus();
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown, true);
+      const restore = restoreFocusRef.current;
+      if (restore?.isConnected) {
+        restore.focus?.({ preventScroll: true });
+      } else {
+        document
+          .querySelector<HTMLElement>('[data-language-settings-trigger="true"]')
+          ?.focus({ preventScroll: true });
+      }
+    };
+    // Фокус ставится и возвращается один раз за событие открытия/закрытия.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
 
   const loadServers = async () => {
@@ -195,8 +468,7 @@ export function LanguageSettingsDialog() {
     }
   };
 
-  const removePack = async (packId: string) => {
-    if (!window.confirm(`Удалить пользовательский языковой пак «${packId}»?`)) return;
+  const deletePack = async (packId: string) => {
     setBusy(`remove:${packId}`);
     setError(null);
     try {
@@ -225,13 +497,6 @@ export function LanguageSettingsDialog() {
   };
 
   const installServer = async (server: any) => {
-    if (
-      !window.confirm(
-        `Установить «${server.name}» в DATA_DIR/language-servers/${server.id}? Потребуется сеть и npm.`,
-      )
-    ) {
-      return;
-    }
     setBusy(`server:${server.id}`);
     setError(null);
     try {
@@ -246,6 +511,43 @@ export function LanguageSettingsDialog() {
     } finally {
       setBusy(null);
     }
+  };
+
+  const requestRemovePack = (packId: string) => {
+    if (busy) return;
+    setConfirmRequest({ kind: 'remove-pack', packId });
+  };
+
+  const requestInstallServer = (server: any) => {
+    if (busy) return;
+    setConfirmRequest({ kind: 'install-server', server });
+  };
+
+  const confirmBusy =
+    confirmRequest?.kind === 'remove-pack'
+      ? busy === `remove:${confirmRequest.packId}`
+      : confirmRequest?.kind === 'install-server'
+        ? busy === `server:${confirmRequest.server.id}`
+        : false;
+
+  const handleConfirmAction = async () => {
+    const request = confirmRequest;
+    if (!request) return;
+    try {
+      if (request.kind === 'remove-pack') {
+        await deletePack(request.packId);
+      } else {
+        await installServer(request.server);
+      }
+    } finally {
+      setConfirmRequest(null);
+    }
+  };
+
+  const dismissMainOnBackdrop = (event: ReactSyntheticEvent<HTMLDivElement>) => {
+    if (event.target !== event.currentTarget) return;
+    if (busyRef.current || confirmOpenRef.current) return;
+    setOpenRef.current(false);
   };
 
   const saveAssociations = async () => {
@@ -282,19 +584,36 @@ export function LanguageSettingsDialog() {
   if (!open) return null;
 
   return (
-    <div className="fixed inset-0 z-[120] flex items-center justify-center bg-black/60 p-4">
-      <div className="flex h-full max-h-[88vh] w-full max-w-5xl flex-col overflow-hidden rounded-xl border border-slate-700 bg-[#2c2c3b] shadow-2xl">
+    <div
+      data-language-settings-backdrop="true"
+      className="fixed inset-0 z-[120] flex items-center justify-center bg-black/60 p-4"
+      onMouseDown={dismissMainOnBackdrop}
+    >
+      <div
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="language-settings-dialog-title"
+        data-language-settings-dialog="true"
+        tabIndex={-1}
+        className="flex h-full max-h-[88vh] w-full max-w-5xl flex-col overflow-hidden rounded-xl border border-slate-700 bg-[#2c2c3b] shadow-2xl outline-none"
+        onMouseDown={(event) => event.stopPropagation()}
+      >
         <div className="flex h-11 shrink-0 items-center gap-2 border-b border-black/40 px-4">
           <Globe2 size={17} className="text-blue-400" />
-          <span className="text-sm font-semibold text-white">Языки и языковые серверы</span>
+          <span id="language-settings-dialog-title" className="text-sm font-semibold text-white">
+            Языки и языковые серверы
+          </span>
           <span className="ml-2 text-[11px] text-slate-500">
             {projectId ? `LSP: ${lspState}` : 'Проект не открыт'}
           </span>
+          <span className="ml-auto text-[11px] text-slate-500">Esc — закрыть</span>
           <button
             type="button"
             onClick={() => setOpen(false)}
-            className="ml-auto rounded p-1 text-slate-400 transition hover:bg-white/10 hover:text-white"
-            title="Закрыть"
+            className="rounded p-1 text-slate-400 transition hover:bg-white/10 hover:text-white"
+            title="Закрыть (Esc)"
+            aria-label="Закрыть"
           >
             <X size={16} />
           </button>
@@ -557,7 +876,7 @@ export function LanguageSettingsDialog() {
                                 type="button"
                                 title="Удалить пользовательский пак"
                                 disabled={busy === `remove:${pack.id}`}
-                                onClick={() => void removePack(pack.id)}
+                                onClick={() => requestRemovePack(pack.id)}
                                 className="rounded p-1 text-slate-400 transition hover:bg-red-500/20 hover:text-red-300 disabled:opacity-40"
                               >
                                 {busy === `remove:${pack.id}` ? (
@@ -666,7 +985,7 @@ export function LanguageSettingsDialog() {
                     <button
                       type="button"
                       disabled={busy === `server:${server.id}` || server.installing}
-                      onClick={() => void installServer(server)}
+                      onClick={() => requestInstallServer(server)}
                       className="inline-flex items-center gap-1.5 rounded-md border border-slate-600 px-2 py-1 text-[11px] text-slate-300 transition hover:bg-white/5 disabled:opacity-40"
                     >
                       {busy === `server:${server.id}` || server.installing ? (
@@ -713,6 +1032,26 @@ export function LanguageSettingsDialog() {
           </section>
         </div>
       </div>
+      {confirmRequest && (
+        <LanguageConfirmDialog
+          title={
+            confirmRequest.kind === 'remove-pack'
+              ? 'Удалить языковой пак?'
+              : 'Установить языковой сервер?'
+          }
+          message={
+            confirmRequest.kind === 'remove-pack'
+              ? `Удалить пользовательский языковой пак «${confirmRequest.packId}»?`
+              : `Установить «${confirmRequest.server.name}» в DATA_DIR/language-servers/${confirmRequest.server.id}? Потребуется сеть и npm.`
+          }
+          confirmLabel={confirmRequest.kind === 'remove-pack' ? 'Удалить пак' : 'Установить'}
+          busyLabel={confirmRequest.kind === 'remove-pack' ? 'Удаление…' : 'Установка…'}
+          tone={confirmRequest.kind === 'remove-pack' ? 'danger' : 'primary'}
+          busy={confirmBusy}
+          onCancel={() => setConfirmRequest(null)}
+          onConfirm={() => void handleConfirmAction()}
+        />
+      )}
     </div>
   );
 }

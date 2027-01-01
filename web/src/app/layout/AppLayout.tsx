@@ -1031,6 +1031,7 @@ export function AppLayout() {
           <HelpMenu />
           <button
             type="button"
+            data-language-settings-trigger="true"
             title="Языки и языковые серверы"
             aria-label="Языки"
             disabled={!activeProjectId}
