@@ -130,6 +130,28 @@ UI панели и списка AI-сессий — в `.spec/8-ai-сессии/
   метки сообщений: `meta.recoveredFrom='opencode'` — жёлтая плашка «ответ восстановлен из сессии
   OpenCode»; `meta.lost=true` + `meta.error` — явный блок «Ответ от harness утерян»;
   `meta.interrupted=true` — плашка «Генерация остановлена пользователем».
+- Объединяющий аккордеон деталей harness (`HarnessDetailsAccordion.tsx`): для каждого
+  assistant-сообщения (и live-сообщения) рассуждения, действия и промежуточные текстовые
+  сегменты (всё, кроме последнего непустого текста — окончательного ответа) собираются в один
+  сворачиваемый `<details>` в хронологическом порядке сегментов таймлайна; внутри сохраняются
+  прежние `ReasoningBlock`, `ActionTimeline` и промежуточный Markdown. По умолчанию аккордеон
+  свёрнут — на виду остаётся только окончательный ответ, блок «Созданные и изменённые файлы (N)»
+  перед ним и плашки `recoveredFrom`/`interrupted`/`lost`/ошибки. Fallback старых сообщений без
+  `meta.timeline` подчиняется тем же правилам: `reasoning` и `actions` уходят в аккордеон,
+  `content` — наружу. Если окончательного текста нет, аккордеон всё равно рендерится свёрнутым;
+  сообщение только с ответом аккордеон не создаёт. Заголовок аккордеона показывает подпись
+  «Детали работы harness», сводку (число действий/рассуждений/промежуточных текстов), для live —
+  спиннер и `liveStatus`, при `meta.error` — красный признак «Ошибка». Раскрытие запоминается в
+  памяти вкладки (`useActionFoldingStore.accordions` по ключам `message:<id>` / `live:<sessionId>`),
+  не сбрасывается при стриминге и новых сообщениях; при переходе live-сообщения в сохранённое
+  (и при разрезе ответа формой) раскрытие переносится с live-ключа на сохранённое сообщение до
+  отрисовки. Стриминг рассуждений/действий аккордеон принудительно не раскрывает. DOM-хуки:
+  `data-harness-accordion="true"`, `data-harness-accordion-key`, `data-harness-accordion-open="true|false"`.
+- `Ctrl/Cmd+Shift+±` и кнопки тулбара «Раскрыть/Свернуть все вызовы инструментов» также
+  управляют аккордеонами: `expand-all` раскрывает аккордеоны, вложенные `ActionItem` и
+  `ReasoningBlock`; `collapse-all` сворачивает аккордеоны к представлению по умолчанию и
+  вложенные действия/рассуждения. `alwaysOpenActions` (`Alt+R`, «Все вызовы раскрыты») держит
+  раскрытыми аккордеоны и вложенные `ActionItem` (кнопки тулбара при этом disabled).
 - `ActionTimeline`: статус-иконка, tool-бейдж, сводка (`shell · команда`), длительность,
   раскрываемый `<details>` с запоминанием состояния (`actionFolding.ts`), режим «Все вызовы
   раскрыты», читаемый вид (поля/команда/результат/ошибка/метаданные плитками) и raw JSON, кнопка
@@ -148,9 +170,13 @@ UI панели и списка AI-сессий — в `.spec/8-ai-сессии/
   Выделение хранится по стабильному ключу шага (`reasoning` — `scope:reasoning:<index>`,
   `action` — `action:<actionId>`) и сохраняется при стриминге и приходе новых сообщений;
   сбрасывается при смене сессии и при исчезновении шага (например, live-сообщение заменено
-  сохранённым). Вне AI-чата (редактор/Monaco, просмотр спецификации) это же сочетание остаётся
-  переходом по Git-изменениям; в AI-чате `dev-brain:git-change` не отправляется. Подробно о
-  хоткее и конфликтах — `.spec/9-хоткеи/9-1-хоткеи-и-их-поведение.md`.
+  сохранённым). Сам аккордеон деталей harness шагом не является; при выборе шага, скрытого в
+  свёрнутом аккордеоне, аккордеон автоматически раскрывается (ключ `data-harness-accordion-key`
+  переводится в открытое состояние), после чего шаг подсвечивается и прокручивается; раскрытие
+  самих `ReasoningBlock`/`ActionItem` навигацией не меняется. Вне AI-чата (редактор/Monaco,
+  просмотр спецификации) это же сочетание остаётся переходом по Git-изменениям; в AI-чате
+  `dev-brain:git-change` не отправляется. Подробно о хоткее и конфликтах —
+  `.spec/9-хоткеи/9-1-хоткеи-и-их-поведение.md`.
 - Фокус при выборе/смене активной сессии (`AiSessionsPanel` и `WorkspacePage`) идёт через единый
   `requestSessionContentFocus` (`sessionFocus.ts`): ждёт окончания загрузки сообщений и выбирает
   предсказуемую цель — пустой чат: `SpecPicker`; чат с историей: композер, если он доступен, а
@@ -307,8 +333,9 @@ UI панели и списка AI-сессий — в `.spec/8-ai-сессии/
 | `web/src/modules/notifications/systemNotification.ts` | Системное уведомление через Notification API при скрытом/неактивном окне и выданном разрешении, безопасная обработка отказов/недоступности API |
 | `web/src/modules/notifications/components/RunNotificationToastHost.tsx` | Глобальный хост toast-уведомлений, смонтирован в `AppLayout`; клик открывает сессию (`openSessionById`), крестик закрывает |
 | `web/src/modules/sessions/toolDisplay.ts` | Форматирование `input`/metadata инструментов и summary |
-| `web/src/modules/sessions/actionFolding.ts` | Состояние раскрытия действий, раскрыть/свернуть все |
-| `web/src/modules/sessions/components/SessionMessageList.tsx` | Лента сообщений, таймлайн, live-сообщение, файлы, ответы форм, чипы `/.spec/...` и вложения (`MessageAttachments`) в сообщениях пользователя, автоскролл с привязкой к низу (`pinnedToBottom`), хоткеи сворачивания, навигация по шагам harness (`data-harness-step`, `harness-step-selected`) |
+| `web/src/modules/sessions/actionFolding.ts` | Состояние раскрытия действий, аккордеонов деталей harness и команда раскрытия/сворачивания рассуждений, ключи аккордеонов (`message:<id>` / `live:<sessionId>`), раскрыть/свернуть все (`setAllHarnessActionsOpen`) |
+| `web/src/modules/sessions/components/HarnessDetailsAccordion.tsx` | Объединяющий `<details>` деталей harness сообщения assistant/live: свёрнут по умолчанию, сводка деталей/`liveStatus`/признак ошибки, хуки `data-harness-accordion`, `data-harness-accordion-open`, `data-harness-accordion-key` |
+| `web/src/modules/sessions/components/SessionMessageList.tsx` | Лента сообщений, таймлайн с аккордеоном деталей harness, live-сообщение, файлы, ответы форм, чипы `/.spec/...` и вложения (`MessageAttachments`) в сообщениях пользователя, автоскролл с привязкой к низу (`pinnedToBottom`), хоткеи сворачивания, навигация по шагам harness (`data-harness-step`, `harness-step-selected`), автораскрытие аккордеона при выборе скрытого шага |
 | `web/src/modules/sessions/components/MessageAttachments.tsx` | Вложения в пузыре пользователя: миниатюры картинок (увеличение), карточки файлов (скачивание authenticated GET), токен не в URL |
 | `web/src/modules/sessions/useAttachmentObjectUrl.ts` | Object URL вложения через `fetchSessionAttachmentBlob` с освобождением |
 | `web/src/modules/sessions/components/ActionTimeline.tsx` | Карточка действия: поля, читаемый/raw вид, объяснение LLM; действие — шаг harness (`data-harness-step="action"`, `aria-current="step"`) |
@@ -416,8 +443,12 @@ forms[], permissions[], contextUsage, pendingFormAnswer, lastCommittedMessageId 
 при первом `tool` — `{ type: 'action', actionId }` (повторные `tool` обновляют действие, но не
 дублируют сегмент); рассуждения между частями разделяются `\n\n`. `SessionMessageList`
 рендерит сегменты: `action` группируются в один `ActionTimeline`, `reasoning` — `ReasoningBlock`,
-`text` — `MarkdownContent`. Для старых сообщений без `meta.timeline` используется fallback:
-reasoning → actions → content.
+`text` — `MarkdownContent`. Окончательный ответ (последний непустой текст) остаётся снаружи, а
+все остальные детали (`action`-группы, `reasoning`, промежуточные `text`) в хронологическом
+порядке упаковываются в один `HarnessDetailsAccordion` сообщения (по умолчанию свёрнут). Для
+старых сообщений без `meta.timeline` используется fallback: `reasoning` и `actions` уходят в
+аккордеон, `content` остаётся наружу. Live-сообщение использует тот же аккордеон с ключом
+`live:<sessionId>`, спиннером и `liveStatus` в заголовке.
 
 ### Навигация по шагам harness, фокус и прокрутка истории
 
@@ -432,7 +463,10 @@ reasoning → actions → content.
   `reasoningHarnessStepKey(scope, index)` (`message:<id>:reasoning:<i>` / `live:reasoning:<i>`)
   и `actionHarnessStepKey(actionId)` (`action:<id>`, одинаков для live и сохранённого
   сообщения). `selectedStepKey` сбрасывается при смене `sessionId` и когда выбранный шаг исчез
-  из ленты.
+  из ленты. Шагами остаются только `ReasoningBlock` и `ActionItem` (`[data-harness-step]`); сам
+  аккордеон шагом не является. Если выбранный шаг лежит внутри свёрнутого аккордеона, его ключ
+  (`data-harness-accordion-key`) переводится в раскрытое состояние до прокрутки — шаг становится
+  видимым и подсвечивается; раскрытие самих `ReasoningBlock`/`ActionItem` навигацией не меняется.
 - Подсветка: на `<details>` шага (рассуждение/действие) выставляются `data-harness-step`,
   `data-harness-step-key`, `data-harness-step-selected="true"` и `aria-current="step"`; класс
   `.harness-step-selected` (в `styles.css`) даёт sky-обводку `outline` с отрицательным offset,
@@ -677,13 +711,15 @@ reasoning → actions → content.
   `failRun`, `applyRunCompletionUnread` в `sessions.gateway.ts`; `archiveRun`/`cleanupRun`/`followRun` в
   `harness-runner.service.ts`; `upsertAssistantMessage` в `sessions.service.ts`; плашки
   `recoveredFrom`/`lost` в `SessionMessageList.tsx`.
-- UI таймлайна/форматирования/рассуждений: `SessionMessageList.tsx`, `ActionTimeline.tsx`,
-  `toolDisplay.ts`, `ReasoningBlock.tsx`.
+- UI таймлайна/аккордеона/форматирования/рассуждений: `SessionMessageList.tsx`,
+  `HarnessDetailsAccordion.tsx`, `ActionTimeline.tsx`, `toolDisplay.ts`, `ReasoningBlock.tsx`,
+  `actionFolding.ts` (состояние аккордеонов/действий и `setAllHarnessActionsOpen`).
 - Навигация по шагам harness (хоткей и подсветка), автопрокрутка с привязкой к низу:
   `getHarnessStepShortcut` в `web/src/shared/ui/shortcuts.ts`, ветка `aiChatOpen` и
   `dev-brain:harness-step` в `AppLayout.tsx`, `harnessNavigation.ts`, `SessionMessageList.tsx`
-  (`selectedStepKey`, `pinnedToBottomRef`, `data-harness-step*`), `ReasoningBlock.tsx`,
-  `ActionTimeline.tsx` (`ActionItem.selected`), стили `.harness-step-selected` в `styles.css`.
+  (`selectedStepKey`, `pinnedToBottomRef`, `data-harness-step*`, автораскрытие аккордеона),
+  `HarnessDetailsAccordion.tsx`, `ReasoningBlock.tsx`, `ActionTimeline.tsx`
+  (`ActionItem.selected`), стили `.harness-step-selected` в `styles.css`.
 - Фокус при выборе/смене сессии и `Esc` в ленту: `sessionFocus.ts`
   (`requestSessionContentFocus`, `resolveSessionFocusTarget`), `AiSessionsPanel.tsx` (`openSession`),
   `WorkspacePage.tsx` (эффект `activeSessionId` и `Esc`-обработчик), `SessionComposer.tsx`

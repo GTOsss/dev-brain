@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Brain, ChevronRight } from 'lucide-react';
 import { MarkdownContent } from '@/shared/ui/MarkdownContent';
 import { useWorkspaceStore } from '@/modules/workspace/store';
+import { useActionFoldingStore } from '../actionFolding';
 
 interface ReasoningBlockProps {
   content: string;
@@ -40,6 +41,20 @@ export function ReasoningBlock({
   const wasStreamingRef = useRef(streaming);
   const autoScroll = useWorkspaceStore((s) => s.autoScroll);
   const blockHeightUnlimited = useWorkspaceStore((s) => s.blockHeightUnlimited);
+  const reasoningCommand = useActionFoldingStore((s) => s.reasoningCommand);
+  const appliedReasoningCommandRef = useRef(reasoningCommand?.nonce ?? 0);
+
+  // Раскрыть/свернуть все рассуждения (Ctrl+Shift+± / кнопки тулбара чата).
+  useEffect(() => {
+    if (!reasoningCommand || reasoningCommand.nonce === appliedReasoningCommandRef.current) return;
+    appliedReasoningCommandRef.current = reasoningCommand.nonce;
+    setOpen(reasoningCommand.open);
+    if (reasoningCommand.open) {
+      if (!streaming) expandedReasoning.add(reasoningKey(content));
+    } else {
+      expandedReasoning.delete(reasoningKey(content));
+    }
+  }, [reasoningCommand, content, streaming]);
 
   useEffect(() => {
     if (!streaming || !autoScroll || !open) return;

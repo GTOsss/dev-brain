@@ -16,13 +16,20 @@ import type {
 import { MarkdownContent } from '@/shared/ui/MarkdownContent';
 import { getFoldAllShortcut } from '@/shared/ui/shortcuts';
 import { useWorkspaceStore } from '@/modules/workspace/store';
-import { setAllHarnessActionsOpen } from '../actionFolding';
+import {
+  liveAccordionKey,
+  messageAccordionKey,
+  messageHasHarnessDetails,
+  setAllHarnessActionsOpen,
+  useActionFoldingStore,
+} from '../actionFolding';
 import {
   HARNESS_STEP_EVENT,
   HARNESS_STEP_SELECTOR,
   reasoningHarnessStepKey,
 } from '../harnessNavigation';
 import { ActionTimeline } from './ActionTimeline';
+import { HarnessDetailsAccordion } from './HarnessDetailsAccordion';
 import { MessageAttachments } from './MessageAttachments';
 import { ReasoningBlock } from './ReasoningBlock';
 import { SpecTokenText } from './SpecChips';
@@ -83,6 +90,10 @@ function TimelineContent({
   files = [],
   selectedStepKey = null,
   stepScope = 'live',
+  accordionKey,
+  live = false,
+  liveStatus = null,
+  error = null,
 }: {
   segments: MessageTimelineSegment[];
   actions: MessageAction[];
@@ -94,10 +105,18 @@ function TimelineContent({
   files?: string[];
   selectedStepKey?: string | null;
   stepScope?: string;
+  accordionKey: string;
+  live?: boolean;
+  liveStatus?: string | null;
+  error?: string | null;
 }) {
   const actionsById = new Map(actions.map((action) => [action.id, action]));
-  const nodes: ReactNode[] = [];
+  const detailNodes: ReactNode[] = [];
+  const answerNodes: ReactNode[] = [];
   let pendingActions: MessageAction[] = [];
+  let actionCount = 0;
+  let reasoningCount = 0;
+  let intermediateTextCount = 0;
 
   // Последний непустой текстовый сегмент — окончательный ответ LLM:
   // выделяем его и показываем изменённые файлы прямо перед ним.
@@ -109,7 +128,8 @@ function TimelineContent({
 
   const flushActions = (key: number) => {
     if (pendingActions.length === 0) return;
-    nodes.push(
+    actionCount += pendingActions.length;
+    detailNodes.push(
       <ActionTimeline
         key={`actions-${key}`}
         actions={pendingActions}
@@ -134,9 +154,10 @@ function TimelineContent({
 
     if (segment.type === 'reasoning') {
       if (!segment.content.trim()) return;
+      reasoningCount += 1;
       const isActive = streamingReasoning && index === segments.length - 1;
       const stepKey = reasoningHarnessStepKey(stepScope, index);
-      nodes.push(
+      detailNodes.push(
         <ReasoningBlock
           key={`reasoning-${index}`}
           content={segment.content}
@@ -149,22 +170,41 @@ function TimelineContent({
       if (!segment.content.trim()) return;
       if (index === finalTextIndex) {
         if (files.length > 0) {
-          nodes.push(<ChangedFiles key="files" files={files} inline />);
+          answerNodes.push(<ChangedFiles key="files" files={files} inline />);
           filesRendered = true;
         }
-        nodes.push(<FinalAnswer key={`text-${index}`} content={segment.content} />);
+        answerNodes.push(<FinalAnswer key={`text-${index}`} content={segment.content} />);
       } else {
-        nodes.push(<MarkdownContent key={`text-${index}`} content={segment.content} />);
+        intermediateTextCount += 1;
+        detailNodes.push(<MarkdownContent key={`text-${index}`} content={segment.content} />);
       }
     }
   });
 
   flushActions(segments.length);
   if (files.length > 0 && !filesRendered) {
-    nodes.push(<ChangedFiles key="files" files={files} inline />);
+    answerNodes.push(<ChangedFiles key="files" files={files} inline />);
   }
-  if (nodes.length === 0) return null;
-  return <div className="flex flex-col gap-3">{nodes}</div>;
+  const hasDetails = detailNodes.length > 0;
+  if (!hasDetails && answerNodes.length === 0) return null;
+  return (
+    <div className="flex flex-col gap-3">
+      {hasDetails && (
+        <HarnessDetailsAccordion
+          accordionKey={accordionKey}
+          actionCount={actionCount}
+          reasoningCount={reasoningCount}
+          intermediateTextCount={intermediateTextCount}
+          live={live}
+          liveStatus={liveStatus}
+          error={error}
+        >
+          {detailNodes}
+        </HarnessDetailsAccordion>
+      )}
+      {answerNodes}
+    </div>
+  );
 }
 
 function FormAnswersContent({ answers }: { answers: MessageFormAnswers }) {
@@ -304,37 +344,50 @@ function MessageBubble({
             files={generatedFiles}
             selectedStepKey={selectedStepKey}
             stepScope={stepScope}
+            accordionKey={messageAccordionKey(message.id)}
+            error={messageError || null}
           />
         ) : (
           <div className="flex flex-col gap-3">
-            {reasoning && (
-              <ReasoningBlock
-                content={reasoning}
-                stepKey={reasoningHarnessStepKey(stepScope, 0)}
-                selected={selectedStepKey === reasoningHarnessStepKey(stepScope, 0)}
-              />
-            )}
-            {actions.length > 0 && (
-              <ActionTimeline
-                actions={actions}
-                projectPath={projectPath}
-                rawMode={rawTools}
-                sessionId={sessionId}
-                messageId={message.id}
-                selectedStepKey={selectedStepKey}
-              />
+            {(reasoning.trim() || actions.length > 0) && (
+              <HarnessDetailsAccordion
+                accordionKey={messageAccordionKey(message.id)}
+                actionCount={actions.length}
+                reasoningCount={reasoning.trim() ? 1 : 0}
+                error={messageError || null}
+              >
+                {reasoning.trim() && (
+                  <ReasoningBlock
+                    content={reasoning}
+                    stepKey={reasoningHarnessStepKey(stepScope, 0)}
+                    selected={selectedStepKey === reasoningHarnessStepKey(stepScope, 0)}
+                  />
+                )}
+                {actions.length > 0 && (
+                  <ActionTimeline
+                    actions={actions}
+                    projectPath={projectPath}
+                    rawMode={rawTools}
+                    sessionId={sessionId}
+                    messageId={message.id}
+                    selectedStepKey={selectedStepKey}
+                  />
+                )}
+              </HarnessDetailsAccordion>
             )}
             {role === 'assistant' ? (
               <>
                 {generatedFiles.length > 0 && <ChangedFiles files={generatedFiles} inline />}
-                <FinalAnswer content={message.content} />
+                {message.content.trim() && <FinalAnswer content={message.content} />}
               </>
             ) : (
               <>
                 {generatedFiles.length > 0 && <ChangedFiles files={generatedFiles} inline />}
-                <div className="whitespace-pre-wrap break-words text-sm leading-relaxed text-slate-200">
-                  {message.content}
-                </div>
+                {message.content && (
+                  <div className="whitespace-pre-wrap break-words text-sm leading-relaxed text-slate-200">
+                    {message.content}
+                  </div>
+                )}
               </>
             )}
           </div>
@@ -379,6 +432,15 @@ export function SessionMessageList({
   const pinnedToBottomRef = useRef(true);
   const lastScrollTopRef = useRef(0);
   const prevAutoScrollRef = useRef(autoScroll);
+  const showLive =
+    Boolean(streaming || reasoningStreaming || pending || liveTimeline.length > 0);
+  // Состояние раскрытия аккордеона live-сообщения должно пережить его
+  // превращение в сохранённое сообщение (и разрез ответа формой).
+  const prevAccordionRenderRef = useRef<{
+    sessionId: string | null;
+    liveShown: boolean;
+    messageIds: Set<string>;
+  } | null>(null);
   // Комментарий к действию (подсказка) не должен запускать автоскролл чата:
   // зависимости от сообщений и liveActions сворачиваем к значимым для ленты полям.
   const liveActionsScrollKey = liveActions
@@ -401,9 +463,9 @@ export function SessionMessageList({
     )
     .join('|');
 
-  // WebStorm Expand All / Collapse All для действий harness открытой AI-сессии:
-  // Ctrl+Shift+= / Ctrl+Shift+Numpad+ раскрывает все действия,
-  // Ctrl+Shift+- / Ctrl+Shift+Numpad- сворачивает все действия.
+  // WebStorm Expand All / Collapse All для деталей harness открытой AI-сессии:
+  // Ctrl+Shift+= / Ctrl+Shift+Numpad+ раскрывает аккордеоны, действия и рассуждения,
+  // Ctrl+Shift+- / Ctrl+Shift+Numpad- сворачивает всё к представлению по умолчанию.
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
       const command = getFoldAllShortcut(event);
@@ -411,11 +473,44 @@ export function SessionMessageList({
       event.preventDefault();
       event.stopPropagation();
       if (event.repeat) return;
-      setAllHarnessActionsOpen(messages, liveActions, command === 'expand-all');
+      setAllHarnessActionsOpen(messages, liveActions, command === 'expand-all', sessionId);
     };
     window.addEventListener('keydown', handleKeyDown, true);
     return () => window.removeEventListener('keydown', handleKeyDown, true);
-  }, [messages, liveActions]);
+  }, [messages, liveActions, sessionId]);
+
+  // Передаём ручное/командное раскрытие аккордеона live-сообщения сохранённому
+  // сообщению, когда live исчезает (до отрисовки, без «мигания» свёрнутым).
+  useLayoutEffect(() => {
+    const previous = prevAccordionRenderRef.current;
+    const currentMessageIds = new Set(messages.map((message) => message.id));
+    if (
+      previous &&
+      previous.sessionId === sessionId &&
+      previous.liveShown &&
+      !showLive
+    ) {
+      const fold = useActionFoldingStore.getState();
+      const liveKey = liveAccordionKey(sessionId);
+      if (fold.accordions[liveKey]) {
+        const targets = messages.filter(
+          (message) =>
+            !previous.messageIds.has(message.id) &&
+            String(message.role).toLowerCase() !== 'user' &&
+            messageHasHarnessDetails(message),
+        );
+        for (const target of targets) {
+          fold.transferAccordionState(liveKey, messageAccordionKey(target.id));
+        }
+      }
+      if (!pending) fold.setAccordionOpen(liveKey, false);
+    }
+    prevAccordionRenderRef.current = {
+      sessionId,
+      liveShown: showLive,
+      messageIds: currentMessageIds,
+    };
+  }, [sessionId, showLive, messages, pending]);
 
   // Сброс выделения при смене сессии и «привязки» автопрокрутки к низу.
   useEffect(() => {
@@ -471,6 +566,17 @@ export function SessionMessageList({
       const nextKey = nextStep.dataset.harnessStepKey ?? null;
       selectedStepKeyRef.current = nextKey;
       setSelectedStep(nextKey ? { sessionId: sessionIdRef.current, key: nextKey } : null);
+      // Шаг внутри свёрнутого аккордеона деталей harness должен стать видимым:
+      // раскрываем аккордеон (сам шаг остаётся в прежнем состоянии раскрытия).
+      const accordion = nextStep.closest<HTMLElement>('[data-harness-accordion="true"]');
+      if (accordion) {
+        const accordionKey = accordion.dataset.harnessAccordionKey;
+        if (accordionKey) {
+          useActionFoldingStore.getState().setAccordionOpen(accordionKey, true);
+        }
+        if (!accordion.open) accordion.open = true;
+        accordion.dataset.harnessAccordionOpen = 'true';
+      }
       // Пользователь ушёл смотреть историю/шаги — live-обновления не должны
       // возвращать ленту вниз, пока он снова не прокрутит её к низу.
       pinnedToBottomRef.current = false;
@@ -530,9 +636,6 @@ export function SessionMessageList({
     error,
   ]);
 
-  const showLive =
-    Boolean(streaming || reasoningStreaming || pending || liveTimeline.length > 0);
-
   return (
     <div
       ref={feedRef}
@@ -576,6 +679,9 @@ export function SessionMessageList({
                 sessionId={sessionId}
                 selectedStepKey={selectedStepKey}
                 stepScope="live"
+                accordionKey={liveAccordionKey(sessionId)}
+                live
+                liveStatus={liveStatus}
               />
             ) : (
               <div className="text-sm leading-relaxed">

@@ -23,8 +23,9 @@ WebStorm по сворачиванию и статус его реализаци
   `Ctrl+Alt+...`, уровни, ручные регионы `Ctrl+.`) **пока не реализованы**; используются
   встроенные команды Monaco (например, `Ctrl+Shift+[` / `Ctrl+Shift+]` и контекстное меню);
 - отдельная связка `Ctrl+Shift+±` (`getFoldAllShortcut` в `web/src/shared/ui/shortcuts.ts`)
-  в Dev Brain управляет не кодом, а раскрытием/сворачиванием всех вызовов инструментов в чате
-  AI-сессии (`web/src/modules/sessions/components/SessionMessageList.tsx`,
+  в Dev Brain управляет не кодом, а раскрытием/сворачиванием деталей harness в чате
+  AI-сессии — объединяющих аккордеонов сообщений (`HarnessDetailsAccordion.tsx`) и вложенных
+  вызовов инструментов/рассуждений (`web/src/modules/sessions/components/SessionMessageList.tsx`,
   `web/src/modules/workspace/pages/WorkspacePage.tsx` и
   `web/src/modules/sessions/actionFolding.ts`);
 - логика деревьев `Ctrl+±` (`getTreeFoldAllShortcut`) реализована для `SpecPicker`

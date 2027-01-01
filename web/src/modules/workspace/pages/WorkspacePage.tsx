@@ -22,7 +22,11 @@ import {
   useFileTreeStore,
   useProjectsStore,
 } from '@/modules/projects';
-import { setAllHarnessActionsOpen } from '@/modules/sessions/actionFolding';
+import {
+  messageHasHarnessDetails,
+  setAllHarnessActionsOpen,
+  timelineHasHarnessDetails,
+} from '@/modules/sessions/actionFolding';
 import { useSessionsStore } from '@/modules/sessions';
 import { SessionComposer, type ComposerInsertRequest } from '@/modules/sessions/components/SessionComposer';
 import { SessionFormPanel } from '@/modules/sessions/components/SessionFormPanel';
@@ -736,6 +740,10 @@ export function WorkspacePage() {
   const harnessActionsCount =
     messages.reduce((count, message) => count + (message.actions?.length ?? 0), 0) +
     liveActions.length;
+  const hasHarnessDetails =
+    harnessActionsCount > 0 ||
+    messages.some((message) => messageHasHarnessDetails(message)) ||
+    timelineHasHarnessDetails(liveTimeline);
   const activeSessionPresentation = describeSession(activeSession);
   const worktree = activeSession.worktree ?? null;
   const worktreeOriginTitle = worktree
@@ -955,8 +963,10 @@ export function WorkspacePage() {
                   : 'Раскрыть все вызовы инструментов (Ctrl+Shift+=)'
               }
               aria-label="Раскрыть все вызовы инструментов"
-              disabled={harnessActionsCount === 0 || alwaysOpenActions}
-              onClick={() => setAllHarnessActionsOpen(messages, liveActions, true)}
+              disabled={!hasHarnessDetails || alwaysOpenActions}
+              onClick={() =>
+                setAllHarnessActionsOpen(messages, liveActions, true, activeSession.id)
+              }
               className="p-1.5 text-slate-400 transition hover:bg-white/5 hover:text-slate-100 disabled:cursor-default disabled:opacity-40 disabled:hover:bg-transparent disabled:hover:text-slate-400"
             >
               <UnfoldVertical size={14} />
@@ -970,8 +980,10 @@ export function WorkspacePage() {
                   : 'Свернуть все вызовы инструментов (Ctrl+Shift+-)'
               }
               aria-label="Свернуть все вызовы инструментов"
-              disabled={harnessActionsCount === 0 || alwaysOpenActions}
-              onClick={() => setAllHarnessActionsOpen(messages, liveActions, false)}
+              disabled={!hasHarnessDetails || alwaysOpenActions}
+              onClick={() =>
+                setAllHarnessActionsOpen(messages, liveActions, false, activeSession.id)
+              }
               className="p-1.5 text-slate-400 transition hover:bg-white/5 hover:text-slate-100 disabled:cursor-default disabled:opacity-40 disabled:hover:bg-transparent disabled:hover:text-slate-400"
             >
               <FoldVertical size={14} />
