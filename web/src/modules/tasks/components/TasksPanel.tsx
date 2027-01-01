@@ -1,4 +1,5 @@
 import {
+  useCallback,
   useEffect,
   useMemo,
   useRef,
@@ -27,6 +28,8 @@ import {
   getTreeFoldAllShortcut,
   TASK_STATUS_FILTER_MNEMONIC_LETTERS,
   TASK_STATUS_FILTER_SHORTCUTS,
+  TASKS_CREATE_MENU_OPEN_EVENT,
+  TASKS_CREATE_SHORTCUT,
 } from '@/shared/ui/shortcuts';
 import { AltMnemonicText } from '@/shared/ui/AltMnemonicText';
 import { useAltHeld } from '@/shared/ui/useAltHeld';
@@ -42,10 +45,21 @@ import {
   buildSpecTreeRows,
   collectSpecTreeAncestorKeys,
   collectSpecTreeKeys,
+  fileRowKey,
   findSpecSearchRowKeys,
+  sectionRowKey,
   type SpecTreeRow,
 } from '../specTree';
+import {
+  getSpecCreateBaseSection,
+  getSpecCreateInitialName,
+  parseSpecDirectoryCreateInput,
+  parseSpecFileCreateInput,
+  type TasksCreateEntity,
+} from '../specCreate';
 import { SpecTaskTree } from './SpecTaskTree';
+import { TasksCreateDialog } from './TasksCreateDialog';
+import { TasksCreateMenu } from './TasksCreateMenu';
 import { TasksSortControl } from './TasksSortControl';
 
 interface SpeedSearchState {
@@ -101,15 +115,83 @@ export function TasksPanel() {
   const [listFocused, setListFocused] = useState(false);
   const [speedSearch, setSpeedSearch] = useState<SpeedSearchState | null>(null);
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
+  const [createMenu, setCreateMenu] = useState<{ x: number; y: number } | null>(null);
+  const [createDialog, setCreateDialog] = useState<{
+    kind: 'spec' | 'directory';
+    baseSection: string | null;
+  } | null>(null);
+  const [createName, setCreateName] = useState('');
+  const [createError, setCreateError] = useState<string | null>(null);
+  const [creating, setCreating] = useState(false);
   const listRef = useRef<HTMLDivElement | null>(null);
   const rowRefs = useRef(new Map<string, HTMLDivElement>());
   const speedSearchInputRef = useRef<HTMLInputElement | null>(null);
+  const plusButtonRef = useRef<HTMLButtonElement | null>(null);
+  const createMenuRef = useRef<HTMLDivElement | null>(null);
+  const createInputRef = useRef<HTMLInputElement | null>(null);
   const speedSearchOpen = speedSearch !== null;
+
+  const focusSidebarList = useCallback(() => {
+    window.requestAnimationFrame(() => listRef.current?.focus({ preventScroll: true }));
+  }, []);
+
+  const openCreateMenu = useCallback(() => {
+    if (!activeProjectId) return;
+    const rect = plusButtonRef.current?.getBoundingClientRect();
+    const panelRect =
+      document
+        .querySelector<HTMLElement>('[data-tasks-panel="true"]')
+        ?.getBoundingClientRect() ?? null;
+    const menuWidth = 240;
+    const menuHeight = 140;
+    let x: number;
+    let y: number;
+    if (rect) {
+      x = rect.right - menuWidth;
+      y = rect.bottom + 2;
+    } else if (panelRect) {
+      x = panelRect.left + 8;
+      y = panelRect.top + 40;
+    } else {
+      x = 16;
+      y = 48;
+    }
+    setCreateMenu({
+      x: Math.max(8, Math.min(x, window.innerWidth - menuWidth - 8)),
+      y: Math.max(8, Math.min(y, window.innerHeight - menuHeight - 8)),
+    });
+  }, [activeProjectId]);
+
+  useEffect(() => {
+    const handleOpenRequest = () => openCreateMenu();
+    window.addEventListener(TASKS_CREATE_MENU_OPEN_EVENT, handleOpenRequest);
+    return () => window.removeEventListener(TASKS_CREATE_MENU_OPEN_EVENT, handleOpenRequest);
+  }, [openCreateMenu]);
+
+  useEffect(() => {
+    if (!createMenu) return;
+    const handlePointerDown = (event: MouseEvent) => {
+      if (!createMenuRef.current?.contains(event.target as Node)) {
+        setCreateMenu(null);
+      }
+    };
+    const handleWindowBlur = () => setCreateMenu(null);
+    const handleResize = () => setCreateMenu(null);
+    document.addEventListener('mousedown', handlePointerDown);
+    window.addEventListener('blur', handleWindowBlur);
+    window.addEventListener('resize', handleResize);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      window.removeEventListener('blur', handleWindowBlur);
+      window.removeEventListener('resize', handleResize);
+    };
+  }, [createMenu]);
 
   useEffect(() => {
     setCursorKey(null);
     setCollapsed({});
     setSpeedSearch(null);
+    setCreateMenu(null);
     setSpecPathHint(null);
     void loadTasks(activeProjectId);
     if (activeProjectId) void loadSpec(activeProjectId);
@@ -586,9 +668,122 @@ export function TasksPanel() {
     }
   };
 
-  const handleCreate = () => {
-    const spec = treeMode && specPathHint ? [specPathHint] : undefined;
+  /** Путь узла `.spec/` под курсором дерева (для привязки задачи и предзаполнения диалога). */
+  const currentSpecPathHint = (): string | null => {
+    if (!treeMode || !currentRow) return null;
+    if (currentRow.kind === 'section') return currentRow.section.name;
+    if (currentRow.kind === 'file') return currentRow.file.relativePath;
+    return null;
+  };
+
+  const handleCreateTask = () => {
+    const hint = currentSpecPathHint() ?? (treeMode ? specPathHint : null);
+    const spec = treeMode && hint ? [hint] : undefined;
     void createTask(spec ? { spec } : undefined).catch(() => undefined);
+  };
+
+  const handleCreateMenuSelect = (entity: TasksCreateEntity) => {
+    setCreateMenu(null);
+    if (!activeProjectId) return;
+    if (entity === 'task') {
+      handleCreateTask();
+      return;
+    }
+    const hint = currentSpecPathHint();
+    setCreateDialog({
+      kind: entity,
+      baseSection: entity === 'spec' ? getSpecCreateBaseSection(hint) : null,
+    });
+    setCreateName(getSpecCreateInitialName(entity, hint));
+    setCreateError(null);
+  };
+
+  const closeCreateDialog = () => {
+    if (creating) return;
+    setCreateDialog(null);
+    setCreateName('');
+    setCreateError(null);
+    focusSidebarList();
+  };
+
+  const submitCreateDialog = async () => {
+    if (!createDialog || creating || !activeProjectId) return;
+    if (createDialog.kind === 'spec') {
+      const parsed = parseSpecFileCreateInput(createName, createDialog.baseSection);
+      if (!parsed.ok) {
+        setCreateError(parsed.error);
+        return;
+      }
+      setCreating(true);
+      setCreateError(null);
+      try {
+        if (useFileTreeStore.getState().projectId !== activeProjectId) {
+          useFileTreeStore.getState().init(activeProjectId);
+        }
+        await useFileTreeStore.getState().createEntry(parsed.projectPath, 'file');
+        await useSpecStore.getState().load(activeProjectId, { force: true });
+        if (useProjectsStore.getState().activeProjectId !== activeProjectId) return;
+        const sectionKey = sectionRowKey(parsed.section);
+        setCollapsed((previous) => {
+          if (!previous[sectionKey]) return previous;
+          const next = { ...previous };
+          delete next[sectionKey];
+          return next;
+        });
+        setCursorKey(fileRowKey(parsed.relativePath));
+        openSpecFile(parsed.relativePath, true);
+        void useFileTreeStore.getState().refreshGitStatus();
+        setCreateDialog(null);
+        setCreateName('');
+        setCreateError(null);
+      } catch (error) {
+        setCreateError(
+          error instanceof Error ? error.message : 'Не удалось создать файл спецификации',
+        );
+      } finally {
+        setCreating(false);
+      }
+      return;
+    }
+
+    const parsed = parseSpecDirectoryCreateInput(createName);
+    if (!parsed.ok) {
+      setCreateError(parsed.error);
+      return;
+    }
+    setCreating(true);
+    setCreateError(null);
+    try {
+      if (useFileTreeStore.getState().projectId !== activeProjectId) {
+        useFileTreeStore.getState().init(activeProjectId);
+      }
+      const createdPath = await useFileTreeStore
+        .getState()
+        .createEntry(parsed.projectPath, 'directory');
+      useFileTreeStore.getState().expandDirectory(createdPath);
+      await useSpecStore.getState().load(activeProjectId, { force: true });
+      if (useProjectsStore.getState().activeProjectId !== activeProjectId) return;
+      useSpecStore.getState().setSectionExpanded(parsed.name, true);
+      const sectionKey = sectionRowKey(parsed.name);
+      setCollapsed((previous) => {
+        if (!previous[sectionKey]) return previous;
+        const next = { ...previous };
+        delete next[sectionKey];
+        return next;
+      });
+      setCursorKey(sectionKey);
+      void useFileTreeStore.getState().refreshGitStatus();
+      setCreateDialog(null);
+      setCreateName('');
+      setCreateError(null);
+      focusSidebarList();
+    } catch (error) {
+      setCreateError(
+        error instanceof Error ? error.message : 'Не удалось создать директорию спецификации',
+      );
+    } finally {
+      setCreating(false);
+    }
   };
 
   const handleRowClick = (row: SpecTreeRow, _event: ReactMouseEvent<HTMLDivElement>) => {
@@ -631,10 +826,10 @@ export function TasksPanel() {
   const emptyMessage =
     sidebarView === 'spec'
       ? specSections.length === 0
-        ? 'В проекте нет папки spec со спецификацией.'
-        : 'Спецификация пуста'
+        ? 'В проекте нет папки spec со спецификацией. Нажмите Alt+Insert, чтобы создать директорию или спеку.'
+        : 'Спецификация пуста. Нажмите Alt+Insert, чтобы создать спеку.'
       : tasks.length === 0
-        ? 'Задач пока нет. Нажмите Shift+Insert, чтобы создать первую.'
+        ? 'Задач пока нет. Нажмите Alt+Insert, чтобы создать задачу, спеку или директорию.'
         : 'Нет задач с этим статусом.';
   const visibleError = sidebarView === 'spec' ? specError : error;
   const specFileCount = specSections.reduce(
@@ -667,11 +862,20 @@ export function TasksPanel() {
           {sidebarView === 'spec' ? specFileCount : filteredTasks.length}
         </span>
         <button
+          ref={plusButtonRef}
           type="button"
-          title="Создать задачу (Shift+Insert)"
-          aria-label="Создать задачу"
-          onClick={handleCreate}
-          className="rounded p-1 text-slate-400 transition hover:bg-white/10 hover:text-white"
+          title={`Создать… (${TASKS_CREATE_SHORTCUT})`}
+          aria-label="Создать задачу, спеку или директорию"
+          aria-haspopup="menu"
+          aria-expanded={createMenu !== null}
+          disabled={!activeProjectId}
+          onMouseDown={(event) => event.stopPropagation()}
+          onClick={() => {
+            if (!activeProjectId) return;
+            if (createMenu) setCreateMenu(null);
+            else openCreateMenu();
+          }}
+          className="rounded p-1 text-slate-400 transition hover:bg-white/10 hover:text-white disabled:cursor-default disabled:opacity-40 disabled:hover:bg-transparent disabled:hover:text-slate-400"
         >
           <Plus size={14} />
         </button>
@@ -827,10 +1031,10 @@ export function TasksPanel() {
       )}
 
       <div
-        title="Shift+Insert — создать задачу, Space — статус, Enter — открыть в редакторе, ←/→ — свернуть/развернуть, Esc — вернуться в редактор, Delete — удалить, F5 — обновить, Ctrl± — раскрыть/свернуть всё, Alt+D/E/P/N — переключить статусы фильтра, Alt+T — сортировка (режим «Задачи»)"
+        title="Alt+Insert — меню создания (директория/спека/задача), Space — статус, Enter — открыть в редакторе, ←/→ — свернуть/развернуть, Esc — вернуться в редактор, Delete — удалить, F5 — обновить, Ctrl± — раскрыть/свернуть всё, Alt+D/E/P/N — переключить статусы фильтра, Alt+T — сортировка (режим «Задачи»)"
         className="shrink-0 truncate border-t border-black/20 px-2.5 py-1 text-[10px] text-slate-500"
       >
-        Shift+Insert — новая · Enter — открыть · ←/→ — свернуть · Esc — в редактор
+        Alt+Insert — создать… · Enter — открыть · ←/→ — свернуть · Esc — в редактор
       </div>
 
       {contextMenu && (() => {
@@ -881,6 +1085,35 @@ export function TasksPanel() {
           </div>
         );
       })()}
+
+      {createMenu && activeProjectId && (
+        <TasksCreateMenu
+          x={createMenu.x}
+          y={createMenu.y}
+          menuRef={createMenuRef}
+          onSelect={handleCreateMenuSelect}
+          onEscape={() => {
+            setCreateMenu(null);
+            focusSidebarList();
+          }}
+        />
+      )}
+
+      {createDialog && activeProjectId && (
+        <TasksCreateDialog
+          kind={createDialog.kind}
+          name={createName}
+          error={createError}
+          busy={creating}
+          inputRef={createInputRef}
+          onChange={(value) => {
+            setCreateName(value);
+            if (createError) setCreateError(null);
+          }}
+          onSubmit={() => void submitCreateDialog()}
+          onClose={closeCreateDialog}
+        />
+      )}
     </div>
   );
 }

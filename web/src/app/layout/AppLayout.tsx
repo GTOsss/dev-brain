@@ -56,7 +56,9 @@ import {
   getTaskStatusFilterShortcut,
   isCloseEditorTabShortcut,
   isCopyRelativePathShortcut,
+  isTasksCreateMenuShortcut,
   isTasksSortShortcut,
+  TASKS_CREATE_MENU_OPEN_EVENT,
   TASKS_SORT_OPEN_EVENT,
 } from '@/shared/ui/shortcuts';
 
@@ -308,27 +310,33 @@ export function AppLayout() {
 
       const isMod = event.ctrlKey || event.metaKey;
 
-      // Shift+Insert в разделе «Задачи»: создать задачу (вне полей ввода/Monaco).
-      if (
-        event.code === 'Insert' &&
-        event.shiftKey &&
-        !isMod &&
-        !event.altKey &&
-        useWorkspaceStore.getState().activePanel === 'tasks'
-      ) {
+      // Alt+Insert в разделе «Задачи и спецификация»: меню создания
+      // (директория / спека / задача). Shift+Insert здесь больше не перехватывается.
+      if (isTasksCreateMenuShortcut(event)) {
+        const workspace = useWorkspaceStore.getState();
         const target = event.target as HTMLElement | null;
-        const editable = Boolean(
-          target?.closest('input, textarea, [contenteditable="true"], .monaco-editor'),
-        );
-        if (!editable) {
+        const activeElement = document.activeElement as HTMLElement | null;
+        const editableSelector =
+          'input, textarea, select, [contenteditable="true"], [contenteditable=""], .monaco-editor, [data-tasks-speed-search="true"]';
+        const blocked =
+          Boolean(target?.closest(editableSelector)) ||
+          Boolean(activeElement?.closest(editableSelector)) ||
+          f1PendingRef.current ||
+          Boolean(
+            document.querySelector(
+              '[aria-modal="true"], [role="dialog"], [role="menu"], [data-tasks-context-menu="true"], [data-session-context-menu="true"], [data-help-menu="true"], [data-f1-menu="true"], [data-tasks-sort-list="true"], [data-tasks-create-menu="true"]',
+            ),
+          );
+        const tasksPanelActive =
+          workspace.activePanel === 'tasks' &&
+          workspace.sidebarVisible &&
+          Boolean(useProjectsStore.getState().activeProjectId) &&
+          Boolean(document.querySelector('[data-tasks-panel="true"]'));
+        if (!blocked && tasksPanelActive) {
           event.preventDefault();
           event.stopPropagation();
           if (event.repeat) return;
-          const hint = useTasksStore.getState().specPathHint;
-          void useTasksStore
-            .getState()
-            .createTask(hint ? { spec: [hint] } : undefined)
-            .catch(() => undefined);
+          window.dispatchEvent(new CustomEvent(TASKS_CREATE_MENU_OPEN_EVENT));
           return;
         }
       }

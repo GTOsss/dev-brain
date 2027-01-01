@@ -55,7 +55,7 @@ export interface ProjectTask {
   externalUrl: string | null;
   /** Отдельная git-ветка (worktree) AI-сессии: выполнение в `ready` или подготовка черновика в `draft`. */
   worktree: boolean;
-  /** В теле файла задачи есть непустое описание (не черновик после Shift+Insert). */
+  /** В теле файла задачи есть непустое описание (не пустой черновик, созданный из UI). */
   hasBody: boolean;
 }
 

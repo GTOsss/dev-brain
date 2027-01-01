@@ -75,8 +75,9 @@ export function TasksMainView() {
           <ClipboardList size={30} className="mx-auto mb-3 text-slate-600" />
           <div className="text-sm font-medium text-slate-300">Задача не выбрана</div>
           <p className="mt-1.5 text-xs leading-relaxed text-slate-500">
-            Выберите задачу в списке слева или создайте новую:{' '}
-            <span className="rounded bg-white/5 px-1 font-mono text-slate-300">Shift+Insert</span>.
+            Выберите задачу в списке слева или создайте новую через меню{' '}
+            <span className="rounded bg-white/5 px-1 font-mono text-slate-300">Alt+Insert</span>{' '}
+            → «Задача».
           </p>
         </div>
       </div>

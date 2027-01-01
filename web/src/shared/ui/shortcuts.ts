@@ -160,6 +160,19 @@ export function isTasksSortShortcut(event: KeyboardEvent): boolean {
   return event.code === 'KeyT';
 }
 
+export const TASKS_CREATE_SHORTCUT = 'Alt+Insert';
+export const TASKS_CREATE_MENU_OPEN_EVENT = 'dev-brain:tasks-open-create-menu';
+
+/**
+ * Alt+Insert в разделе «Задачи и спецификация» — открыть меню создания
+ * (директория / спека / задача). AltGraph и прочие модификаторы игнорируются.
+ */
+export function isTasksCreateMenuShortcut(event: KeyboardEvent): boolean {
+  if (event.getModifierState('AltGraph')) return false;
+  if (!event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return false;
+  return event.code === 'Insert' || event.key === 'Insert';
+}
+
 export type EditorTabDirection = 'prev' | 'next';
 
 /**
