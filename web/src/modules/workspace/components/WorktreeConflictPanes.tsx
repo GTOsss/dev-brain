@@ -3,6 +3,7 @@ import {
   useEffect,
   useImperativeHandle,
   useRef,
+  useState,
   type CSSProperties,
 } from 'react';
 import type * as Monaco from 'monaco-editor';
@@ -14,9 +15,24 @@ import {
   parseConflictBlocks,
   type ParsedConflictBlock,
 } from '@/modules/sessions/conflictMarkers';
+import {
+  buildConflictDiffModel,
+  combineConflictSides,
+  getBlockRangeForSide,
+  prepareConflictDiff,
+  type ConflictBlockLike,
+  type ConflictDiffChunk,
+  type ConflictDiffLine,
+  type ConflictDiffModel,
+  type ConflictDiffSide,
+  type ConflictDiffStatic,
+  type ConflictLineRange,
+} from '../conflictDiff';
+
+export type ConflictBlockAcceptSide = 'ours' | 'theirs' | 'base' | 'both';
 
 export interface WorktreeConflictPanesHandle {
-  acceptBlock: (index: number, side: 'ours' | 'theirs') => void;
+  acceptBlock: (index: number, side: ConflictBlockAcceptSide) => void;
   replaceResult: (text: string) => void;
   getResultValue: () => string;
   getBlocks: () => ParsedConflictBlock[];
@@ -40,6 +56,14 @@ interface WorktreeConflictPanesProps {
   onBlockAccepted?: (signature: string, replacement: string) => void;
   onSaveRequest: () => void;
 }
+
+type PaneSide = 'base' | 'ours' | 'result' | 'theirs';
+
+const UNCHANGED_CONTEXT_LINES = 3;
+const DIFF_DEBOUNCE_MS = 350;
+const MAX_DECORATIONS_PER_PANE = 5000;
+const PANE_SIDES: PaneSide[] = ['base', 'ours', 'result', 'theirs'];
+const DIFF_SIDES: ConflictDiffSide[] = ['base', 'ours', 'theirs', 'result'];
 
 function languageIdFromPath(filePath: string): string {
   const lower = filePath.toLowerCase();
@@ -78,18 +102,87 @@ interface ContentWidgetEntry {
   dom: HTMLElement;
 }
 
+const LINE_CLASS: Record<string, string> = {
+  added: 'wt-diff-line-added',
+  modified: 'wt-diff-line-modified',
+  removed: 'wt-diff-line-removed',
+  conflict: 'wt-diff-line-conflict',
+};
+const GUTTER_CLASS: Record<string, string> = {
+  added: 'wt-diff-gutter-added',
+  modified: 'wt-diff-gutter-modified',
+  removed: 'wt-diff-gutter-removed',
+  conflict: 'wt-diff-gutter-conflict',
+};
+const OVERVIEW_COLOR: Record<string, string> = {
+  added: '#10b981',
+  modified: '#3b82f6',
+  removed: '#ef4444',
+  conflict: '#f59e0b',
+};
+const WORD_CLASS: Record<string, string> = {
+  added: 'wt-word-added',
+  changed: 'wt-word-changed',
+  removed: 'wt-word-removed',
+};
+
 const CONFLICT_STYLES = `
-.monaco-editor .wt-conflict-line {
-  background: rgba(239, 68, 68, 0.16);
+.monaco-editor .wt-diff-line-added { background: rgba(16, 185, 129, 0.14); }
+.monaco-editor .wt-diff-line-modified { background: rgba(59, 130, 246, 0.16); }
+.monaco-editor .wt-diff-line-removed { background: rgba(239, 68, 68, 0.15); }
+.monaco-editor .wt-diff-line-conflict { background: rgba(245, 158, 11, 0.14); }
+.monaco-editor .wt-conflict-active-line { background: rgba(245, 158, 11, 0.30); }
+.monaco-editor .wt-conflict-active-side-line { background: rgba(245, 158, 11, 0.24); }
+.monaco-editor .wt-word-added { background: rgba(16, 185, 129, 0.42); border-radius: 2px; }
+.monaco-editor .wt-word-changed { background: rgba(59, 130, 246, 0.46); border-radius: 2px; }
+.monaco-editor .wt-word-removed { background: rgba(239, 68, 68, 0.40); border-radius: 2px; }
+.monaco-editor .wt-diff-gutter {
+  display: inline-block;
+  width: 4px;
+  height: 100%;
+  margin-left: 2px;
+  border-radius: 2px;
 }
-.monaco-editor .wt-conflict-line-active {
-  background: rgba(245, 158, 11, 0.28);
+.monaco-editor .wt-diff-gutter-added { background: #10b981; }
+.monaco-editor .wt-diff-gutter-modified { background: #3b82f6; }
+.monaco-editor .wt-diff-gutter-removed { background: #ef4444; }
+.monaco-editor .wt-diff-gutter-conflict { background: #f59e0b; }
+.monaco-editor .wt-diff-gutter-active { background: #fbbf24; box-shadow: 0 0 0 1px rgba(251, 191, 36, 0.45); }
+.wt-collapsed-zone {
+  display: flex;
+  align-items: stretch;
+  justify-content: center;
+  height: 100%;
+  box-sizing: border-box;
+  padding: 0 6px;
+  background: #23252a;
+  border-top: 1px solid rgba(100, 116, 139, 0.22);
+  border-bottom: 1px solid rgba(100, 116, 139, 0.22);
 }
-.monaco-editor .wt-conflict-side-line {
-  background: rgba(59, 130, 246, 0.22);
+.wt-collapsed-button {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: 100%;
+  padding: 0 4px;
+  border: 0;
+  background: transparent;
+  color: #94a3b8;
+  font-family: inherit;
+  font-size: 11px;
+  line-height: 1;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
+.wt-collapsed-button:hover { background: rgba(148, 163, 184, 0.12); color: #e2e8f0; }
+.wt-diff-spacer { width: 1px; pointer-events: none; }
 .wt-conflict-widget {
   display: flex;
+  flex-wrap: wrap;
   gap: 4px;
   padding: 1px 4px;
   border-radius: 4px;
@@ -114,6 +207,10 @@ const CONFLICT_STYLES = `
   background: #373a40;
   border-color: rgba(245, 158, 11, 0.85);
 }
+.wt-conflict-widget button[data-conflict-action="accept-left"] { border-color: rgba(59, 130, 246, 0.55); }
+.wt-conflict-widget button[data-conflict-action="accept-right"] { border-color: rgba(16, 185, 129, 0.55); }
+.wt-conflict-widget button[data-conflict-action="accept-base"] { border-color: rgba(148, 163, 184, 0.55); }
+.wt-conflict-widget button[data-conflict-action="accept-both"] { border-color: rgba(168, 85, 247, 0.55); }
 `;
 
 function editorOptions(
@@ -137,6 +234,7 @@ function editorOptions(
     lineNumbersMinChars: 3,
     folding: false,
     glyphMargin: false,
+    stickyScroll: { enabled: false },
     renderLineHighlight: readOnly ? 'none' : 'line',
     scrollbar: { verticalScrollbarSize: 10, horizontalScrollbarSize: 10 },
     guides:
@@ -145,6 +243,13 @@ function editorOptions(
         : { indentation: true, bracketPairs: true },
     bracketPairColorization: { enabled: settings.bracketPairColorization !== false },
   };
+}
+
+function createSpacerDom(): HTMLElement {
+  const dom = document.createElement('div');
+  dom.className = 'wt-diff-spacer';
+  dom.setAttribute('aria-hidden', 'true');
+  return dom;
 }
 
 export const WorktreeConflictPanes = forwardRef<
@@ -164,17 +269,29 @@ export const WorktreeConflictPanes = forwardRef<
   },
   ref,
 ) {
-  const leftContainerRef = useRef<HTMLDivElement | null>(null);
-  const centerContainerRef = useRef<HTMLDivElement | null>(null);
-  const rightContainerRef = useRef<HTMLDivElement | null>(null);
-  const leftEditorRef = useRef<Monaco.editor.IStandaloneCodeEditor | null>(null);
-  const centerEditorRef = useRef<Monaco.editor.IStandaloneCodeEditor | null>(null);
-  const rightEditorRef = useRef<Monaco.editor.IStandaloneCodeEditor | null>(null);
+  const baseContainerRef = useRef<HTMLDivElement | null>(null);
+  const oursContainerRef = useRef<HTMLDivElement | null>(null);
+  const resultContainerRef = useRef<HTMLDivElement | null>(null);
+  const theirsContainerRef = useRef<HTMLDivElement | null>(null);
+  const baseEditorRef = useRef<Monaco.editor.IStandaloneCodeEditor | null>(null);
+  const oursEditorRef = useRef<Monaco.editor.IStandaloneCodeEditor | null>(null);
+  const resultEditorRef = useRef<Monaco.editor.IStandaloneCodeEditor | null>(null);
+  const theirsEditorRef = useRef<Monaco.editor.IStandaloneCodeEditor | null>(null);
   const blocksRef = useRef<ParsedConflictBlock[]>([]);
+  const blocksForDiffRef = useRef<ConflictBlockLike[]>([]);
   const widgetsRef = useRef<ContentWidgetEntry[]>([]);
-  const decorationIdsRef = useRef<string[]>([]);
-  const leftDecorationIdsRef = useRef<string[]>([]);
-  const rightDecorationIdsRef = useRef<string[]>([]);
+  const decorationIdsRef = useRef<Record<PaneSide, string[]>>({
+    base: [],
+    ours: [],
+    result: [],
+    theirs: [],
+  });
+  const zoneIdsRef = useRef<Record<PaneSide, string[]>>({
+    base: [],
+    ours: [],
+    result: [],
+    theirs: [],
+  });
   const activeBlockRef = useRef(activeBlockIndex);
   const activeBlockSideRef = useRef<'center' | 'cursor'>('center');
   const sourceRef = useRef<ConflictChangeSource>('user');
@@ -182,6 +299,25 @@ export const WorktreeConflictPanes = forwardRef<
   const onActiveBlockChangeRef = useRef(onActiveBlockChange);
   const onBlockAcceptedRef = useRef(onBlockAccepted);
   const onSaveRequestRef = useRef<(() => void) | null>(null);
+  const staticDiffRef = useRef<ConflictDiffStatic | null>(null);
+  const diffModelRef = useRef<ConflictDiffModel | null>(null);
+  const expandedChunksRef = useRef<Set<string>>(new Set());
+  const diffTimerRef = useRef<number | null>(null);
+  const layoutRafRef = useRef<number | null>(null);
+  const scrollSuspendRafRef = useRef<number | null>(null);
+  const scrollSyncSuspendedRef = useRef(false);
+  const expectedScrollRef = useRef(
+    new Map<Monaco.editor.IStandaloneCodeEditor, { top: number; left: number }>(),
+  );
+  const fileRef = useRef(file);
+  fileRef.current = file;
+  const sideContentRef = useRef<{
+    base: string;
+    ours: string;
+    theirs: string;
+  } | null>(null);
+  const [showBase, setShowBase] = useState(true);
+
   const settings = useEditorStore((state) => state.settings);
 
   useEffect(() => {
@@ -196,138 +332,300 @@ export const WorktreeConflictPanes = forwardRef<
   useEffect(() => {
     onBlockAcceptedRef.current = onBlockAccepted;
   }, [onBlockAccepted]);
-  useEffect(() => {
-    activeBlockRef.current = activeBlockIndex;
-    updateDecorations(activeBlockIndex);
-    if (activeBlockIndex >= 0) {
-      revealActiveBlock(activeBlockIndex);
+
+  function editorForSide(side: PaneSide): Monaco.editor.IStandaloneCodeEditor | null {
+    switch (side) {
+      case 'base':
+        return baseEditorRef.current;
+      case 'ours':
+        return oursEditorRef.current;
+      case 'result':
+        return resultEditorRef.current;
+      case 'theirs':
+        return theirsEditorRef.current;
     }
-  }, [activeBlockIndex]);
+  }
+
+  function modelValueForSide(side: PaneSide): string {
+    return editorForSide(side)?.getModel()?.getValue() ?? '';
+  }
+
+  function resolveBlockBase(
+    block: ParsedConflictBlock,
+    index: number,
+  ): string | undefined {
+    if (block.base !== undefined) return block.base;
+    const fileBlocks = fileRef.current.blocks ?? [];
+    const byIndex = fileBlocks[index];
+    if (
+      byIndex &&
+      byIndex.ours === block.ours &&
+      byIndex.theirs === block.theirs
+    ) {
+      return byIndex.base;
+    }
+    return fileBlocks.find(
+      (candidate) =>
+        candidate.ours === block.ours && candidate.theirs === block.theirs,
+    )?.base;
+  }
+
+  function buildBlocksForDiff(blocks: ParsedConflictBlock[]): ConflictBlockLike[] {
+    return blocks.map((block) => ({
+      index: block.index,
+      startLine: block.startLine,
+      endLine: block.endLine,
+      ours: block.ours,
+      theirs: block.theirs,
+      // base из разметки diff3, если он есть в самом результате; иначе
+      // модель берёт базовый слайс выровненного чанка (точнее, чем поиск по
+      // повторяющемуся тексту в устаревшем списке blocks с сервера).
+      ...(block.base !== undefined ? { base: block.base } : {}),
+    }));
+  }
+
+  /**
+   * Текст общего предка (base) для конкретного блока. Берётся из диапазона
+   * base в актуальной diff-модели (если модель построена), иначе — из
+   * diff3-разметки/серверного списка блоков.
+   */
+  function baseTextForBlock(block: ParsedConflictBlock, index: number): string | undefined {
+    const diff = diffModelRef.current;
+    const staticDiff = staticDiffRef.current;
+    if (diff && staticDiff) {
+      const range = getBlockRangeForSide(diff, block.index, 'base');
+      if (range) {
+        if (range.endLine <= range.startLine) return '';
+        return staticDiff.baseLines
+          .slice(range.startLine, range.endLine)
+          .join('\n');
+      }
+    }
+    return resolveBlockBase(block, index);
+  }
 
   function clearWidgets(): void {
-    const editor = centerEditorRef.current;
+    const editor = resultEditorRef.current;
+    const entries = widgetsRef.current;
+    widgetsRef.current = [];
     if (!editor) {
-      widgetsRef.current = [];
+      for (const entry of entries) entry.dom.remove();
       return;
     }
-    for (const entry of widgetsRef.current) {
+    for (const entry of entries) {
       try {
         editor.removeContentWidget(entry.widget);
       } catch {
-        // ignore
+        // editor уже мог быть освобождён
       }
       entry.dom.remove();
     }
-    widgetsRef.current = [];
+  }
+
+  function suspendScrollSync(): void {
+    scrollSyncSuspendedRef.current = true;
+    if (scrollSuspendRafRef.current !== null) {
+      cancelAnimationFrame(scrollSuspendRafRef.current);
+    }
+    scrollSuspendRafRef.current = requestAnimationFrame(() => {
+      scrollSuspendRafRef.current = null;
+      scrollSyncSuspendedRef.current = false;
+    });
+  }
+
+  function handleEditorScroll(source: Monaco.editor.IStandaloneCodeEditor): void {
+    if (scrollSyncSuspendedRef.current) return;
+    const top = source.getScrollTop();
+    const left = source.getScrollLeft();
+    const expected = expectedScrollRef.current.get(source);
+    if (
+      expected &&
+      Math.abs(expected.top - top) <= 1 &&
+      Math.abs(expected.left - left) <= 1
+    ) {
+      expectedScrollRef.current.delete(source);
+      return;
+    }
+    expectedScrollRef.current.delete(source);
+    const layout = source.getLayoutInfo();
+    const maxVertical = Math.max(0, source.getScrollHeight() - layout.height);
+    const maxHorizontal = Math.max(0, source.getScrollWidth() - layout.width);
+    const ratioVertical = maxVertical > 0 ? top / maxVertical : 0;
+    const ratioHorizontal = maxHorizontal > 0 ? left / maxHorizontal : 0;
+    for (const side of PANE_SIDES) {
+      const other = editorForSide(side);
+      if (!other || other === source) continue;
+      const otherLayout = other.getLayoutInfo();
+      const otherMaxVertical = Math.max(
+        0,
+        other.getScrollHeight() - otherLayout.height,
+      );
+      const otherMaxHorizontal = Math.max(
+        0,
+        other.getScrollWidth() - otherLayout.width,
+      );
+      const targetTop = ratioVertical * otherMaxVertical;
+      const targetLeft = ratioHorizontal * otherMaxHorizontal;
+      if (
+        Math.abs(other.getScrollTop() - targetTop) > 0.5 ||
+        Math.abs(other.getScrollLeft() - targetLeft) > 0.5
+      ) {
+        expectedScrollRef.current.set(other, {
+          top: targetTop,
+          left: targetLeft,
+        });
+        other.setScrollTop(targetTop);
+        other.setScrollLeft(targetLeft);
+      }
+    }
   }
 
   function updateDecorations(activeIndex: number): void {
-    const center = centerEditorRef.current;
-    const left = leftEditorRef.current;
-    const right = rightEditorRef.current;
-    const blocks = blocksRef.current;
-    if (!center) return;
-    const centerModel = center.getModel();
-    if (centerModel) {
+    const diff = diffModelRef.current;
+    const activeBlock =
+      activeIndex >= 0
+        ? blocksRef.current.find((block) => block.index === activeIndex) ?? null
+        : null;
+
+    for (const side of PANE_SIDES) {
+      const editor = editorForSide(side);
+      if (!editor) continue;
+      const model = editor.getModel();
+      if (!model) continue;
+      const lineCount = model.getLineCount();
+      const clampLine = (value: number) =>
+        Math.max(1, Math.min(value, lineCount));
       const decorations: Monaco.editor.IModelDeltaDecoration[] = [];
-      for (const block of blocks) {
-        const endLine = Math.min(block.endLine, centerModel.getLineCount());
-        const startLine = Math.min(block.startLine, endLine);
+
+      const pushLineDecoration = (
+        lineNumberOneBased: number,
+        status: 'added' | 'modified' | 'removed' | 'conflict',
+      ) => {
+        if (decorations.length >= MAX_DECORATIONS_PER_PANE) return;
+        const line = clampLine(lineNumberOneBased);
+        const position =
+          status === 'added'
+            ? monaco.editor.OverviewRulerLane.Left
+            : status === 'removed'
+              ? monaco.editor.OverviewRulerLane.Right
+              : status === 'modified'
+                ? monaco.editor.OverviewRulerLane.Center
+                : monaco.editor.OverviewRulerLane.Full;
         decorations.push({
-          range: new monaco.Range(startLine, 1, endLine, 1),
+          range: new monaco.Range(line, 1, line, 1),
           options: {
             isWholeLine: true,
-            className:
-              block.index === activeIndex
-                ? 'wt-conflict-line wt-conflict-line-active'
-                : 'wt-conflict-line',
+            className: LINE_CLASS[status],
+            linesDecorationsClassName: `wt-diff-gutter ${GUTTER_CLASS[status]}`,
+            overviewRuler: {
+              color: OVERVIEW_COLOR[status],
+              position,
+            },
           },
         });
+      };
+
+      if (diff) {
+        for (const chunk of diff.chunks) {
+          if (chunk.kind === 'unchanged') continue;
+          const slice = chunk[side];
+          if (!slice.lines.length) continue;
+          const lines: ConflictDiffLine[] = slice.lines;
+          for (const line of lines) {
+            if (line.status === 'unchanged') continue;
+            const status =
+              line.status === 'conflict'
+                ? 'conflict'
+                : line.status === 'added'
+                  ? 'added'
+                  : line.status === 'removed'
+                    ? 'removed'
+                    : 'modified';
+            const lineNumber = line.lineNumber + 1;
+            pushLineDecoration(lineNumber, status);
+            if (line.words && line.words.length > 0) {
+              const clampedLine = clampLine(lineNumber);
+              const maxColumn = model.getLineMaxColumn(clampedLine);
+              for (const segment of line.words) {
+                if (
+                  decorations.length >= MAX_DECORATIONS_PER_PANE ||
+                  segment.end <= segment.start
+                ) {
+                  continue;
+                }
+                const startColumn = Math.max(
+                  1,
+                  Math.min(segment.start + 1, maxColumn),
+                );
+                const endColumn = Math.max(
+                  startColumn,
+                  Math.min(segment.end + 1, maxColumn),
+                );
+                if (endColumn <= startColumn) continue;
+                decorations.push({
+                  range: new monaco.Range(
+                    clampedLine,
+                    startColumn,
+                    clampedLine,
+                    endColumn,
+                  ),
+                  options: {
+                    inlineClassName: WORD_CLASS[segment.kind] ?? 'wt-word-changed',
+                  },
+                });
+              }
+            }
+          }
+        }
       }
-      decorationIdsRef.current = center.deltaDecorations(
-        decorationIdsRef.current,
+
+      if (activeBlock) {
+        let range: ConflictLineRange | null = null;
+        if (side === 'result') {
+          range = {
+            startLine: Math.max(0, activeBlock.startLine - 1),
+            endLine: Math.max(activeBlock.startLine, activeBlock.endLine),
+          };
+        } else if (diff) {
+          const sideRange = getBlockRangeForSide(diff, activeIndex, side);
+          if (sideRange && sideRange.endLine > sideRange.startLine) {
+            range = sideRange;
+          }
+        }
+        if (range) {
+          const startLine = clampLine(range.startLine + 1);
+          const endLine = clampLine(Math.max(range.endLine, range.startLine + 1));
+          decorations.push({
+            range: new monaco.Range(startLine, 1, endLine, 1),
+            options: {
+              isWholeLine: true,
+              className:
+                side === 'result'
+                  ? 'wt-conflict-active-line'
+                  : 'wt-conflict-active-side-line',
+              linesDecorationsClassName:
+                'wt-diff-gutter wt-diff-gutter-active',
+              overviewRuler: {
+                color: '#f59e0b',
+                position: monaco.editor.OverviewRulerLane.Full,
+              },
+              zIndex: 5,
+            },
+          });
+        }
+      }
+
+      decorationIdsRef.current[side] = editor.deltaDecorations(
+        decorationIdsRef.current[side],
         decorations,
       );
-    }
-    const active = activeIndex >= 0 ? blocks.find((block) => block.index === activeIndex) : null;
-    if (left) {
-      const leftModel = left.getModel();
-      if (leftModel) {
-        const decos: Monaco.editor.IModelDeltaDecoration[] = [];
-        if (active?.ours) {
-          const index = leftModel.getValue().indexOf(active.ours);
-          if (index >= 0) {
-            const start = leftModel.getPositionAt(index);
-            const end = leftModel.getPositionAt(index + active.ours.length);
-            decos.push({
-              range: new monaco.Range(start.lineNumber, start.column, end.lineNumber, end.column),
-              options: { isWholeLine: true, className: 'wt-conflict-side-line' },
-            });
-          }
-        }
-        leftDecorationIdsRef.current = left.deltaDecorations(leftDecorationIdsRef.current, decos);
-      }
-    }
-    if (right) {
-      const rightModel = right.getModel();
-      if (rightModel) {
-        const decos: Monaco.editor.IModelDeltaDecoration[] = [];
-        if (active?.theirs) {
-          const index = rightModel.getValue().indexOf(active.theirs);
-          if (index >= 0) {
-            const start = rightModel.getPositionAt(index);
-            const end = rightModel.getPositionAt(index + active.theirs.length);
-            decos.push({
-              range: new monaco.Range(start.lineNumber, start.column, end.lineNumber, end.column),
-              options: { isWholeLine: true, className: 'wt-conflict-side-line' },
-            });
-          }
-        }
-        rightDecorationIdsRef.current = right.deltaDecorations(rightDecorationIdsRef.current, decos);
-      }
-    }
-  }
-
-  function revealActiveBlock(index: number): void {
-    const blocks = blocksRef.current;
-    const active = blocks.find((block) => block.index === index);
-    if (!active) return;
-    const center = centerEditorRef.current;
-    const left = leftEditorRef.current;
-    const right = rightEditorRef.current;
-    if (center) {
-      const model = center.getModel();
-      const line = Math.min(active.startLine, model?.getLineCount() ?? active.startLine);
-      if (activeBlockSideRef.current === 'center') {
-        center.revealLineInCenterIfOutsideViewport(line);
-      }
-    }
-    if (left) {
-      const model = left.getModel();
-      if (model && active.ours) {
-        const offset = model.getValue().indexOf(active.ours);
-        if (offset >= 0) {
-          const pos = model.getPositionAt(offset);
-          left.revealLineInCenterIfOutsideViewport(pos.lineNumber);
-        }
-      }
-    }
-    if (right) {
-      const model = right.getModel();
-      if (model && active.theirs) {
-        const offset = model.getValue().indexOf(active.theirs);
-        if (offset >= 0) {
-          const pos = model.getPositionAt(offset);
-          right.revealLineInCenterIfOutsideViewport(pos.lineNumber);
-        }
-      }
     }
   }
 
   function renderWidgets(): void {
     clearWidgets();
-    const center = centerEditorRef.current;
-    if (!center) return;
+    const editor = resultEditorRef.current;
+    if (!editor) return;
     for (const block of blocksRef.current) {
       const dom = document.createElement('div');
       dom.className = 'wt-conflict-widget';
@@ -336,7 +634,7 @@ export const WorktreeConflictPanes = forwardRef<
       const makeButton = (
         label: string,
         action: string,
-        side: 'ours' | 'theirs',
+        side: ConflictBlockAcceptSide,
         title: string,
       ) => {
         const button = document.createElement('button');
@@ -353,10 +651,36 @@ export const WorktreeConflictPanes = forwardRef<
           event.stopPropagation();
           applyBlockById(block.index, side);
         });
-        return button;
+        dom.appendChild(button);
       };
-      dom.appendChild(makeButton('Принять слева', 'accept-left', 'ours', 'Заменить конфликтный блок вариантом текущей ветки'));
-      dom.appendChild(makeButton('Принять справа', 'accept-right', 'theirs', 'Заменить конфликтный блок вариантом вливаемой ветки'));
+      makeButton(
+        'Принять слева',
+        'accept-left',
+        'ours',
+        'Заменить конфликтный блок вариантом текущей ветки',
+      );
+      makeButton(
+        'Принять справа',
+        'accept-right',
+        'theirs',
+        'Заменить конфликтный блок вариантом вливаемой ветки',
+      );
+      const baseText = baseTextForBlock(block, block.index);
+      const hasBase = typeof baseText === 'string' && baseText.length > 0;
+      makeButton(
+        hasBase ? 'Принять base' : 'Отклонить',
+        'accept-base',
+        'base',
+        hasBase
+          ? 'Заменить конфликтный блок общим предком (base)'
+          : 'Отклонить обе стороны и удалить блок',
+      );
+      makeButton(
+        'Принять оба',
+        'accept-both',
+        'both',
+        'Объединить варианты текущей и вливаемой ветки',
+      );
       const widget: Monaco.editor.IContentWidget = {
         getId: () => `wt-conflict-block-${conflictId}-${file.path}-${block.index}`,
         getDomNode: () => dom,
@@ -368,37 +692,296 @@ export const WorktreeConflictPanes = forwardRef<
           ],
         }),
       };
-      center.addContentWidget(widget);
+      editor.addContentWidget(widget);
       widgetsRef.current.push({ widget, dom });
     }
   }
 
+  function createCollapsedDom(chunkId: string, hiddenCount: number): HTMLElement {
+    const dom = document.createElement('div');
+    dom.className = 'wt-collapsed-zone';
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'wt-collapsed-button';
+    button.dataset.conflictCollapseChunk = chunkId;
+    button.dataset.conflictCollapsedLines = String(hiddenCount);
+    button.textContent = `⋯ ${hiddenCount} неизменённых строк`;
+    button.title = 'Показать неизменённые строки';
+    button.addEventListener('mousedown', (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+    });
+    button.addEventListener('click', (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      expandedChunksRef.current.add(chunkId);
+      scheduleLayoutApply();
+    });
+    dom.appendChild(button);
+    return dom;
+  }
+
+  function applyEditorLayout(
+    side: PaneSide,
+    editor: Monaco.editor.IStandaloneCodeEditor,
+  ): void {
+    const diff = diffModelRef.current;
+    const model = editor.getModel();
+    if (!diff || !model) return;
+    const lineCount = model.getLineCount();
+    const clampAfterLine = (value: number) =>
+      Math.max(0, Math.min(value, lineCount));
+    const hiddenRanges: Monaco.IRange[] = [];
+    const zoneSpecs: Array<{
+      afterLineNumber: number;
+      heightInLines: number;
+      domNode: HTMLElement;
+      suppressMouseDown: boolean;
+    }> = [];
+
+    const isCollapsedUnchanged = (chunk: ConflictDiffChunk): boolean => {
+      if (chunk.kind !== 'unchanged') return false;
+      if (expandedChunksRef.current.has(chunk.id)) return false;
+      const slice = chunk[side];
+      const length = slice.endLine - slice.startLine;
+      return length > UNCHANGED_CONTEXT_LINES * 2 + 1;
+    };
+
+    for (const chunk of diff.chunks) {
+      const slice = chunk[side];
+      const length = slice.endLine - slice.startLine;
+      if (chunk.kind === 'unchanged') {
+        if (isCollapsedUnchanged(chunk)) {
+          const hiddenStart = slice.startLine + UNCHANGED_CONTEXT_LINES;
+          const hiddenEnd = slice.endLine - UNCHANGED_CONTEXT_LINES;
+          const hiddenCount = hiddenEnd - hiddenStart;
+          if (hiddenCount > 0) {
+            hiddenRanges.push(
+              new monaco.Range(hiddenStart + 1, 1, hiddenEnd, 1),
+            );
+            zoneSpecs.push({
+              afterLineNumber: clampAfterLine(hiddenStart),
+              heightInLines: 1,
+              domNode: createCollapsedDom(chunk.id, hiddenCount),
+              suppressMouseDown: false,
+            });
+          }
+        }
+        continue;
+      }
+      const targetHeight = Math.max(
+        ...DIFF_SIDES.map(
+          (diffSide) => chunk[diffSide].endLine - chunk[diffSide].startLine,
+        ),
+      );
+      const spacer = targetHeight - length;
+      if (spacer > 0) {
+        const afterLine = length > 0 ? slice.endLine : slice.startLine;
+        zoneSpecs.push({
+          afterLineNumber: clampAfterLine(afterLine),
+          heightInLines: spacer,
+          domNode: createSpacerDom(),
+          suppressMouseDown: true,
+        });
+      }
+    }
+
+    zoneSpecs.sort((a, b) => a.afterLineNumber - b.afterLineNumber);
+    const editorWithHiddenAreas = editor as Monaco.editor.IStandaloneCodeEditor & {
+      setHiddenAreas?: (ranges: Monaco.IRange[], source?: string) => void;
+    };
+    if (typeof editorWithHiddenAreas.setHiddenAreas === 'function') {
+      editorWithHiddenAreas.setHiddenAreas(hiddenRanges);
+    }
+    const previousZoneIds = zoneIdsRef.current[side];
+    const nextZoneIds: string[] = [];
+    editor.changeViewZones((accessor) => {
+      for (const zoneId of previousZoneIds) {
+        try {
+          accessor.removeZone(zoneId);
+        } catch {
+          // зона могла быть уже удалена
+        }
+      }
+      for (const spec of zoneSpecs) {
+        const zone = {
+          afterLineNumber: spec.afterLineNumber,
+          heightInLines: spec.heightInLines,
+          domNode: spec.domNode,
+          suppressMouseDown: spec.suppressMouseDown,
+        } as Monaco.editor.IViewZone;
+        nextZoneIds.push(accessor.addZone(zone));
+      }
+    });
+    zoneIdsRef.current[side] = nextZoneIds;
+  }
+
+  function applyLayout(): void {
+    const diff = diffModelRef.current;
+    if (!diff) return;
+    suspendScrollSync();
+    const saved: Array<{
+      editor: Monaco.editor.IStandaloneCodeEditor;
+      top: number;
+      left: number;
+    }> = [];
+    for (const side of PANE_SIDES) {
+      const editor = editorForSide(side);
+      if (!editor || !editor.getModel()) continue;
+      saved.push({
+        editor,
+        top: editor.getScrollTop(),
+        left: editor.getScrollLeft(),
+      });
+    }
+    for (const side of PANE_SIDES) {
+      const editor = editorForSide(side);
+      if (!editor || !editor.getModel()) continue;
+      applyEditorLayout(side, editor);
+    }
+    for (const entry of saved) {
+      entry.editor.setScrollTop(entry.top);
+      entry.editor.setScrollLeft(entry.left);
+    }
+  }
+
+  function scheduleLayoutApply(): void {
+    if (layoutRafRef.current !== null) return;
+    layoutRafRef.current = requestAnimationFrame(() => {
+      layoutRafRef.current = null;
+      applyLayout();
+    });
+  }
+
+  function recomputeDiff(options?: { deferLayout?: boolean }): void {
+    const staticDiff = staticDiffRef.current;
+    const model = resultEditorRef.current?.getModel();
+    if (!staticDiff || !model) return;
+    const resultText = model.getValue();
+    if (blocksForDiffRef.current.length === 0) {
+      const live = parseConflictBlocks(resultText);
+      blocksForDiffRef.current = buildBlocksForDiff(live);
+    }
+    const next = buildConflictDiffModel(
+      staticDiff,
+      resultText,
+      blocksForDiffRef.current,
+    );
+    diffModelRef.current = next;
+    updateDecorations(activeBlockRef.current);
+    if (options?.deferLayout) {
+      scheduleLayoutApply();
+    } else {
+      applyLayout();
+    }
+  }
+
+  function scheduleDiffRecompute(): void {
+    if (diffTimerRef.current !== null) {
+      window.clearTimeout(diffTimerRef.current);
+    }
+    diffTimerRef.current = window.setTimeout(() => {
+      diffTimerRef.current = null;
+      recomputeDiff({ deferLayout: true });
+    }, DIFF_DEBOUNCE_MS);
+  }
+
+  function clearDiffTimer(): void {
+    if (diffTimerRef.current !== null) {
+      window.clearTimeout(diffTimerRef.current);
+      diffTimerRef.current = null;
+    }
+  }
+
+  function revealActiveBlock(index: number): void {
+    const blocks = blocksRef.current;
+    const active = blocks.find((block) => block.index === index);
+    if (!active) return;
+    const diff = diffModelRef.current;
+    suspendScrollSync();
+    const reveal = (
+      editor: Monaco.editor.IStandaloneCodeEditor | null,
+      line: number,
+    ) => {
+      if (!editor) return;
+      const model = editor.getModel();
+      if (!model) return;
+      const clamped = Math.max(1, Math.min(line, model.getLineCount()));
+      editor.revealLineInCenterIfOutsideViewport(clamped);
+    };
+    const resultEditor = resultEditorRef.current;
+    if (resultEditor && activeBlockSideRef.current === 'center') {
+      reveal(resultEditor, active.startLine);
+    }
+    if (diff) {
+      for (const side of ['ours', 'theirs', 'base'] as const) {
+        const editor = editorForSide(side);
+        if (!editor) continue;
+        const range = getBlockRangeForSide(diff, active.index, side);
+        const line = range ? range.startLine + 1 : active.startLine;
+        reveal(editor, line);
+      }
+    }
+  }
+
   function handleModelChange(source: ConflictChangeSource): void {
-    const center = centerEditorRef.current;
-    const model = center?.getModel();
-    if (!center || !model) return;
+    const editor = resultEditorRef.current;
+    const model = editor?.getModel();
+    if (!editor || !model) return;
     const value = model.getValue();
     const blocks = parseConflictBlocks(value);
     blocksRef.current = blocks;
+    blocksForDiffRef.current = buildBlocksForDiff(blocks);
     if (blocks.length === 0) {
-      activeBlockRef.current = -1;
+      if (activeBlockRef.current !== -1) {
+        activeBlockRef.current = -1;
+        onActiveBlockChangeRef.current(-1);
+      }
     } else if (!blocks.some((block) => block.index === activeBlockRef.current)) {
-      activeBlockRef.current = 0;
-      onActiveBlockChangeRef.current(0);
+      const previous = activeBlockRef.current;
+      const next =
+        previous < 0
+          ? 0
+          : Math.min(previous, blocks.length - 1);
+      activeBlockRef.current = next;
+      onActiveBlockChangeRef.current(next);
+    }
+    if (source === 'accept-block' || source === 'replace' || source === 'sync') {
+      clearDiffTimer();
+      recomputeDiff({ deferLayout: true });
+    } else {
+      updateDecorations(activeBlockRef.current);
+      scheduleDiffRecompute();
     }
     renderWidgets();
-    updateDecorations(activeBlockRef.current);
     onResultChangeRef.current(value, blocks, source);
   }
 
-  function applyBlockById(index: number, side: 'ours' | 'theirs'): void {
-    const center = centerEditorRef.current;
-    const model = center?.getModel();
-    if (!center || !model) return;
+  function applyBlockById(index: number, side: ConflictBlockAcceptSide): void {
+    const editor = resultEditorRef.current;
+    const model = editor?.getModel();
+    if (!editor || !model) return;
     const blocks = parseConflictBlocks(model.getValue());
+    blocksRef.current = blocks;
     const block = blocks.find((item) => item.index === index) ?? blocks[index];
     if (!block) return;
-    const replacement = side === 'ours' ? block.ours : block.theirs;
+    let replacement = '';
+    if (side === 'ours') {
+      replacement = block.ours;
+    } else if (side === 'theirs') {
+      replacement = block.theirs;
+    } else if (side === 'both') {
+      replacement = combineConflictSides(block.ours, block.theirs);
+    } else {
+      replacement = baseTextForBlock(block, block.index) ?? '';
+    }
+    if (
+      replacement &&
+      block.raw.endsWith('\n') &&
+      !replacement.endsWith('\n')
+    ) {
+      replacement += '\n';
+    }
     onBlockAcceptedRef.current?.(blockSignature(block), replacement);
     const range = new monaco.Range(
       model.getPositionAt(block.start).lineNumber,
@@ -407,50 +990,34 @@ export const WorktreeConflictPanes = forwardRef<
       model.getPositionAt(block.end).column,
     );
     sourceRef.current = 'accept-block';
-    center.pushUndoStop();
-    center.executeEdits('conflict-accept-block', [
+    editor.pushUndoStop();
+    editor.executeEdits('conflict-accept-block', [
       { range, text: replacement, forceMoveMarkers: true },
     ]);
-    center.pushUndoStop();
+    editor.pushUndoStop();
     sourceRef.current = 'user';
-    const nextBlocks = parseConflictBlocks(model.getValue());
-    blocksRef.current = nextBlocks;
-    renderWidgets();
-    const nextIndex =
-      nextBlocks.length === 0
-        ? -1
-        : Math.min(block.index, nextBlocks.length - 1);
-    activeBlockRef.current = nextIndex;
-    onActiveBlockChangeRef.current(nextIndex);
-    updateDecorations(nextIndex);
-    center.focus();
+    editor.focus();
   }
 
   function replaceResultValue(text: string): void {
-    const center = centerEditorRef.current;
-    const model = center?.getModel();
-    if (!center || !model) return;
+    const editor = resultEditorRef.current;
+    const model = editor?.getModel();
+    if (!editor || !model) return;
     if (model.getValue() === text) {
       handleModelChange('replace');
       return;
     }
     sourceRef.current = 'replace';
-    center.pushUndoStop();
-    center.executeEdits('conflict-replace-result', [
+    editor.pushUndoStop();
+    editor.executeEdits('conflict-replace-result', [
       {
         range: model.getFullModelRange(),
         text,
         forceMoveMarkers: true,
       },
     ]);
-    center.pushUndoStop();
+    editor.pushUndoStop();
     sourceRef.current = 'user';
-    const blocks = parseConflictBlocks(model.getValue());
-    blocksRef.current = blocks;
-    activeBlockRef.current = blocks.length > 0 ? 0 : -1;
-    onActiveBlockChangeRef.current(activeBlockRef.current);
-    renderWidgets();
-    updateDecorations(activeBlockRef.current);
   }
 
   useImperativeHandle(
@@ -458,11 +1025,18 @@ export const WorktreeConflictPanes = forwardRef<
     () => ({
       acceptBlock: (index, side) => applyBlockById(index, side),
       replaceResult: (text) => replaceResultValue(text),
-      getResultValue: () => centerEditorRef.current?.getModel()?.getValue() ?? file.result ?? '',
-      getBlocks: () => parseConflictBlocks(centerEditorRef.current?.getModel()?.getValue() ?? ''),
+      getResultValue: () =>
+        resultEditorRef.current?.getModel()?.getValue() ?? file.result ?? '',
+      getBlocks: () =>
+        parseConflictBlocks(
+          resultEditorRef.current?.getModel()?.getValue() ?? '',
+        ),
       revealBlock: (index) => {
-        const blocks = parseConflictBlocks(centerEditorRef.current?.getModel()?.getValue() ?? '');
+        const blocks = parseConflictBlocks(
+          resultEditorRef.current?.getModel()?.getValue() ?? '',
+        );
         blocksRef.current = blocks;
+        blocksForDiffRef.current = buildBlocksForDiff(blocks);
         activeBlockSideRef.current = 'center';
         const target = blocks.find((block) => block.index === index) ?? blocks[0];
         if (!target) return;
@@ -474,48 +1048,97 @@ export const WorktreeConflictPanes = forwardRef<
     [file.result],
   );
 
-  // Создание трёх независимых моделей/редакторов Monaco для файла.
+  // Создание моделей/редакторов Monaco для файла (один раз на файл).
   useEffect(() => {
-    const leftContainer = leftContainerRef.current;
-    const centerContainer = centerContainerRef.current;
-    const rightContainer = rightContainerRef.current;
-    if (!leftContainer || !centerContainer || !rightContainer) return;
+    const baseContainer = baseContainerRef.current;
+    const oursContainer = oursContainerRef.current;
+    const resultContainer = resultContainerRef.current;
+    const theirsContainer = theirsContainerRef.current;
+    if (!baseContainer || !oursContainer || !resultContainer || !theirsContainer) {
+      return;
+    }
     const currentSettings = useEditorStore.getState().settings;
     applyEditorTheme(currentSettings.theme);
     const languageId = languageIdFromPath(file.path);
     const nonce = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
     const uriBase = `inmemory://worktree-conflict/${conflictId}/${encodeURIComponent(file.path)}/${nonce}`;
-    const leftModel = monaco.editor.createModel(file.ours ?? '', languageId, monaco.Uri.parse(`${uriBase}/ours`));
-    const rightModel = monaco.editor.createModel(file.theirs ?? '', languageId, monaco.Uri.parse(`${uriBase}/theirs`));
-    const resultModel = monaco.editor.createModel(file.result ?? '', languageId, monaco.Uri.parse(`${uriBase}/result`));
-    const leftEditor = monaco.editor.create(leftContainer, {
-      ...editorOptions(currentSettings, true, `Текущая ветка (${baseBranch})`),
-      model: leftModel,
+
+    const baseText = file.base ?? '';
+    const oursText = file.ours ?? '';
+    const theirsText = file.theirs ?? '';
+    const resultText = file.result ?? '';
+    sideContentRef.current = {
+      base: baseText,
+      ours: oursText,
+      theirs: theirsText,
+    };
+    staticDiffRef.current = prepareConflictDiff({
+      base: baseText,
+      ours: oursText,
+      theirs: theirsText,
     });
-    const centerEditor = monaco.editor.create(centerContainer, {
+    expandedChunksRef.current = new Set();
+    decorationIdsRef.current = { base: [], ours: [], result: [], theirs: [] };
+    zoneIdsRef.current = { base: [], ours: [], result: [], theirs: [] };
+    expectedScrollRef.current.clear();
+
+    const baseModel = monaco.editor.createModel(
+      baseText,
+      languageId,
+      monaco.Uri.parse(`${uriBase}/base`),
+    );
+    const oursModel = monaco.editor.createModel(
+      oursText,
+      languageId,
+      monaco.Uri.parse(`${uriBase}/ours`),
+    );
+    const resultModel = monaco.editor.createModel(
+      resultText,
+      languageId,
+      monaco.Uri.parse(`${uriBase}/result`),
+    );
+    const theirsModel = monaco.editor.createModel(
+      theirsText,
+      languageId,
+      monaco.Uri.parse(`${uriBase}/theirs`),
+    );
+    const baseEditor = monaco.editor.create(baseContainer, {
+      ...editorOptions(currentSettings, true, 'Общий предок (base)'),
+      model: baseModel,
+    });
+    const oursEditor = monaco.editor.create(oursContainer, {
+      ...editorOptions(currentSettings, true, `Текущая ветка (${baseBranch})`),
+      model: oursModel,
+    });
+    const resultEditor = monaco.editor.create(resultContainer, {
       ...editorOptions(currentSettings, false, 'Результат'),
       model: resultModel,
     });
-    const rightEditor = monaco.editor.create(rightContainer, {
+    const theirsEditor = monaco.editor.create(theirsContainer, {
       ...editorOptions(currentSettings, true, `Вливается (${branch})`),
-      model: rightModel,
+      model: theirsModel,
     });
-    leftEditorRef.current = leftEditor;
-    centerEditorRef.current = centerEditor;
-    rightEditorRef.current = rightEditor;
-    blocksRef.current = parseConflictBlocks(file.result ?? '');
+    baseEditorRef.current = baseEditor;
+    oursEditorRef.current = oursEditor;
+    resultEditorRef.current = resultEditor;
+    theirsEditorRef.current = theirsEditor;
+    blocksRef.current = parseConflictBlocks(resultText);
+    blocksForDiffRef.current = buildBlocksForDiff(blocksRef.current);
     activeBlockRef.current = blocksRef.current.length > 0 ? 0 : -1;
+    activeBlockSideRef.current = 'center';
 
     const changeSubscription = resultModel.onDidChangeContent(() => {
       const source = sourceRef.current;
       sourceRef.current = 'user';
       handleModelChange(source);
     });
-    const cursorSubscription = centerEditor.onDidChangeCursorPosition((event) => {
+    const cursorSubscription = resultEditor.onDidChangeCursorPosition((event) => {
       const blocks = blocksRef.current;
       if (blocks.length === 0) return;
       const line = event.position.lineNumber;
-      const containing = blocks.find((block) => line >= block.startLine && line <= block.endLine);
+      const containing = blocks.find(
+        (block) => line >= block.startLine && line <= block.endLine,
+      );
       const next = containing ? containing.index : -1;
       if (next !== activeBlockRef.current) {
         activeBlockRef.current = next;
@@ -525,65 +1148,118 @@ export const WorktreeConflictPanes = forwardRef<
         activeBlockSideRef.current = 'center';
       }
     });
-    centerEditor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => {
+    const saveCommand = () => {
       onSaveRequestRef.current?.();
-    });
-    leftEditor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => {
-      onSaveRequestRef.current?.();
-    });
-    rightEditor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => {
-      onSaveRequestRef.current?.();
-    });
+    };
+    for (const editor of [baseEditor, oursEditor, resultEditor, theirsEditor]) {
+      editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, saveCommand);
+    }
+    const scrollSubscriptions = [baseEditor, oursEditor, resultEditor, theirsEditor].map(
+      (editor) => editor.onDidScrollChange(() => handleEditorScroll(editor)),
+    );
 
+    // Модель строится раньше виджетов: подписи «Принять base»/«Отклонить»
+    // используют базовый диапазон актуального diff.
+    recomputeDiff({ deferLayout: false });
     renderWidgets();
-    updateDecorations(activeBlockRef.current);
     if (activeBlockRef.current >= 0) {
       revealActiveBlock(activeBlockRef.current);
     }
 
     return () => {
+      clearDiffTimer();
+      if (layoutRafRef.current !== null) {
+        cancelAnimationFrame(layoutRafRef.current);
+        layoutRafRef.current = null;
+      }
+      if (scrollSuspendRafRef.current !== null) {
+        cancelAnimationFrame(scrollSuspendRafRef.current);
+        scrollSuspendRafRef.current = null;
+      }
+      scrollSyncSuspendedRef.current = false;
+      expectedScrollRef.current.clear();
       changeSubscription.dispose();
       cursorSubscription.dispose();
+      for (const subscription of scrollSubscriptions) subscription.dispose();
       clearWidgets();
-      leftEditor.dispose();
-      centerEditor.dispose();
-      rightEditor.dispose();
-      leftModel.dispose();
-      rightModel.dispose();
+      baseEditor.dispose();
+      oursEditor.dispose();
+      resultEditor.dispose();
+      theirsEditor.dispose();
+      baseModel.dispose();
+      oursModel.dispose();
       resultModel.dispose();
-      leftEditorRef.current = null;
-      centerEditorRef.current = null;
-      rightEditorRef.current = null;
-      decorationIdsRef.current = [];
-      leftDecorationIdsRef.current = [];
-      rightDecorationIdsRef.current = [];
+      theirsModel.dispose();
+      baseEditorRef.current = null;
+      oursEditorRef.current = null;
+      resultEditorRef.current = null;
+      theirsEditorRef.current = null;
+      decorationIdsRef.current = { base: [], ours: [], result: [], theirs: [] };
+      zoneIdsRef.current = { base: [], ours: [], result: [], theirs: [] };
       blocksRef.current = [];
+      blocksForDiffRef.current = [];
+      staticDiffRef.current = null;
+      diffModelRef.current = null;
+      sideContentRef.current = null;
+      expandedChunksRef.current.clear();
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [conflictId, file.path]);
 
-  // Обновление настроек редактора (тема, шрифт, размер) без пересоздания моделей.
+  // Активный конфликтный блок: подсветка по реальным диапазонам и скролл всех панелей.
   useEffect(() => {
-    const opts = editorOptions(settings, false, 'Результат');
-    const roOpts = editorOptions(settings, true);
-    if (leftEditorRef.current) {
-      leftEditorRef.current.updateOptions({
-        ...roOpts,
+    activeBlockRef.current = activeBlockIndex;
+    updateDecorations(activeBlockIndex);
+    if (activeBlockIndex >= 0) {
+      revealActiveBlock(activeBlockIndex);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeBlockIndex]);
+
+  // Обновление настроек редактора (тема, шрифт, размер, guides) без пересоздания моделей.
+  useEffect(() => {
+    applyEditorTheme(settings.theme);
+    const roOptions = editorOptions(settings, true);
+    const editOptions = editorOptions(settings, false, 'Результат');
+    if (baseEditorRef.current) {
+      baseEditorRef.current.updateOptions({
+        ...roOptions,
+        ariaLabel: 'Общий предок (base)',
+      });
+    }
+    if (oursEditorRef.current) {
+      oursEditorRef.current.updateOptions({
+        ...roOptions,
         ariaLabel: `Текущая ветка (${baseBranch})`,
       });
     }
-    if (centerEditorRef.current) centerEditorRef.current.updateOptions(opts);
-    if (rightEditorRef.current) {
-      rightEditorRef.current.updateOptions({
-        ...roOpts,
+    if (resultEditorRef.current) {
+      resultEditorRef.current.updateOptions(editOptions);
+    }
+    if (theirsEditorRef.current) {
+      theirsEditorRef.current.updateOptions({
+        ...roOptions,
         ariaLabel: `Вливается (${branch})`,
       });
     }
-    applyEditorTheme(settings.theme);
+    scheduleLayoutApply();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [settings, baseBranch, branch]);
 
-  // Синхронизация результата, пришедшего извне (например, после сохранения/перезагрузки файла).
+  // Переключение видимости панели base не пересоздаёт редакторы и модели.
   useEffect(() => {
-    const editor = centerEditorRef.current;
+    if (!showBase) return;
+    const baseEditor = baseEditorRef.current;
+    if (!baseEditor) return;
+    const raf = requestAnimationFrame(() => {
+      baseEditor.layout();
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [showBase]);
+
+  // Синхронизация результата, пришедшего извне (сохранение/перезагрузка файла).
+  useEffect(() => {
+    const editor = resultEditorRef.current;
     const model = editor?.getModel();
     if (!editor || !model) return;
     const expected = file.result ?? '';
@@ -596,30 +1272,123 @@ export const WorktreeConflictPanes = forwardRef<
     sourceRef.current = source;
   }, [file.result]);
 
+  // Если сервер перечитал base/ours/theirs (например, после обновления деталей) —
+  // обновляем read-only модели и статический diff, не трогая result и undo-историю.
+  useEffect(() => {
+    const current = {
+      base: file.base ?? '',
+      ours: file.ours ?? '',
+      theirs: file.theirs ?? '',
+    };
+    const previous = sideContentRef.current;
+    if (!previous) {
+      sideContentRef.current = current;
+      return;
+    }
+    if (
+      previous.base === current.base &&
+      previous.ours === current.ours &&
+      previous.theirs === current.theirs
+    ) {
+      return;
+    }
+    sideContentRef.current = current;
+    staticDiffRef.current = prepareConflictDiff(current);
+    const syncModel = (
+      editor: Monaco.editor.IStandaloneCodeEditor | null,
+      value: string,
+    ) => {
+      const model = editor?.getModel();
+      if (!model || model.getValue() === value) return;
+      model.setValue(value);
+    };
+    syncModel(baseEditorRef.current, current.base);
+    syncModel(oursEditorRef.current, current.ours);
+    syncModel(theirsEditorRef.current, current.theirs);
+    recomputeDiff({ deferLayout: true });
+  }, [file.base, file.ours, file.theirs]);
+
+  const columnHeaderClass =
+    'flex shrink-0 items-center gap-1.5 border-b border-slate-700/70 bg-[#25272b] px-2 py-1 text-[11px] font-semibold text-slate-300';
+
   return (
-    <div data-worktree-conflict-panes="true" className="flex min-h-0 flex-1">
+    <div data-worktree-conflict-panes="true" className="flex min-h-0 flex-1 flex-col">
       <style>{CONFLICT_STYLES}</style>
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col border-r border-slate-700/70">
-        <div className="flex shrink-0 items-center gap-1.5 border-b border-slate-700/70 bg-[#25272b] px-2 py-1 text-[11px] font-semibold text-slate-300">
-          <span className="truncate" title={`Текущая ветка (${baseBranch})`}>
-            Текущая ветка ({baseBranch})
+      <div
+        data-conflict-panes-toolbar="true"
+        className="flex shrink-0 flex-wrap items-center gap-2 border-b border-slate-700/70 bg-[#1f2124] px-2 py-1 text-[11px] text-slate-400"
+      >
+        <button
+          type="button"
+          data-conflict-toggle-base={showBase ? 'true' : 'false'}
+          onClick={() => setShowBase((value) => !value)}
+          className="rounded border border-slate-700 px-1.5 py-0.5 text-[11px] text-slate-300 hover:bg-white/5 disabled:opacity-40"
+          title="Показать или скрыть панель общего предка (base)"
+        >
+          {showBase ? 'Скрыть общий предок (base)' : 'Показать общий предок (base)'}
+        </button>
+        <span data-conflict-unchanged-context="true">
+          Неизменённые участки схлопнуты · контекст {UNCHANGED_CONTEXT_LINES} строк
+        </span>
+        {file.truncated && (
+          <span
+            data-conflict-truncated="true"
+            className="rounded border border-amber-500/40 bg-amber-950/40 px-1.5 py-0.5 text-amber-200"
+          >
+            Файл показан не полностью (превышен лимит размера) — diff по доступной части
           </span>
-        </div>
-        <div ref={leftContainerRef} className="min-h-0 flex-1" data-conflict-pane="ours" />
+        )}
       </div>
-      <div className="flex min-h-0 min-w-0 flex-[1.15] flex-col border-r border-slate-700/70">
-        <div className="flex shrink-0 items-center gap-1.5 border-b border-slate-700/70 bg-[#25272b] px-2 py-1 text-[11px] font-semibold text-slate-200">
-          <span>Результат</span>
+      <div className="flex min-h-0 flex-1">
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col border-r border-slate-700/70">
+          <div className={columnHeaderClass}>
+            <span className="truncate" title={`Текущая ветка (${baseBranch})`}>
+              Текущая ветка ({baseBranch})
+            </span>
+          </div>
+          <div
+            ref={oursContainerRef}
+            className="min-h-0 flex-1"
+            data-conflict-pane="ours"
+          />
         </div>
-        <div ref={centerContainerRef} className="min-h-0 flex-1" data-conflict-pane="result" />
-      </div>
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-        <div className="flex shrink-0 items-center gap-1.5 border-b border-slate-700/70 bg-[#25272b] px-2 py-1 text-[11px] font-semibold text-slate-300">
-          <span className="truncate" title={`Вливается (${branch})`}>
-            Вливается ({branch})
-          </span>
+        <div
+          className="flex min-h-0 min-w-0 flex-[0.9] flex-col border-r border-slate-700/70"
+          style={showBase ? undefined : ({ display: 'none' } as CSSProperties)}
+        >
+          <div className={columnHeaderClass}>
+            <span className="truncate" title="Общий предок (base)">
+              Общий предок (base)
+            </span>
+          </div>
+          <div
+            ref={baseContainerRef}
+            className="min-h-0 flex-1"
+            data-conflict-pane="base"
+          />
         </div>
-        <div ref={rightContainerRef} className="min-h-0 flex-1" data-conflict-pane="theirs" />
+        <div className="flex min-h-0 min-w-0 flex-[1.15] flex-col border-r border-slate-700/70">
+          <div className="flex shrink-0 items-center gap-1.5 border-b border-slate-700/70 bg-[#25272b] px-2 py-1 text-[11px] font-semibold text-slate-200">
+            <span>Результат</span>
+          </div>
+          <div
+            ref={resultContainerRef}
+            className="min-h-0 flex-1"
+            data-conflict-pane="result"
+          />
+        </div>
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+          <div className={columnHeaderClass}>
+            <span className="truncate" title={`Вливается (${branch})`}>
+              Вливается ({branch})
+            </span>
+          </div>
+          <div
+            ref={theirsContainerRef}
+            className="min-h-0 flex-1"
+            data-conflict-pane="theirs"
+          />
+        </div>
       </div>
     </div>
   );
