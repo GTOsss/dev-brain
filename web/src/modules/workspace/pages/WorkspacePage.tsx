@@ -30,11 +30,13 @@ import { SessionPermissionPanel } from '@/modules/sessions/components/SessionPer
 import { SpecPicker } from '@/modules/sessions/components/SpecPicker';
 import { SpecChip } from '@/modules/sessions/components/SpecChips';
 import { requestSessionContentFocus } from '@/modules/sessions/sessionFocus';
+import { openSessionById } from '@/modules/sessions/openSession';
 import { describeSession } from '@/modules/sessions/sessionPresentation';
 import {
   buildComposerTaskWarnings,
   planAutoDraftWorktree,
   resolveDraftTasks,
+  resolveWorktreeToggle,
   type ComposerTaskWarning,
 } from '@/modules/sessions/composerTaskState';
 import { CommitMainView, GitHistoryMainView } from '@/modules/git';
@@ -42,6 +44,7 @@ import { TasksMainView, useTasksStore } from '@/modules/tasks';
 import { SpecMainView } from '@/modules/spec';
 import { useWorkspaceStore } from '@/modules/workspace/store';
 import { WorktreeConflictResolver } from '@/modules/workspace/components/WorktreeConflictResolver';
+import { WorktreeMergeModal } from '@/modules/workspace/components/WorktreeMergeModal';
 import type { OpencodeContextUsage } from '@/shared/types';
 import {
   getSessionToolbarShortcut,
@@ -145,7 +148,6 @@ export function WorkspacePage() {
     replyPermission,
     enableWorktree,
     cancelWorktree,
-    mergeWorktree,
     setHarnessPreset,
     setSafeMode,
   } = useSessionsStore();
@@ -170,6 +172,7 @@ export function WorkspacePage() {
   const [presetMenuOpen, setPresetMenuOpen] = useState(false);
   const [specInsertRequest, setSpecInsertRequest] =
     useState<ComposerInsertRequest | null>(null);
+  const [mergeModalOpen, setMergeModalOpen] = useState(false);
   const [composerSpecPaths, setComposerSpecPaths] = useState<string[]>([]);
   const [composerTaskPaths, setComposerTaskPaths] = useState<string[]>([]);
   const [composerTaskPathsSessionId, setComposerTaskPathsSessionId] = useState<string | null>(
@@ -375,6 +378,10 @@ export function WorkspacePage() {
     void loadWorktreeConflict(sessionId).catch(() => undefined);
   }, [activeSession?.id, loadWorktreeConflict]);
 
+  useEffect(() => {
+    setMergeModalOpen(false);
+  }, [activeSession?.id]);
+
   // Видимость открытого чата: панель `ai` активна, сайдбар видим, окно/вкладка
   // активны. Видимый чат помечает сессию прочитанной и не становится
   // непрочитанным при новом ответе; скрытый — наоборот.
@@ -472,6 +479,26 @@ export function WorkspacePage() {
         case 'always-open-actions':
           toggleAlwaysOpenActions();
           break;
+        case 'worktree': {
+          if (!activeSession) break;
+          const toggle = resolveWorktreeToggle({
+            worktree: activeSession.worktree ?? null,
+            sessionStarted,
+            busy: Boolean(pending || !connected || worktreeBusy[activeSession.id]),
+            canEnable: true,
+            worktreeDisabled: activeSession.worktreeDisabled === true,
+          });
+          if (toggle.action === 'enable') {
+            void enableWorktree(activeSession.id, {
+              taskId: draftWorktreeTasks[0]?.id ?? null,
+            }).catch(() => undefined);
+          } else if (toggle.action === 'disable') {
+            void cancelWorktree(activeSession.id, { disableAuto: true }).catch(
+              () => undefined,
+            );
+          }
+          break;
+        }
       }
     };
     const handleKeyUp = (event: KeyboardEvent) => {
@@ -488,7 +515,15 @@ export function WorkspacePage() {
     };
   }, [
     chatVisible,
+    activeSession,
     activeSessionSafeMode,
+    sessionStarted,
+    pending,
+    connected,
+    worktreeBusy,
+    draftWorktreeTasks,
+    enableWorktree,
+    cancelWorktree,
     setSafeMode,
     toggleAutoScroll,
     toggleBlockHeightUnlimited,
@@ -766,16 +801,7 @@ export function WorkspacePage() {
                       void loadWorktreeConflict(activeSession.id).catch(() => undefined);
                       return;
                     }
-                    if (
-                      !window.confirm(
-                        `Влить ветку «${worktree.branch}» обратно${
-                          worktree.baseBranch ? ` в ветку «${worktree.baseBranch}»` : ''
-                        } одним squash-коммитом?\n\nНезакоммиченные изменения worktree будут автоматически закоммичены, затем все изменения ветки будут объединены в один squash-коммит в основной ветке, после чего worktree и ветка будут удалены.\n\nНезакоммиченные изменения в основной папке будут сохранены и возвращены поверх нового коммита; если они затрагивают те же файлы, что и ветка, вмерживание будет отклонено.`,
-                      )
-                    ) {
-                      return;
-                    }
-                    void mergeWorktree(activeSession.id).catch(() => undefined);
+                    setMergeModalOpen(true);
                   }}
                   className={className}
                 >
@@ -1032,13 +1058,23 @@ export function WorkspacePage() {
                 data-composer-task-executing-session={
                   warning.executingSessionId ?? undefined
                 }
+                data-composer-task-worktree-done-session={
+                  warning.worktreeDoneSessionId ?? undefined
+                }
                 title={warning.message}
+                onClick={
+                  warning.worktreeDoneSessionId
+                    ? () => openSessionById(warning.worktreeDoneSessionId as string)
+                    : undefined
+                }
                 className={`flex max-w-full items-start gap-1.5 rounded-lg border px-2.5 py-1.5 text-[11px] leading-snug shadow-lg ${
                   warning.kind === 'preparation'
                     ? 'border-amber-500/50 bg-amber-950/85 text-amber-100'
                     : warning.kind === 'in-progress'
                       ? 'border-orange-500/50 bg-orange-950/85 text-orange-100'
-                      : 'border-rose-500/50 bg-rose-950/85 text-rose-100'
+                      : warning.kind === 'worktree-done'
+                        ? 'pointer-events-auto cursor-pointer border-emerald-500/50 bg-violet-950/85 text-emerald-100 transition hover:border-emerald-400 hover:bg-violet-900/90'
+                        : 'border-rose-500/50 bg-rose-950/85 text-rose-100'
                 }`}
               >
                 <AlertTriangle size={13} className="mt-0.5 shrink-0" />
@@ -1121,6 +1157,15 @@ export function WorkspacePage() {
           />
         )}
       </div>
+      )}
+
+      {mergeModalOpen && activeSession && worktree && activeProject && (
+        <WorktreeMergeModal
+          sessionId={activeSession.id}
+          projectId={activeProject.id}
+          worktree={worktree}
+          onClose={() => setMergeModalOpen(false)}
+        />
       )}
     </div>
   );

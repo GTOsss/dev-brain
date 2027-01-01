@@ -83,12 +83,14 @@ export type SessionToolbarShortcut =
   | 'safe-mode'
   | 'auto-scroll'
   | 'unlimited-height'
-  | 'always-open-actions';
+  | 'always-open-actions'
+  | 'worktree';
 
 export const SESSION_SAFE_MODE_SHORTCUT = 'Alt+S';
 export const SESSION_AUTO_SCROLL_SHORTCUT = 'Alt+A';
 export const SESSION_UNLIMITED_HEIGHT_SHORTCUT = 'Alt+H';
 export const SESSION_ALWAYS_OPEN_ACTIONS_SHORTCUT = 'Alt+R';
+export const SESSION_WORKTREE_SHORTCUT = 'Alt+W';
 
 /**
  * Alt-связки панели AI-сессий. Клавиши определяем по физическому коду,
@@ -106,6 +108,8 @@ export function getSessionToolbarShortcut(event: KeyboardEvent): SessionToolbarS
       return 'unlimited-height';
     case 'KeyR':
       return 'always-open-actions';
+    case 'KeyW':
+      return 'worktree';
     default:
       return null;
   }

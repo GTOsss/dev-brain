@@ -8,7 +8,7 @@ import {
   normalizeRefToken,
   removeSpecTokenOccurrences,
 } from '@/shared/specPaths';
-import { SESSION_SAFE_MODE_SHORTCUT } from '@/shared/ui/shortcuts';
+import { SESSION_SAFE_MODE_SHORTCUT, SESSION_WORKTREE_SHORTCUT } from '@/shared/ui/shortcuts';
 import { useWorkspaceStore } from '@/modules/workspace/store';
 import { readSessionDraft, writeSessionDraft } from '../drafts';
 import { resolveWorktreeToggle } from '../composerTaskState';
@@ -309,7 +309,7 @@ export function SessionComposer({
             data-session-worktree-toggle={worktreeState}
             data-session-worktree-action={worktreeToggle.action ?? undefined}
             data-session-worktree-busy={enablingWorktree ? 'true' : undefined}
-            title={worktreeToggle.title}
+            title={`${worktreeToggle.title} Переключить: ${SESSION_WORKTREE_SHORTCUT}`}
             onClick={handleWorktreeToggle}
             disabled={!worktreeToggle.clickable}
             className={`relative mb-0.5 flex h-10 shrink-0 items-center gap-2 rounded-xl border px-2.5 transition disabled:cursor-default disabled:opacity-60 ${
@@ -337,6 +337,14 @@ export function SessionComposer({
               />
             </span>
             <span className="whitespace-nowrap text-[11px] font-medium">Ветка</span>
+            <kbd
+              aria-hidden="true"
+              className={`pointer-events-none absolute bottom-full left-1/2 z-30 mb-1.5 -translate-x-1/2 whitespace-nowrap rounded-md border border-slate-600 bg-[#1e1f22] px-1.5 py-0.5 font-mono text-[10px] font-medium leading-none text-slate-100 shadow-lg transition-opacity duration-100 ${
+                showAltShortcut ? 'opacity-100' : 'opacity-0'
+              }`}
+            >
+              {SESSION_WORKTREE_SHORTCUT}
+            </kbd>
           </button>
           <ContextUsageBadge usage={contextUsage} />
           <button
