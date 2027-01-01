@@ -27,19 +27,25 @@
   основном каталоге вместо создаваемой ветки, см. 8-7); сохраняется сообщение пользователя, создаётся запись
   `session_runs` (`id`, `assistantMessageId`, `opencodeSessionId`, `status`), запускается
   detached-воркер с `cwd = projectPath` (`project.path` или worktree-каталог сессии, см. 8-7),
-  `PWD`/`INIT_CWD = projectPath`, моделью пресета, `safeMode` и `opencodeSessionId`.
+  `PWD`/`INIT_CWD = projectPath`, моделью пресета, `safeMode`, `opencodeSessionId` и
+  необязательным агентом из `OPENCODE_AGENT` (прокидывается в `job.config.opencodeAgent`
+  и далее в переменные воркера).
 - Если у сессии ещё нет `opencodeSessionId`, в промпт подмешивается контекст последних 10
   сообщений (каждое обрезается до 2000 символов).
 - OpenCode запускается как локальный сервер `opencode serve --hostname 127.0.0.1 --port 0` с
   `cwd = projectPath`, `OPENCODE_WORKDIR`/`PWD`/`INIT_CWD = projectPath`, basic-auth паролем из
-  stdout. Конфиг лежит в `<DATA_DIR>/opencode/_system`, временные TMP/cache/state — в `_temp`,
+  stdout. Если задан `OPENCODE_AGENT`, агент передаётся в `POST /api/session` (`agent`) и
+  дополнительно фиксируется в сессии OpenCode через `POST /api/session/:id/agent`. Конфиг
+  лежит в `<DATA_DIR>/opencode/_system`, временные TMP/cache/state — в `_temp`,
   а постоянное хранилище OpenCode (`opencode.db` с сессиями/сообщениями, auth) — в
   `<DATA_DIR>/opencode/_data` (старый `_temp/data` однократно мигрируется в `_data`). Для
   моделей `opencode-go/*` выполняется одноразовый импорт глобальной авторизации.
 - Общие инструкции harness Dev Brain: `prepareEnvironment` пишет
   `<DATA_DIR>/opencode/_system/harness-instructions.md` (`harness-instructions.ts`) и
   подключает его через поле `instructions` сгенерированного `opencode.json`
-  (`OpencodeService.buildOpencodeConfig`). Файл содержит правило про `glob` OpenCode:
+  (`OpencodeService.buildOpencodeConfig`; в секцию `agents` этого конфига сейчас попадает
+  только переопределение скрытого агента `title` из `buildTitleAgentConfig`, собственные
+  primary-агенты не задаются). Файл содержит правило про `glob` OpenCode:
   по умолчанию он пропускает скрытые каталоги (`.spec`, `.task-manager`, `.opencode`),
   поэтому нужно передавать `hidden: true` и каталог в `path` (например,
   `{ "pattern": "**/*.md", "path": ".spec", "hidden": true }`) либо использовать
