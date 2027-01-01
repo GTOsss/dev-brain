@@ -151,17 +151,21 @@
 
 ### Удаление сессии с worktree
 
-- При удалении AI-чата с активным worktree (кнопка-корзина, `Delete` по выбранным/фокусной,
-  удаление из множественного выбора) клиент показывает модальное подтверждение
-  `SessionDeleteConfirmDialog` (`role="dialog"`, `aria-modal="true"`,
-  `data-session-delete-confirm="true"`): вместе с чатом будут удалены его отдельный
-  git-worktree и ветка (`session.worktree.branch`), незамёрженные изменения потеряются без
-  вмерживания, а связанная сессия harness OpenCode будет удалена. При нескольких выбранных
-  сессиях окно одно: показывает количество выбранных чатов и список веток активных worktree,
-  предупреждает, что удалятся все выбранные чаты с их worktree (включая сессии без ветки).
-  Кнопки «Отмена» и «Удалить чат и ветку»; `Esc`/клик по фону — отмена (выбор и список не
-  меняются), фокус ставится на «Отмена» и возвращается после закрытия. Чаты без активного
-  worktree (включая вмерженную/потерянную ветку) удаляются как раньше, без окна.
+- Удаление из списка AI-сессий выполняется только клавишей `Delete` (кнопки-корзины на
+  строке нет) и всегда через модальное подтверждение `SessionDeleteConfirmDialog`
+  (`role="dialog"`, `aria-modal="true"`, `data-session-delete-confirm="true"`): заголовок
+  «Удалить», список заголовков удаляемых чатов, `Ctrl/Cmd+Enter` — подтвердить, `Esc`/клик по
+  фону — отмена, фокус внутрь и возврат в список (`см. 8-1`). Если среди удаляемых чатов есть
+  хотя бы один с активным worktree (`worktreeActive`), в этой же модалке показывается
+  предупреждение, что вместе с чатами будут удалены их отдельный git-worktree и ветка
+  (`session.worktree.branch`), незамёрженные изменения потеряются без вмерживания, а связанные
+  сессии harness OpenCode будут удалены. При нескольких выбранных сессиях окно одно:
+  показывает количество выбранных чатов и список веток активных worktree, предупреждает, что
+  удалятся все выбранные чаты с их worktree (включая сессии без ветки). Кнопки «Отмена» и
+  «Удалить»/«Удалить чат и ветку»/«Удалить чаты и ветки»; во время удаления кнопки
+  заблокированы, повторное подтверждение не создаёт дублирующих запросов. Чаты без активного
+  worktree (включая вмерженную/потерянную ветку) удаляются через ту же модалку, но без
+  предупреждения о worktree.
 - Сервер (`SessionsService.remove` → `enqueueWorktreeOp(id, performRemove)`):
   - удаление сериализуется с идущими операциями worktree сессии (`enableWorktree`/
     `cancelWorktree`); при активном разрешении конфликта или активном merge-job этой сессии
@@ -624,8 +628,8 @@
 | `web/src/modules/tasks/components/TaskCardHeader.tsx` | Чекбокс «Отдельная ветка» (`data-task-worktree`), выбор `type` и поле `scope` (`data-task-type`/`data-task-scope`) |
 | `web/src/modules/tasks/components/SpecTaskTree.tsx` | Бейдж приоритета и иконка `GitBranch` у задачи с `worktree: true` (в компактном варианте — без чекбокса) |
 | `web/src/modules/sessions/sessionPresentation.ts` | `SessionDotKind` с `worktree`, `getSessionWorktreeOrigin`, `describeSession`: `worktree`/`worktreeOrigin`/`worktreeActive`/`worktreeMerged`/`worktreeMissing`, точка `worktree` (фиолетовая/розовая) |
-| `web/src/modules/sessions/components/AiSessionsPanel.tsx` | Строка ветки/статуса в списке (`data-session-worktree`: `active`/`missing`/`merged`, `data-session-worktree-origin`: `task`/`manual`); подтверждение удаления при активном worktree (`requestDeleteSessions`/`pendingDelete`) для корзины, `Delete` и множественного выбора |
-| `web/src/modules/sessions/components/SessionDeleteConfirmDialog.tsx` | Модальное окно подтверждения удаления чата(ов) с активной отдельной веткой: предупреждение о удалении worktree/ветки/сессии harness и потере незамёрженных изменений, список веток, «Отмена»/«Удалить чат и ветку», `Esc`/клик по фону, фокус |
+| `web/src/modules/sessions/components/AiSessionsPanel.tsx` | Строка ветки/статуса в списке (`data-session-worktree`: `active`/`missing`/`merged`, `data-session-worktree-origin`: `task`/`manual`); `Delete` и множественный выбор открывают `SessionDeleteConfirmDialog` (`requestDeleteSessions`/`pendingDelete`/`deleteBusy`), корзины на строке нет |
+| `web/src/modules/sessions/components/SessionDeleteConfirmDialog.tsx` | Модальное подтверждение удаления чата(ов) (заголовок «Удалить», список заголовков); при активном worktree — предупреждение об удалении worktree/ветки/сессии harness и потере незамёрженных изменений, список веток; `Ctrl/Cmd+Enter` — подтвердить, `Esc`/клик по фону — отмена, фокус и `Tab`-ловушка, блокировка кнопок на время удаления |
 | `web/src/modules/sessions/components/SessionPreview.tsx` | Секция «Отдельная ветка (worktree)» в preview (включая «ветка потеряна» и источник включения) |
 | `web/src/modules/sessions/composerTaskState.ts` | Чистые хелперы черновика: `extractComposerTaskIds`/`resolveDraftTasks`/`getDraftWorktreeTasks`, `buildComposerTaskWarnings` (предупреждения до отправки), `planAutoDraftWorktree` (план пред-создания/отмены/сброса отказа), `resolveWorktreeToggle` (состояние/действие/`title` тумблера «Ветка» до и после отправки) |
 | `web/src/modules/sessions/components/SessionComposer.tsx` | Тумблер отдельной ветки «Ветка» (`data-session-worktree-toggle`: `off`/`active`/`merged`/`missing`, `data-session-worktree-action`: `enable`/`disable`, `data-session-worktree-busy`), `kbd`-бейдж `Alt+W` при удержании `Alt` и хоткей в `title`, клик — включение или отключение пред-созданной ветки до отправки; ошибка операции `data-session-worktree-error` |

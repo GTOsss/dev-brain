@@ -17,7 +17,6 @@ import {
   MailOpen,
   Plus,
   Search,
-  Trash2,
   X,
 } from 'lucide-react';
 import { getListPageStep, getPageTargetIndex } from '@/shared/ui/listKeyboard';
@@ -114,6 +113,8 @@ export function AiSessionsPanel() {
     ids: string[];
     clearSelection: boolean;
   } | null>(null);
+  const [deleteBusy, setDeleteBusy] = useState(false);
+  const deleteInFlightRef = useRef(false);
   const listRef = useRef<HTMLDivElement | null>(null);
   const rowRefs = useRef(new Map<string, HTMLDivElement>());
   const speedSearchInputRef = useRef<HTMLInputElement | null>(null);
@@ -180,12 +181,12 @@ export function AiSessionsPanel() {
   }, [contextMenu, sessions]);
 
   useEffect(() => {
-    if (!pendingDelete) return;
+    if (!pendingDelete || deleteBusy) return;
     if (pendingDelete.ids.some((id) => sessions.some((session) => session.id === id))) {
       return;
     }
     setPendingDelete(null);
-  }, [pendingDelete, sessions]);
+  }, [pendingDelete, sessions, deleteBusy]);
 
   useEffect(() => {
     if (!speedSearchOpen) return;
@@ -321,7 +322,7 @@ export function AiSessionsPanel() {
     setSelectionAnchorId(anchor);
   };
 
-  const performDeleteSessions = (
+  const performDeleteSessions = async (
     ids: string[],
     options?: { clearSelection?: boolean },
   ) => {
@@ -342,11 +343,9 @@ export function AiSessionsPanel() {
         return next.size === previous.size ? previous : next;
       });
     }
-    void (async () => {
-      for (const id of existing) {
-        await remove(id);
-      }
-    })();
+    for (const id of existing) {
+      await remove(id);
+    }
   };
 
   const requestDeleteSessions = (
@@ -356,21 +355,41 @@ export function AiSessionsPanel() {
     const unique = new Set(ids);
     const existing = sessions.filter((session) => unique.has(session.id));
     if (existing.length === 0) return;
-    const hasActiveWorktree = existing.some(
-      (session) => describeSession(session).worktreeActive,
-    );
-    if (!hasActiveWorktree) {
-      performDeleteSessions(
-        existing.map((session) => session.id),
-        options,
-      );
-      return;
-    }
-    // Подтверждение показываем до любых изменений выбора и списка.
+    // Удаление из списка всегда идёт через модальное подтверждение до любых изменений
+    // выбора и списка; предупреждение про worktree встроено в ту же модалку.
     setPendingDelete({
       ids: existing.map((session) => session.id),
       clearSelection: options?.clearSelection === true,
     });
+  };
+
+  const confirmPendingDelete = async () => {
+    const pending = pendingDelete;
+    if (!pending || deleteBusy || deleteInFlightRef.current) return;
+    deleteInFlightRef.current = true;
+    setDeleteBusy(true);
+    try {
+      await performDeleteSessions(pending.ids, {
+        clearSelection: pending.clearSelection,
+      });
+    } finally {
+      deleteInFlightRef.current = false;
+      setDeleteBusy(false);
+      setPendingDelete(null);
+    }
+  };
+
+  const resolveContextTaskId = (session: (typeof sessions)[number]): string | null => {
+    const presentation = describeSession(session);
+    const originTaskId =
+      presentation.taskChips
+        .map((chip) => taskIdFromChip(chip))
+        .find((id): id is string => Boolean(id)) ?? null;
+    if (originTaskId) return originTaskId;
+    const executing = findExecutingTaskForSession(tasks, session.id);
+    if (executing) return executing.id;
+    const worktreeDone = findWorktreeDoneTaskForSession(tasks, session.id);
+    return worktreeDone?.id ?? null;
   };
 
   const openContextMenuAt = (x: number, y: number, sessionIds: string[]) => {
@@ -379,7 +398,7 @@ export function AiSessionsPanel() {
     );
     if (ids.length === 0) return;
     const menuWidth = 216;
-    const menuHeight = 92;
+    const menuHeight = 128;
     setContextMenu({
       x: Math.max(4, Math.min(x, window.innerWidth - menuWidth - 4)),
       y: Math.max(4, Math.min(y, window.innerHeight - menuHeight - 4)),
@@ -772,7 +791,7 @@ export function AiSessionsPanel() {
                     data-session-executing-task={executingTask?.id ?? undefined}
                     onClick={(event) => handleRowClick(event, session.id)}
                     onContextMenu={(event) => handleRowContextMenu(event, session.id)}
-                    className={`flex w-full cursor-pointer select-none items-start gap-1.5 px-2 py-1.5 pr-8 text-left text-sm transition ${
+                    className={`flex w-full cursor-pointer select-none items-start gap-1.5 px-2 py-1.5 text-left text-sm transition ${
                       isCursor
                         ? listFocused || speedSearch
                           ? 'bg-[#2e436e] text-white'
@@ -830,30 +849,23 @@ export function AiSessionsPanel() {
                           chips={presentation.chips}
                           executingTaskId={executingTaskId}
                           executingTaskTitle={executingTask?.title}
-                          onExecutingTaskClick={openTaskById}
                         />
                         {executingTask && !executingTaskInChips && (
-                          <button
-                            type="button"
+                          <span
                             data-session-executing-task={executingTask.id}
                             title={`Выполняет задачу «${
                               executingTask.title || executingTask.id
-                            }» (${executingTask.id}). Открыть карточку задачи.`}
-                            onClick={(event) => {
-                              event.stopPropagation();
-                              openTaskById(executingTask.id);
-                            }}
-                            className="inline-flex min-w-0 items-center gap-1 self-start rounded border border-sky-500/50 bg-sky-950/40 px-1 py-0.5 text-left text-[10px] leading-tight text-sky-200 transition hover:bg-sky-500/25 hover:text-white"
+                            }» (${executingTask.id}).`}
+                            className="inline-flex min-w-0 items-center gap-1 self-start rounded border border-sky-500/50 bg-sky-950/40 px-1 py-0.5 text-[10px] leading-tight text-sky-200"
                           >
                             <ListTodo size={10} className="shrink-0" />
                             <span className="truncate">
                               Выполняет: {executingTask.title || executingTask.id}
                             </span>
-                          </button>
+                          </span>
                         )}
                         {worktreeDoneTask && !worktreeDoneTaskInChips && (
-                          <button
-                            type="button"
+                          <span
                             data-session-worktree-done-task={worktreeDoneTask.id}
                             data-task-worktree-done="true"
                             data-task-worktree-done-session={session.id}
@@ -863,19 +875,15 @@ export function AiSessionsPanel() {
                                 : ''
                             }: задача «${
                               worktreeDoneTask.title || worktreeDoneTask.id
-                            }» (${worktreeDoneTask.id}) отмечена done в worktree. Ветка ещё не вмержена. Открыть карточку задачи.`}
-                            onClick={(event) => {
-                              event.stopPropagation();
-                              openTaskById(worktreeDoneTask.id);
-                            }}
-                            className="inline-flex min-w-0 items-center gap-1 self-start rounded border border-emerald-500/50 bg-violet-950/40 px-1 py-0.5 text-left text-[10px] leading-tight text-emerald-200 transition hover:bg-emerald-500/25 hover:text-white"
+                            }» (${worktreeDoneTask.id}) отмечена done в worktree. Ветка ещё не вмержена.`}
+                            className="inline-flex min-w-0 items-center gap-1 self-start rounded border border-emerald-500/50 bg-violet-950/40 px-1 py-0.5 text-[10px] leading-tight text-emerald-200"
                           >
                             <GitBranch size={10} className="shrink-0 text-violet-300" />
                             <Check size={9} className="shrink-0 text-emerald-300" />
                             <span className="truncate">
                               Готово в ветке: {worktreeDoneTask.title || worktreeDoneTask.id}
                             </span>
-                          </button>
+                          </span>
                         )}
                         {presentation.preparation && (
                           <span
@@ -981,17 +989,6 @@ export function AiSessionsPanel() {
                       </span>
                     </div>
                   </div>
-                  <button
-                    type="button"
-                    title="Удалить сессию"
-                    onClick={(event) => {
-                      event.stopPropagation();
-                      requestDeleteSessions([session.id]);
-                    }}
-                    className="absolute right-1.5 top-1/2 -translate-y-1/2 rounded p-1 text-slate-500 opacity-0 transition hover:bg-white/10 hover:text-red-400 focus:opacity-100 group-hover:opacity-100"
-                  >
-                    <Trash2 size={13} />
-                  </button>
                 </li>
               );
             })}
@@ -1046,6 +1043,11 @@ export function AiSessionsPanel() {
         if (targets.length === 0) return null;
         const hasUnread = targets.some((session) => session.unread === true);
         const hasRead = targets.some((session) => session.unread !== true);
+        const singleTarget = targets.length === 1 ? targets[0] : null;
+        const contextTaskId = singleTarget ? resolveContextTaskId(singleTarget) : null;
+        const contextTask = contextTaskId
+          ? tasks.find((task) => task.id === contextTaskId) ?? null
+          : null;
         return (
           <div
             data-session-context-menu="true"
@@ -1056,6 +1058,26 @@ export function AiSessionsPanel() {
             onMouseDown={(event) => event.stopPropagation()}
             onContextMenu={(event) => event.preventDefault()}
           >
+            {contextTaskId && singleTarget && (
+              <button
+                type="button"
+                role="menuitem"
+                data-session-context-action="open-task"
+                title={
+                  contextTask
+                    ? `Открыть задачу «${contextTask.title || contextTask.id}» (${contextTaskId})`
+                    : `Открыть задачу ${contextTaskId}`
+                }
+                onClick={() => {
+                  setContextMenu(null);
+                  openTaskById(contextTaskId);
+                }}
+                className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-xs text-slate-200 transition hover:bg-white/10"
+              >
+                <ListTodo size={12} />
+                Открыть задачу
+              </button>
+            )}
             {hasRead && (
               <button
                 type="button"
@@ -1101,14 +1123,12 @@ export function AiSessionsPanel() {
           return (
             <SessionDeleteConfirmDialog
               targets={pendingTargets}
-              onCancel={() => setPendingDelete(null)}
-              onConfirm={() => {
-                const pending = pendingDelete;
+              busy={deleteBusy}
+              onCancel={() => {
+                if (deleteBusy) return;
                 setPendingDelete(null);
-                performDeleteSessions(pending.ids, {
-                  clearSelection: pending.clearSelection,
-                });
               }}
+              onConfirm={() => void confirmPendingDelete()}
             />
           );
         })()}

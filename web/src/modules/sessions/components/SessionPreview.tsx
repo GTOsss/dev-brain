@@ -261,7 +261,7 @@ export function SessionPreview({ session, presentation, anchorRect }: SessionPre
                 return (
                   <li key={chip.token} className="flex min-w-0 flex-col gap-0.5">
                     <div className="flex min-w-0 flex-wrap items-center gap-1">
-                      <SpecChip chip={chip} />
+                      <SpecChip chip={chip} interactive={false} />
                     </div>
                     <div className="break-words text-[11px] leading-snug text-slate-400">
                       {task ? (
@@ -306,7 +306,7 @@ export function SessionPreview({ session, presentation, anchorRect }: SessionPre
             </div>
             <div className="flex min-w-0 flex-wrap items-center gap-1">
               {presentation.specChips.map((chip) => (
-                <SpecChip key={chip.token} chip={chip} />
+                <SpecChip key={chip.token} chip={chip} interactive={false} />
               ))}
             </div>
           </section>

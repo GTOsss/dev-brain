@@ -7,6 +7,8 @@ import { openSessionById } from '@/modules/sessions/openSession';
 interface SpecChipProps {
   chip: SpecPathChip;
   onRemove?: () => void;
+  /** Кликабельность признака «готово в ветке» (в строке списка сессий и preview чип неинтерактивен). */
+  interactive?: boolean;
 }
 
 /**
@@ -14,7 +16,7 @@ interface SpecChipProps {
  * (`раздел / файл`), для каталога — только его имя, для задачи — её заголовок
  * и признак «В работе», если задачу прямо сейчас выполняет AI-сессия.
  */
-export function SpecChip({ chip, onRemove }: SpecChipProps) {
+export function SpecChip({ chip, onRemove, interactive = true }: SpecChipProps) {
   const task = useTasksStore((state) => {
     if (chip.kind !== 'task') return null;
     const taskId = taskIdFromChip(chip);
@@ -39,7 +41,7 @@ export function SpecChip({ chip, onRemove }: SpecChipProps) {
   const worktreeDoneSessionTitle = worktreeDone
     ? worktreeDone.sessionTitle || worktreeDone.sessionId
     : '';
-  const clickableWorktreeDone = Boolean(worktreeDone && !onRemove);
+  const clickableWorktreeDone = Boolean(worktreeDone && !onRemove && interactive);
   return (
     <span
       className={`spec-chip${chip.kind === 'task' ? ' spec-chip-task' : ''}${
@@ -56,7 +58,9 @@ export function SpecChip({ chip, onRemove }: SpecChipProps) {
                   : ''
               }`
             : worktreeDone
-              ? `${chip.relativePath} — готово в отдельной ветке ${worktreeDone.branch}: выполнила AI-сессия «${worktreeDoneSessionTitle}» (${worktreeDone.sessionId}). Ветка ещё не вмержена. Открыть сессию.`
+              ? `${chip.relativePath} — готово в отдельной ветке ${worktreeDone.branch}: выполнила AI-сессия «${worktreeDoneSessionTitle}» (${worktreeDone.sessionId}). Ветка ещё не вмержена.${
+                  clickableWorktreeDone ? ' Открыть сессию.' : ''
+                }`
               : chip.relativePath
           : chip.relativePath
       }
