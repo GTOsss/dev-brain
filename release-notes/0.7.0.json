@@ -1,0 +1,124 @@
+{
+  "version": "0.7.0",
+  "date": "2027-01-01",
+  "tag": "v0.7.0",
+  "repositoryUrl": "https://github.com/GTOsss/dev-brain",
+  "previousVersion": "0.6.0",
+  "range": {
+    "from": "9df9ce4b8cb6f1e29718c27e8caa7db1d3d73e28",
+    "to": "2f25cb01244312aac0da1502271e7ad9d4ce2519"
+  },
+  "commits": [
+    {
+      "hash": "4303df5aa0af39078f90917bfd543590f5ca7111",
+      "shortHash": "4303df5",
+      "subject": "fix(opencode): определить права агента dev-brain-ro",
+      "body": "",
+      "author": "Timofey Goncharov",
+      "date": "2027-01-01T21:06:15+03:00",
+      "paths": [
+        "data/opencode/_system/opencode.json"
+      ],
+      "type": "fix",
+      "scope": "opencode",
+      "breaking": false,
+      "technical": true
+    },
+    {
+      "hash": "47cf710f793f8f715a2022f95c169db70393b443",
+      "shortHash": "47cf710",
+      "subject": "fix(ui): исправить типы RefObject и идентификатора вложения",
+      "body": "",
+      "author": "Timofey Goncharov",
+      "date": "2027-01-01T21:06:15+03:00",
+      "paths": [
+        "web/src/modules/sessions/components/ComposerAttachments.tsx",
+        "web/src/modules/tasks/components/TasksCreateDialog.tsx",
+        "web/src/modules/tasks/components/TasksCreateMenu.tsx",
+        "web/src/modules/tasks/components/TasksPanel.tsx"
+      ],
+      "type": "fix",
+      "scope": "ui",
+      "breaking": false,
+      "technical": false
+    },
+    {
+      "hash": "d029bce2815dba8e93402a4c7a295c85e00160dc",
+      "shortHash": "d029bce",
+      "subject": "docs(task): добавить задачу на рефакторинг спеки",
+      "body": "",
+      "author": "Timofey Goncharov",
+      "date": "2027-01-01T21:06:15+03:00",
+      "paths": [
+        ".task-manager/t-20270101-180436.md"
+      ],
+      "type": "docs",
+      "scope": "task",
+      "breaking": false,
+      "technical": true
+    },
+    {
+      "hash": "8f8414ac76dfad74e1680660b9038462592e6f79",
+      "shortHash": "8f8414a",
+      "subject": "chore(release): подготовить релиз 0.6.0",
+      "body": "",
+      "author": "Timofey Goncharov",
+      "date": "2027-01-01T21:06:15+03:00",
+      "paths": [
+        "CHANGELOG.md",
+        "package.json",
+        "release-notes/0.6.0.json",
+        "release-notes/0.6.0.md"
+      ],
+      "type": "chore",
+      "scope": "release",
+      "breaking": false,
+      "technical": true
+    },
+    {
+      "hash": "1a8a26d25aae3c86954bc60ab1bc36fc642df6de",
+      "shortHash": "1a8a26d",
+      "subject": "feat(worktree): пакетный мерж worktree-сессий одной командой и синхронизация статусов [t-20270101-172642]",
+      "body": "",
+      "author": "Timofey Goncharov",
+      "date": "2027-01-01T21:27:31+03:00",
+      "paths": [
+        ".opencode/skills/merge/SKILL.md",
+        "\".spec/10-\\320\\267\\320\\260\\320\\264\\320\\260\\321\\207\\320\\270-\\320\\270-\\321\\201\\320\\277\\320\\265\\321\\206\\320\\270\\321\\204\\320\\270\\320\\272\\320\\260\\321\\206\\320\\270\\321\\217/10-1-\\321\\202\\320\\260\\321\\201\\320\\272-\\320\\274\\320\\265\\320\\275\\320\\265\\320\\264\\320\\266\\320\\265\\321\\200.md\"",
+        "\".spec/8-ai-\\321\\201\\320\\265\\321\\201\\321\\201\\320\\270\\320\\270/8-1-\\321\\201\\320\\277\\320\\270\\321\\201\\320\\276\\320\\272-ai-\\321\\201\\320\\265\\321\\201\\321\\201\\320\\270\\320\\271.md\"",
+        "\".spec/8-ai-\\321\\201\\320\\265\\321\\201\\321\\201\\320\\270\\320\\270/8-7-\\320\\274\\320\\275\\320\\276\\320\\263\\320\\276\\320\\267\\320\\260\\320\\264\\320\\260\\321\\207\\320\\275\\320\\276\\321\\201\\321\\202\\321\\214-worktree.md\"",
+        ".task-manager/t-20270101-172642.md",
+        "AGENTS.md",
+        "server/package.json",
+        "server/src/sessions/sessions.controller.ts",
+        "server/src/sessions/sessions.gateway.ts",
+        "server/src/sessions/sessions.service.ts",
+        "server/src/worktrees/dev-brain-cli.ts",
+        "server/src/worktrees/dto/merge-all-worktrees.dto.ts",
+        "server/src/worktrees/worktree-merge-jobs.service.ts",
+        "server/src/worktrees/worktree.types.ts",
+        "server/src/worktrees/worktrees.controller.ts",
+        "server/test/worktree-merge-batch.test.ts"
+      ],
+      "type": "feat",
+      "scope": "worktree",
+      "breaking": false,
+      "technical": false
+    },
+    {
+      "hash": "2f25cb01244312aac0da1502271e7ad9d4ce2519",
+      "shortHash": "2f25cb0",
+      "subject": "fix(worktree): исправить типы при пакетном мерже",
+      "body": "",
+      "author": "Timofey Goncharov",
+      "date": "2027-01-01T21:29:25+03:00",
+      "paths": [
+        "server/src/sessions/sessions.service.ts"
+      ],
+      "type": "fix",
+      "scope": "worktree",
+      "breaking": false,
+      "technical": false
+    }
+  ]
+}

@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.7.0] - 2027-01-01
+
+- [`4303df5`](https://github.com/GTOsss/dev-brain/commit/4303df5aa0af39078f90917bfd543590f5ca7111) — fix(opencode): определить права агента dev-brain-ro
+- [`47cf710`](https://github.com/GTOsss/dev-brain/commit/47cf710f793f8f715a2022f95c169db70393b443) — fix(ui): исправить типы RefObject и идентификатора вложения
+- [`d029bce`](https://github.com/GTOsss/dev-brain/commit/d029bce2815dba8e93402a4c7a295c85e00160dc) — docs(task): добавить задачу на рефакторинг спеки
+- [`8f8414a`](https://github.com/GTOsss/dev-brain/commit/8f8414ac76dfad74e1680660b9038462592e6f79) — chore(release): подготовить релиз 0.6.0
+- [`1a8a26d`](https://github.com/GTOsss/dev-brain/commit/1a8a26d25aae3c86954bc60ab1bc36fc642df6de) — feat(worktree): пакетный мерж worktree-сессий одной командой и синхронизация статусов [t-20270101-172642]
+- [`2f25cb0`](https://github.com/GTOsss/dev-brain/commit/2f25cb01244312aac0da1502271e7ad9d4ce2519) — fix(worktree): исправить типы при пакетном мерже
+
 ## [0.6.0] - 2027-01-01
 
 - [`df82a4a`](https://github.com/GTOsss/dev-brain/commit/df82a4ad4194466912588f764ffdb8c987f07ea8) — chore(release): подготовить релиз 0.5.0
