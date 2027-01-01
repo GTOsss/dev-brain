@@ -12,6 +12,7 @@ import { useEditorStore, type EditorConflict, type EditorTab } from '../store';
 import { useProblemsStore } from '../problems/store';
 import { useLanguageRegistryStore } from '../languages/languageRegistryStore';
 import { removeFileDraft, readFileDraft, writeFileDraft } from './draftStore';
+import { requestCloseUnsavedConfirm } from './closeUnsavedConfirmStore';
 
 interface OpenFileOptions {
   activate?: boolean;
@@ -479,10 +480,7 @@ class DocumentService {
     }
 
     if (editorModelService.isDirty(uri)) {
-      const confirmed =
-        typeof window !== 'undefined'
-          ? window.confirm(`Файл «${tab.name}» изменён. Закрыть без сохранения?`)
-          : true;
+      const confirmed = await requestCloseUnsavedConfirm(tab.name);
       if (!confirmed) {
         if (meta) this.scheduleAutoSave(uri);
         return;

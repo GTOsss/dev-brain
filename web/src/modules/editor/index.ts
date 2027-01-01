@@ -1,4 +1,5 @@
 export { EditorArea } from './components/EditorArea';
+export { CloseUnsavedConfirmDialog } from './components/CloseUnsavedConfirmDialog';
 export { EditorWorkspaceBridge } from './components/EditorWorkspaceBridge';
 export { LanguageSettingsDialog } from './components/LanguageSettingsDialog';
 export { useLanguageSettingsDialogStore } from './languages/languageSettingsStore';

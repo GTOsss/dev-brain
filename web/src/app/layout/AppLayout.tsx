@@ -40,6 +40,7 @@ import { RunNotificationToastHost } from '@/modules/notifications';
 import { HelpMenu } from './HelpMenu';
 import { PANEL_WIDTH_STEP, useWorkspaceStore } from '@/modules/workspace';
 import {
+  CloseUnsavedConfirmDialog,
   EditorWorkspaceBridge,
   LanguageSettingsDialog,
   useEditorStore,
@@ -866,6 +867,7 @@ export function AppLayout() {
   return (
     <div className="flex h-full overflow-hidden bg-[#1e1f22] text-slate-200">
       <EditorWorkspaceBridge />
+      <CloseUnsavedConfirmDialog />
       <LanguageSettingsDialog />
       <SystemFilesDialog />
       <RuntimeConfirmDialog />
