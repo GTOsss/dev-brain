@@ -200,9 +200,82 @@ function buildTaskInProgressMessage(task: ProjectTask): string {
   );
 }
 
-/** Предупреждение harness/пользователю: задача не в статусе ready, идёт подготовка. */
+/** Короткое предупреждение: первая строка сообщения в чате и фраза для промпта. */
 const TASK_PREPARATION_WARNING =
   'Задача не готова к выполнению, будет осуществляться подготовительная работа.';
+
+interface PreparationLocationContext {
+  /** Пользователь явно отключил отдельную ветку тумблером до отправки. */
+  worktreeDisabled: boolean;
+  /** Сессия работает (или будет работать) в отдельной ветке/worktree. */
+  worktreeActive: boolean;
+}
+
+/** Где идёт подготовительная работа по задаче: в отдельной ветке/worktree или в основной папке. */
+function describePreparationLocation(
+  task: ProjectTask,
+  context: PreparationLocationContext,
+): string {
+  if (task.worktree) {
+    if (context.worktreeDisabled && !context.worktreeActive) {
+      return 'в основной папке проекта (отдельная ветка отключена пользователем)';
+    }
+    return 'в отдельной ветке/worktree (у задачи флаг `worktree: true`)';
+  }
+  return context.worktreeActive
+    ? 'в отдельной ветке/worktree сессии (создана по другой задаче)'
+    : 'в основной папке проекта';
+}
+
+/**
+ * Развёрнутое предупреждение в чат о подготовительной работе: первая строка —
+ * общая фраза TASK_PREPARATION_WARNING, ниже — подробности по каждой
+ * не-готовой задаче (статус, причина, что делает агент, где идёт работа).
+ */
+function buildTaskPreparationMessage(
+  tasks: ProjectTask[],
+  location: PreparationLocationContext,
+): string {
+  const lines: string[] = [TASK_PREPARATION_WARNING, ''];
+  const hasDraft = tasks.some((task) => task.status !== 'done');
+  const hasDone = tasks.some((task) => task.status === 'done');
+
+  for (const task of tasks) {
+    const label = TASK_STATUS_LABELS[task.status];
+    lines.push(`**«${task.title || task.id}»** (${task.id})`);
+    lines.push(`- Файл: \`${task.path}\``);
+    if (task.status === 'done') {
+      lines.push(`- Статус: «${label}» (\`${task.status}\`) — задача уже выполнена.`);
+      lines.push(
+        '- Почему подготовка: выполненная задача заново не выполняется — агент поможет изучить/перепроверить результат по спецификации и файлу задачи или ответить на вопрос по задаче.',
+      );
+    } else {
+      lines.push(
+        `- Статус: «${label}» (\`${task.status}\`) — ещё не «Готово к работе» (\`ready\`).`,
+      );
+      lines.push(
+        '- Почему подготовка: черновик нужно причесать — сверить со спецификацией, привести в порядок метаданные и тело задачи и перевести её в `ready`.',
+      );
+    }
+    lines.push(`- Где работа: ${describePreparationLocation(task, location)}.`);
+    lines.push('');
+  }
+
+  if (hasDraft && hasDone) {
+    lines.push(
+      'Агент актуализирует файлы задач и при необходимости спецификацию, но не меняет код проекта и не выполняет задачи: черновик готовится к работе и переводится в `ready` (реализация — отдельной сессией), выполненная задача заново не выполняется.',
+    );
+  } else if (hasDraft) {
+    lines.push(
+      'Агент актуализирует файл задачи и при необходимости спецификацию, но не меняет код проекта и не выполняет задачу. Реализация — отдельной сессией после перевода задачи в `ready`.',
+    );
+  } else {
+    lines.push(
+      'Агент не меняет код проекта и не выполняет задачу заново; при необходимости актуализирует файл задачи и спецификацию.',
+    );
+  }
+  return lines.join('\n');
+}
 
 /**
  * Дополнительная инструкция для сессии в статусе «Подготовка к работе»
@@ -992,10 +1065,23 @@ export class SessionsGateway implements OnGatewayConnection, OnGatewayDisconnect
                 preparation: true,
               });
               try {
+                const usesWorktree =
+                  Boolean(activeWorktree) ||
+                  (!session.worktreeDisabled &&
+                    referencedTasks.some(
+                      (task) =>
+                        task.worktree &&
+                        (task.status === 'draft' ||
+                          task.status === 'ready' ||
+                          task.status === 'done'),
+                    ));
                 const warning = await this.sessions.addMessage(
                   sessionId,
                   MessageRole.ASSISTANT,
-                  TASK_PREPARATION_WARNING,
+                  buildTaskPreparationMessage(notReady, {
+                    worktreeDisabled: session.worktreeDisabled === true,
+                    worktreeActive: usesWorktree,
+                  }),
                 );
                 this.server.to(room).emit('message:created', warning);
               } catch (error) {
