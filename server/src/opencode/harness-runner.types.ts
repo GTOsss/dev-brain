@@ -1,4 +1,9 @@
-import type { OpencodeEvent, OpencodeFormAnswer, OpencodeResult } from './opencode.types';
+import type {
+  OpencodeEvent,
+  OpencodeFormAnswer,
+  OpencodePromptFile,
+  OpencodeResult,
+} from './opencode.types';
 
 /**
  * Конфигурация OpenCode, которая передаётся detached-процессу запуска,
@@ -24,6 +29,8 @@ export interface HarnessJob {
   model: string | null;
   /** Безопасный режим: действия harness выполняются только после апрува пользователя. */
   safeMode?: boolean;
+  /** Вложения сообщения (абсолютные file:-URL + имена) для OpenCode `files`. */
+  files?: OpencodePromptFile[];
   /** Режим только чтения (RO): harness не может менять файлы и запускать команды. */
   roMode?: boolean;
   config: HarnessRunConfig;

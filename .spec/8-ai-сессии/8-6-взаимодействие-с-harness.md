@@ -22,12 +22,21 @@
 
 ### Запуск harness и потоковый ответ
 
-- `session:send { sessionId, content }`: перед чтением сессии дожидается идущей операции с
+- `session:send { sessionId, content, attachments? }`: `attachments` — массив id вложений
+  (UUID), загруженных через `POST /api/sessions/:id/attachments`; сообщение может быть только
+  с вложениями (пустой `content`). Перед чтением сессии дожидается идущей операции с
   worktree (`waitForWorktreeCreation` — пред-создание/отмена, чтобы не запустить прогон в
-  основном каталоге вместо создаваемой ветки, см. 8-7); сохраняется сообщение пользователя, создаётся запись
+  основном каталоге вместо создаваемой ветки, см. 8-7); затем сервер проверяет владельца
+  сессии и каждое вложение (`SessionAttachmentsService.resolveForSend`: вложение принадлежит
+  этой сессии, метаданные и файл существуют, размер в лимите; при ошибке — `session:error` без
+  сохранения сообщения и запуска). Сохраняется сообщение пользователя с
+  `meta: { attachments: [{ id, name, mime, size, kind }] }` (уходит клиентам в
+  `message:created` и остаётся в истории), вложения помечаются отправленными (`markSent`). Создаётся запись
   `session_runs` (`id`, `assistantMessageId`, `opencodeSessionId`, `status`), запускается
   detached-воркер с `cwd = projectPath` (`project.path` или worktree-каталог сессии, см. 8-7),
-  `PWD`/`INIT_CWD = projectPath`, моделью пресета, `safeMode`, `roMode`, `opencodeSessionId` и
+  `PWD`/`INIT_CWD = projectPath`, моделью пресета, `safeMode`, `roMode`, `opencodeSessionId`,
+  вложениями (`files: [{ uri: <абсолютный file:-URL>, name }]` из `DATA_DIR` — не смешиваются с
+  текстом и применяются в том числе в сессии с worktree) и необязательным агентом из
   `OPENCODE_AGENT` (прокидывается в `job.config.opencodeAgent` и далее в переменные воркера).
 - Режим RO (`session.roMode`, см. 8-1/8-2/8-5): `roMode` прокидывается из `onSend` в
   `HarnessJob.roMode` и `OpencodeRunOptions.roMode`. В RO-сессии ссылки на задачи/спеки — только
@@ -37,7 +46,14 @@
   worktree по задачам не выполняется. Если worktree у сессии уже создан, прогон идёт в его
   каталоге и остаётся read-only.
 - Если у сессии ещё нет `opencodeSessionId`, в промпт подмешивается контекст последних 10
-  сообщений (каждое обрезается до 2000 символов).
+  сообщений (каждое обрезается до 2000 символов; к сообщениям с вложениями добавляется
+  пометка `[Вложения: имена]`). Заголовок-заглушка первого сообщения при пустом тексте
+  строится по имени первого вложения (`buildFallbackSessionTitle`).
+- Вложения в OpenCode: `HarnessRunnerService.startRun` кладёт `files` в `job.json` →
+  `harness-worker` → `OpencodeRunOptions.files` → `OpencodeService.run` отправляет
+  `POST /api/session/:id/prompt` с телом `{ text: prompt, ...(files?.length ? { files } : {}) }`.
+  Поле `text` не меняется (для `recoverSessionAnswer`/поиска промпта); `buildPreparationPrompt`
+  по-прежнему применяется только к тексту.
 - OpenCode запускается как локальный сервер `opencode serve --hostname 127.0.0.1 --port 0` с
   `cwd = projectPath`, `OPENCODE_WORKDIR`/`PWD`/`INIT_CWD = projectPath`, basic-auth паролем из
   stdout. Агент прогона передаётся в `POST /api/session` (`agent`) и дополнительно фиксируется
@@ -182,9 +198,11 @@
   сессии есть активный прогон, просит воркер остановиться (`HarnessRunnerService.stopRun`) и
   ограниченно ждёт завершения (иначе `409` без удаления данных); затем best-effort удаляет
   связанные сессии OpenCode (`opencodeSessionId` из `sessions` и всех `session_runs`) командой
-  `opencode session delete <id> --standalone` (`OpencodeService.deleteSession`) и артефакты
+  `opencode session delete <id> --standalone` (`OpencodeService.deleteSession`), артефакты
   прогонов `<DATA_DIR>/opencode/_runs/<sessionId>` и `_history/<sessionId>`
-  (`HarnessRunnerService.deleteSessionArtifacts`, без архивирования). Ошибки OpenCode/FS не
+  (`HarnessRunnerService.deleteSessionArtifacts`, без архивирования) и каталог вложений
+  `<DATA_DIR>/session-attachments/<sessionId>` (`SessionAttachmentsService.removeSessionAttachments`).
+  Ошибки OpenCode/FS не
   блокируют удаление записи сессии; детали UI-подтверждения и очистки worktree — в 8-1/8-7.
 - Связь с задачами в статусе «В работе»: пока у сессии есть активный прогон (`session_runs`
   `starting`/`running`), задачи из `session.origin.tasks` (`/.task-manager/<id>.md`) и
@@ -273,14 +291,17 @@
 | --- | --- |
 | `server/src/sessions/sessions.gateway.ts` | Socket.IO: send/form/permission, live-состояние, трансляция событий, фиксация результатов/ошибок, восстановление потерянных прогонов (`recoverOrFailRun`), broadcast комментариев, `notifyTasksChanged` (`tasks:changed`), гейт `in-progress` задач (`buildTaskInProgressMessage`); заголовок сессии и busy-статусы — в 8-1 |
 | `server/src/sessions/sessions.service.ts` | Сообщения/`session_runs`, `setActionComment` под pessimistic-блокировкой, `findSessionContext`, `updateMessage`/`upsertAssistantMessage` |
-| `server/src/sessions/sessions.controller.ts` | Endpoint комментария к действию (см. 8-3) |
+| `server/src/sessions/sessions.controller.ts` | Endpoint комментария к действию (см. 8-3), REST вложений сессии (`POST/GET/DELETE /api/sessions/:id/attachments...`) с проверкой владельца через `findOwned` |
+| `server/src/sessions/session-attachments.service.ts` | Хранилище вложений в `<DATA_DIR>/session-attachments/<sessionId>/<attachmentId>/` (`content` + `meta.json`): загрузка base64, список, чтение, удаление, удаление вложений сессии, `resolveForSend` (метаданные + `file:` URL для OpenCode), `markSent`, TTL-очистка неотправленных старше 24 ч |
+| `server/src/sessions/session-attachment.rules.ts` | Чистые правила вложений: тип по MIME/расширению (`image|pdf|text|file`, без SVG), лимит 20 МиБ, санитизация имени, декодирование/проверка base64, `Content-Disposition` (inline только картинки/PDF), `Content-Type`, `formatAttachmentSize` |
+| `server/src/sessions/dto/upload-attachment.dto.ts` | DTO загрузки вложения `{ name, mime?, dataBase64 }` |
 | `server/src/opencode/opencode.service.ts` | Запуск OpenCode-сервера в проекте, обработка SSE, сборка результата (text/reasoning/timeline/usage/files/contextUsage/title/interrupted), `session.renamed` и чтение `title` из `GET /api/session/:id`, `interrupt` через `/api/session/:id/interrupt`, выбор агента прогона (`dev-brain-ro` при `roMode`, иначе `OPENCODE_AGENT`/`build`) и permissions сессии (`SAFE_MODE_PERMISSIONS`, RO-правила, связка safe+RO), `buildOpencodeConfig` с `agents.title` и `agents['dev-brain-ro']`, чтение `/context/usage` и лимита модели, `recoverSessionAnswer` (экспорт сессии OpenCode), `deleteSession` (`opencode session delete <id> --standalone` в подготовленном окружении), проверка/перенос `location.directory` сессии (`/api/session/:id/move`), диагностика cwd (`diagnostic`), `completeText`, `streamText`, окружение (`_data`/`_temp`/`_system`, `PWD`/`INIT_CWD`/`OPENCODE_WORKDIR`)/авторизация |
 | `server/src/opencode/opencode-session-location.ts` | Нормализация/сравнение каталогов прогона и извлечение `location.directory` из ответа OpenCode (`normalizeSessionDirectory`, `isSameSessionDirectory`, `extractOpencodeSessionDirectory`) |
 | `server/src/opencode/harness-instructions.ts` | Текст общих инструкций harness (`HARNESS_INSTRUCTIONS`, `HARNESS_INSTRUCTIONS_FILE_NAME`): правило про `glob`/`hidden: true` и `path` для скрытых каталогов `.spec`/`.task-manager`/`.opencode` |
-| `server/src/opencode/opencode.types.ts` | Контракт `OpencodeEvent/Action/Form/Permission/Result/ContextUsage/ActionComment/Assessment/RecoveredAnswer`, события `title`/`diagnostic`, `OpencodeResult.title`, `MessageMeta` (`contextUsage`, `interrupted`, `recoveredFrom`, `lost`, `error`) |
-| `server/src/opencode/harness-runner.service.ts` | Управление detached-прогонами на диске (`_runs/<sessionId>`), архивирование прогонов в `_history`, `followRun`, control-очередь (`stopRun`), `deleteSessionArtifacts` (best-effort удаление `_runs`/`_history` сессии при удалении чата), спавн воркера с `cwd = projectPath` и `PWD`/`INIT_CWD = projectPath` |
-| `server/src/opencode/harness-worker.ts` | Detached-воркер одного прогона: `events.jsonl` (включая `diagnostic` с cwd/env), `state.json`, `result.json`, `worker.pid`, опрос `control/*.json` (`stop`, `form-*`, `permission-reply`) |
-| `server/src/opencode/harness-launcher.ts`, `harness-runner.types.ts`, `opencode.module.ts` | Запуск воркера-сироты, типы (`HarnessJob.safeMode`/`roMode`), модуль |
+| `server/src/opencode/opencode.types.ts` | Контракт `OpencodeEvent/Action/Form/Permission/Result/ContextUsage/ActionComment/Assessment/RecoveredAnswer`, `OpencodePromptFile`, события `title`/`diagnostic`, `OpencodeResult.title`, `MessageMeta` (`contextUsage`, `interrupted`, `recoveredFrom`, `lost`, `error`, `attachments`) |
+| `server/src/opencode/harness-runner.service.ts` | Управление detached-прогонами на диске (`_runs/<sessionId>`), архивирование прогонов в `_history`, `followRun`, control-очередь (`stopRun`), `deleteSessionArtifacts` (best-effort удаление `_runs`/`_history` сессии при удалении чата), спавн воркера с `cwd = projectPath` и `PWD`/`INIT_CWD = projectPath`, проброс `files` вложений и `roMode` в `job.json` |
+| `server/src/opencode/harness-worker.ts` | Detached-воркер одного прогона: `events.jsonl` (включая `diagnostic` с cwd/env), `state.json`, `result.json`, `worker.pid`, опрос `control/*.json` (`stop`, `form-*`, `permission-reply`), проброс `job.files`/`job.roMode` в `OpencodeService.run` |
+| `server/src/opencode/harness-launcher.ts`, `harness-runner.types.ts`, `opencode.module.ts` | Запуск воркера-сироты, типы (`HarnessJob.safeMode`/`roMode`/`files`), модуль |
 | `server/src/harness/ro-agent-config.ts` | RO-агент OpenCode `dev-brain-ro`: системный промпт, `permissions` (чтение/поиск `allow`, мутации `deny`), `RO_AGENT_PERMISSIONS` и `buildRoSessionPermissions(safeMode)` для связки с safe mode |
 | `server/src/harness/harness-presets.service.ts` | Модель пресета для запуска прогона (пресеты и `opencode.json` — см. 8-1) |
 | `server/src/entities/session.entity.ts`, `message.entity.ts`, `session-run.entity.ts` | Сущности БД |
@@ -295,7 +316,9 @@
 | `web/src/modules/notifications/components/RunNotificationToastHost.tsx` | Глобальный хост toast-уведомлений, смонтирован в `AppLayout`; клик открывает сессию (`openSessionById`), крестик закрывает |
 | `web/src/modules/sessions/toolDisplay.ts` | Форматирование `input`/metadata инструментов и summary |
 | `web/src/modules/sessions/actionFolding.ts` | Состояние раскрытия действий, раскрыть/свернуть все |
-| `web/src/modules/sessions/components/SessionMessageList.tsx` | Лента сообщений, таймлайн, live-сообщение, файлы, ответы форм, чипы `/.spec/...` в сообщениях пользователя, автоскролл с привязкой к низу (`pinnedToBottom`), хоткеи сворачивания, навигация по шагам harness (`data-harness-step`, `harness-step-selected`) |
+| `web/src/modules/sessions/components/SessionMessageList.tsx` | Лента сообщений, таймлайн, live-сообщение, файлы, ответы форм, чипы `/.spec/...` и вложения (`MessageAttachments`) в сообщениях пользователя, автоскролл с привязкой к низу (`pinnedToBottom`), хоткеи сворачивания, навигация по шагам harness (`data-harness-step`, `harness-step-selected`) |
+| `web/src/modules/sessions/components/MessageAttachments.tsx` | Вложения в пузыре пользователя: миниатюры картинок (увеличение), карточки файлов (скачивание authenticated GET), токен не в URL |
+| `web/src/modules/sessions/useAttachmentObjectUrl.ts` | Object URL вложения через `fetchSessionAttachmentBlob` с освобождением |
 | `web/src/modules/sessions/components/ActionTimeline.tsx` | Карточка действия: поля, читаемый/raw вид, объяснение LLM; действие — шаг harness (`data-harness-step="action"`, `aria-current="step"`) |
 | `web/src/modules/sessions/components/ReasoningBlock.tsx` | Сворачиваемый блок рассуждений; блок — шаг harness (`data-harness-step="reasoning"`, `aria-current="step"`) |
 | `web/src/modules/sessions/harnessNavigation.ts` | Общие константы/ключи навигации по шагам harness: `HARNESS_STEP_EVENT`, `HARNESS_STEP_SELECTOR`, `reasoningHarnessStepKey`, `actionHarnessStepKey` |
@@ -307,7 +330,7 @@
 | `web/src/modules/sessions/components/ContextUsageBadge.tsx` | Компактный бейдж контекста в композере: иконка, процент, токены/окно, прогресс-бар, tooltip; без статического текста «Контекст:» |
 | `web/src/modules/workspace/pages/WorkspacePage.tsx` | Панель AI-сессии: тулбар (меню пресета, кнопка Stop), лента, нижний док, `SESSION_DOCK_HEIGHT`, Alt-хоткеи; передаёт `contextUsage` в `SessionComposer`; запрос единого фокуса при смене сессии (`requestSessionContentFocus`), `Esc` в панели → фокус в ленту (`data-ai-session-panel`) |
 | `web/src/modules/sessions/components/AiSessionsPanel.tsx` | Список AI-сессий; `openSession` после `select` запрашивает единый фокус `requestSessionContentFocus(id)` |
-| `web/src/shared/types.ts` | Типы `Message`, `MessageAction`, `OpencodeContextUsage`, `OpencodeForm*`, `SessionPermission`, `HarnessPreset` |
+| `web/src/shared/types.ts` | Типы `Message`, `MessageMeta.attachments`, `SessionAttachmentMeta`/`SessionAttachment`, `MessageAction`, `OpencodeContextUsage`, `OpencodeForm*`, `SessionPermission`, `HarnessPreset` |
 
 Композер, черновики, инлайн-чипы спецификации (`SessionComposer`, `SpecTokenInput`,
 `SpecChips`, `drafts.ts`, `specPaths.ts`) вынесены в
@@ -324,6 +347,10 @@
 | --- | --- |
 | `GET /sessions/:id/messages` | История сообщений |
 | `POST /sessions/:id/messages/:messageId/actions/:actionId/comment` | Комментарий к действию (см. 8-3) |
+| `POST /sessions/:id/attachments` | Загрузить вложение `{ name, mime?, dataBase64 }` (JSON, до 20 МиБ, PNG/JPEG/GIF/WebP/PDF/UTF-8 текст); ответ `{ id, sessionId, name, mime, size, kind }`; файл хранится в `<DATA_DIR>/session-attachments/<sessionId>/<attachmentId>/` (не в проекте); ошибки: 400 (пустой/неподдерживаемый формат), 413 (больше 20 МиБ) |
+| `GET /sessions/:id/attachments` | Список существующих вложений сессии (для сверки черновика после перезагрузки) |
+| `GET /sessions/:id/attachments/:attachmentId` | Содержимое вложения; `Content-Type`, `X-Content-Type-Options: nosniff`, `Content-Disposition` с безопасным `filename*` (inline только растровые картинки и PDF, иначе attachment); требует JWT и владельца сессии |
+| `DELETE /sessions/:id/attachments/:attachmentId` | Удалить неотправленное вложение (best-effort при снятии чипа) |
 | `POST /sessions/:id/worktree` | Включить отдельную ветку: без тела — ручной worktree, `{ taskId }` — пред-создание по задаче черновика (подробно 8-7) |
 | `DELETE /sessions/:id/worktree` | Отменить пред-созданный worktree до отправки (`{ disableAuto? }`, флаг отказа `worktreeDisabled`; подробно 8-7) |
 | `POST /sessions/:id/worktree/merge` | Вмержить сессионную ветку worktree в основную через detached worker; ответ `{ session, merge }` с `merge.jobId`; ошибки структурированные `{ code, message, details?, stage?, recoverable, jobId? }` (см. 8-7) |
@@ -339,7 +366,9 @@
 
 Клиент → сервер:
 
-- `session:send { sessionId, content }` (без ack; ошибки через `session:error`/`tool:event`).
+- `session:send { sessionId, content, attachments?: string[] }` (без ack; ошибки через
+  `session:error`/`tool:event`). Хотя бы одно из `content`/`attachments` непустое; id
+  вложений принадлежат этой сессии, иначе `session:error` и сообщение не сохраняется.
 - `session:stop { sessionId }` → ack `{ ok, error? }`; пишет control `stop` активному воркеру
   (ошибка, если в сессии нет активного выполнения).
 - `session:form-reply { sessionId, formId, answer }` → ack `{ ok, error? }`.
@@ -432,6 +461,35 @@ reasoning → actions → content.
   видимом чате, кроме открытых форм/подтверждений и меню пресета) фокусируют ленту — включая
   случай, когда фокус потерялся на `body`. Сфокусированная лента (`tabIndex={-1}`) нативно
   прокручивается `↑/↓`, `PageUp/PageDown`, `Home/End`.
+
+### Вложения сообщений
+
+- Хранение: `SessionAttachmentsService` пишет байты в
+  `<DATA_DIR>/session-attachments/<sessionId>/<attachmentId>/content`, метаданные — в
+  `meta.json` (`{ id, sessionId, name, mime, size, kind, createdAt, sent }`); путь строится
+  только из UUID (проверка `isAttachmentUuid`), оригинальное имя в путь не попадает и
+  санитизируется (`sanitizeAttachmentName`). Каталог вне проекта/worktree, поэтому вложения
+  не попадают в `git status`/`meta.files` и доступны OpenCode по абсолютному `file:` URL и в
+  сессии с worktree. При удалении сессии каталог удаляется; неотправленные загрузки старше
+  24 часов (и старые каталоги без `meta.json`) подчищает `purgeStale` (по таймеру раз в час и
+  при загрузке).
+- Валидация на сервере та же, что в UI (`session-attachment.rules.ts`): размер `> 0` и
+  `<= 20 МиБ`, тип `image` (PNG/JPEG/GIF/WebP), `pdf`, `text` (UTF-8 текстовые MIME/расширения;
+  HTML/text отдаётся только как attachment), иначе 400 «Формат файла не поддерживается»;
+  SVG отклоняется. `decodeAttachmentBase64` принимает base64 и `data:`-URL, отклоняет
+  мусор и слишком большие данные (413).
+- Отдача (`GET`): `Content-Type` из валидного MIME или `application/octet-stream`,
+  `X-Content-Type-Options: nosniff`, `Content-Disposition` (`inline` только для растровых
+  картинок и PDF, `filename` + RFC 5987 `filename*`).
+- Отправка: `SessionsGateway.onSend` валидирует id вложений до сохранения сообщения,
+  сохраняет `meta.attachments` и передаёт `files` с абсолютными `file:` URL в
+  `HarnessRunnerService.startRun` → `job.json` → `harness-worker` → `OpencodeService.run`
+  (`POST /api/session/:id/prompt` с `{ text, files? }`). Вложения только в `files`, текст
+  промпта не меняется; `recoverSessionAnswer` продолжает работать по тексту.
+- История: `SessionMessageList` рендерит `message.meta.attachments` в пузыре пользователя
+  сразу (из `message:created`) и после F5 (из `GET /sessions/:id/messages`); картинки и
+  скачивание получают blob через authenticated GET (`fetchSessionAttachmentBlob`), токен не
+  попадает в query-строку.
 
 ### Каталог прогона и сессии OpenCode (cwd)
 

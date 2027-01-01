@@ -25,6 +25,12 @@ import { UpdateSessionDto } from './dto/update-session.dto';
 import { EnableWorktreeDto } from './dto/enable-worktree.dto';
 import { CancelWorktreeDto } from './dto/cancel-worktree.dto';
 import { SaveConflictFileDto } from './dto/save-conflict-file.dto';
+import { UploadAttachmentDto } from './dto/upload-attachment.dto';
+import { SessionAttachmentsService } from './session-attachments.service';
+import {
+  buildContentDisposition,
+  resolveResponseContentType,
+} from './session-attachment.rules';
 import { ActionCommentsService } from '../action-comments/action-comments.service';
 import { HarnessPresetsService } from '../harness/harness-presets.service';
 import type { OpencodeActionComment } from '../opencode/opencode.types';
@@ -46,6 +52,7 @@ export class SessionsController {
     private readonly actionComments: ActionCommentsService,
     private readonly harnessPresets: HarnessPresetsService,
     private readonly gateway: SessionsGateway,
+    private readonly attachments: SessionAttachmentsService,
   ) {}
 
   @Get()
@@ -89,6 +96,59 @@ export class SessionsController {
   @Get(':id/messages')
   getMessages(@CurrentUser() user: JwtUser, @Param('id', ParseUUIDPipe) id: string) {
     return this.sessions.getMessages(user.id, id);
+  }
+
+  @Post(':id/attachments')
+  async uploadAttachment(
+    @CurrentUser() user: JwtUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: UploadAttachmentDto,
+  ) {
+    await this.sessions.findOwned(user.id, id);
+    return this.attachments.saveAttachment(id, {
+      name: dto.name,
+      mime: dto.mime,
+      dataBase64: dto.dataBase64,
+    });
+  }
+
+  @Get(':id/attachments')
+  async listAttachments(
+    @CurrentUser() user: JwtUser,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    await this.sessions.findOwned(user.id, id);
+    return this.attachments.listAttachments(id);
+  }
+
+  @Get(':id/attachments/:attachmentId')
+  async getAttachment(
+    @CurrentUser() user: JwtUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('attachmentId') attachmentId: string,
+    @Res() response: Response,
+  ) {
+    await this.sessions.findOwned(user.id, id);
+    const { meta, buffer } = await this.attachments.getAttachment(id, attachmentId);
+    const contentType = resolveResponseContentType(meta);
+    response.setHeader('Content-Type', contentType);
+    response.setHeader('X-Content-Type-Options', 'nosniff');
+    response.setHeader('Content-Disposition', buildContentDisposition(meta.name, meta.kind));
+    response.setHeader('Content-Length', String(buffer.length));
+    response.setHeader('Cache-Control', 'private, max-age=3600');
+    response.status(200).end(buffer);
+  }
+
+  @Delete(':id/attachments/:attachmentId')
+  @HttpCode(200)
+  async deleteAttachment(
+    @CurrentUser() user: JwtUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('attachmentId') attachmentId: string,
+  ) {
+    await this.sessions.findOwned(user.id, id);
+    await this.attachments.deleteAttachment(id, attachmentId);
+    return { ok: true };
   }
 
   @Post(':id/worktree')

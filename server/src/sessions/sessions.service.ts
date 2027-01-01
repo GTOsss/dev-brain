@@ -62,6 +62,7 @@ import { ProjectSettingsService } from '../languages/registry/project-settings.s
 import { TasksService } from '../tasks/tasks.service';
 import type { ProjectTask } from '../tasks/task.types';
 import { isTaskEligibleForTaskWorktree } from './task-worktree';
+import { SessionAttachmentsService } from './session-attachments.service';
 import { removeSnapshotRef } from '../worktrees/worktree-snapshot';
 import {
   buildWorktreeMergePreview,
@@ -105,6 +106,7 @@ export class SessionsService implements OnModuleInit {
     private readonly tasks: TasksService,
     private readonly harnessRuns: HarnessRunnerService,
     private readonly opencode: OpencodeService,
+    private readonly attachments: SessionAttachmentsService,
   ) {}
 
   async onModuleInit(): Promise<void> {
@@ -1699,6 +1701,12 @@ export class SessionsService implements OnModuleInit {
       await this.harnessRuns?.deleteSessionArtifacts(id);
     } catch {
       // Best-effort: артефакты прогонов не должны мешать удалению записи.
+    }
+
+    try {
+      await this.attachments?.removeSessionAttachments?.(id);
+    } catch {
+      // Best-effort: вложения сессии не должны мешать удалению записи.
     }
 
     // Запись сессии удаляем последней — каскад сообщений/прогонов.

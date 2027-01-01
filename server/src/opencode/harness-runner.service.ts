@@ -6,7 +6,7 @@ import { existsSync } from 'fs';
 import { promises as fs } from 'fs';
 import * as path from 'path';
 import { HarnessPresetsService } from '../harness/harness-presets.service';
-import type { OpencodeFormAnswer, OpencodeResult } from './opencode.types';
+import type { OpencodeFormAnswer, OpencodePromptFile, OpencodeResult } from './opencode.types';
 import type {
   HarnessControlPayload,
   HarnessFollowHandlers,
@@ -90,6 +90,8 @@ export class HarnessRunnerService {
     opencodeSessionId: string | null;
     model: string | null;
     safeMode?: boolean;
+    /** Вложения сообщения для OpenCode `files` (абсолютные file:-URL + имена). */
+    files?: OpencodePromptFile[];
     roMode?: boolean;
     /** JWT пользователя для CLI `dev-brain` внутри harness-агента. */
     cliToken?: string | null;
@@ -112,6 +114,7 @@ export class HarnessRunnerService {
       model: input.model,
       safeMode: input.safeMode === true,
       roMode: input.roMode === true,
+      ...(input.files && input.files.length > 0 ? { files: input.files } : {}),
       config: this.buildConfig(),
       createdAt: Date.now(),
     };

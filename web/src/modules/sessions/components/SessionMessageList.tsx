@@ -23,6 +23,7 @@ import {
   reasoningHarnessStepKey,
 } from '../harnessNavigation';
 import { ActionTimeline } from './ActionTimeline';
+import { MessageAttachments } from './MessageAttachments';
 import { ReasoningBlock } from './ReasoningBlock';
 import { SpecTokenText } from './SpecChips';
 
@@ -247,6 +248,7 @@ function MessageBubble({
     if (message.meta?.formAnswers) {
       return <FormAnswersContent answers={message.meta.formAnswers} />;
     }
+    const attachments = message.meta?.attachments ?? [];
     return (
       <div className="max-w-[85%] self-end rounded-xl rounded-br-md border border-blue-500/30 bg-blue-600/20 px-4 py-2.5 text-slate-100">
         <div className="mb-1 text-[11px] font-semibold uppercase tracking-wider text-blue-300">
@@ -257,6 +259,9 @@ function MessageBubble({
             value={message.content}
             className="whitespace-pre-wrap break-words text-sm leading-relaxed"
           />
+        )}
+        {attachments.length > 0 && sessionId && (
+          <MessageAttachments sessionId={sessionId} attachments={attachments} />
         )}
       </div>
     );

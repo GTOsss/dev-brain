@@ -13,6 +13,7 @@ import { JwtService } from '@nestjs/jwt';
 import { createHash, randomUUID } from 'crypto';
 import { Server, Socket } from 'socket.io';
 import { SessionsService } from './sessions.service';
+import { SessionAttachmentsService } from './session-attachments.service';
 import { buildSessionOrigin } from './session-origin';
 import type { SessionOrigin } from './session-origin';
 import {
@@ -401,6 +402,7 @@ export class SessionsGateway implements OnGatewayConnection, OnGatewayDisconnect
     private readonly actionComments: ActionCommentsService,
     private readonly tasks: TasksService,
     private readonly worktrees: WorktreesService,
+    private readonly attachments: SessionAttachmentsService,
   ) {}
 
   /** Рассылает владельцу обновление worktree-статуса сессии. */
@@ -968,13 +970,20 @@ export class SessionsGateway implements OnGatewayConnection, OnGatewayDisconnect
   @SubscribeMessage('session:send')
   async onSend(
     @ConnectedSocket() client: AuthenticatedSocket,
-    @MessageBody() body: { sessionId: string; content?: string },
+    @MessageBody() body: { sessionId: string; content?: string; attachments?: string[] },
   ) {
     const user = client.data.user;
     if (!user || !body?.sessionId) return;
     const sessionId = body.sessionId;
     const content = (body.content ?? '').trim();
-    if (!content) return;
+    const attachmentIds = Array.from(
+      new Set(
+        (Array.isArray(body.attachments) ? body.attachments : [])
+          .filter((id): id is string => typeof id === 'string' && id.trim().length > 0)
+          .map((id) => id.trim()),
+      ),
+    );
+    if (!content && attachmentIds.length === 0) return;
 
     // Пока вручную создаётся worktree, ждём его сохранения: иначе сессия
     // прочитается без ветки и harness запустится в основном каталоге.
@@ -1000,6 +1009,23 @@ export class SessionsGateway implements OnGatewayConnection, OnGatewayDisconnect
       return;
     }
 
+    // Вложения принимаем только принадлежащие этой сессии: проверяем метаданные
+    // и наличие файла до сохранения сообщения и запуска harness.
+    let resolvedAttachments: Awaited<
+      ReturnType<SessionAttachmentsService['resolveForSend']>
+    > = { metas: [], files: [] };
+    if (attachmentIds.length > 0) {
+      try {
+        resolvedAttachments = await this.attachments.resolveForSend(sessionId, attachmentIds);
+      } catch (error) {
+        client.emit('session:error', {
+          sessionId,
+          message: errorMessage(error),
+        });
+        return;
+      }
+    }
+
     const roMode = session.roMode === true;
     const room = `session:${sessionId}`;
     const live = createLiveState();
@@ -1020,8 +1046,14 @@ export class SessionsGateway implements OnGatewayConnection, OnGatewayDisconnect
         sessionId,
         MessageRole.USER,
         content,
+        resolvedAttachments.metas.length > 0
+          ? { meta: { attachments: resolvedAttachments.metas } }
+          : undefined,
       );
       this.server.to(room).emit('message:created', userMessage);
+      if (attachmentIds.length > 0) {
+        await this.attachments.markSent(sessionId, attachmentIds).catch(() => undefined);
+      }
 
       const existing = await this.sessions.getMessages(user.id, sessionId);
       const isFirstUserMessage =
@@ -1030,7 +1062,10 @@ export class SessionsGateway implements OnGatewayConnection, OnGatewayDisconnect
       if (origin) {
         await this.sessions.setSessionOrigin(sessionId, origin).catch(() => undefined);
         session.origin = origin;
-        const title = buildFallbackSessionTitle(content);
+        // При сообщении только с вложениями заголовок-заглушка строится по имени файла.
+        const title = buildFallbackSessionTitle(
+          content || resolvedAttachments.metas[0]?.name || '',
+        );
         const savedTitle = title
           ? await this.sessions.touchTitle(sessionId, title)
           : session.title;
@@ -1200,7 +1235,10 @@ export class SessionsGateway implements OnGatewayConnection, OnGatewayDisconnect
           if (priorHistory.length > 0) {
             const transcript = priorHistory
               .map((m) => {
-                return `${m.role === MessageRole.USER ? 'Пользователь' : 'Ассистент'}: ${m.content.slice(0, 2000)}`;
+                const attachmentsNote = m.meta?.attachments?.length
+                  ? ` [Вложения: ${m.meta.attachments.map((item) => item.name).join(', ')}]`
+                  : '';
+                return `${m.role === MessageRole.USER ? 'Пользователь' : 'Ассистент'}: ${m.content.slice(0, 2000)}${attachmentsNote}`;
               })
               .join('\n\n');
             opencodePrompt = `Контекст предыдущей переписки:\n${transcript}\n\nТекущий запрос:\n${content}`;
@@ -1241,6 +1279,9 @@ export class SessionsGateway implements OnGatewayConnection, OnGatewayDisconnect
           model: model ?? null,
           safeMode: session.safeMode === true,
           roMode,
+          ...(resolvedAttachments.files.length > 0
+            ? { files: resolvedAttachments.files }
+            : {}),
           cliToken,
           cliApiUrl,
         });

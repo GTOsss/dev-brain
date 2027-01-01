@@ -2849,7 +2849,11 @@ export class OpencodeService {
             return;
           }
           promptStarted = true;
-          await apiRequest(`${sessionPath}/prompt`, 'POST', { text: prompt });
+          const promptBody: Record<string, unknown> = { text: prompt };
+          if (options.files && options.files.length > 0) {
+            promptBody.files = options.files;
+          }
+          await apiRequest(`${sessionPath}/prompt`, 'POST', promptBody);
           await donePromise;
         } catch (error) {
           const message = error instanceof Error ? error.message : String(error);

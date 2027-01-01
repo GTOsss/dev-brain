@@ -239,6 +239,7 @@ const main = async () => {
       model: parsed.model ?? null,
       safeMode: parsed.safeMode === true,
       roMode: parsed.roMode === true,
+      ...(parsed.files && parsed.files.length > 0 ? { files: parsed.files } : {}),
       onEvent: (event) => writeEvent(event),
       onSessionId: (sessionId) => {
         opencodeSessionId = sessionId;

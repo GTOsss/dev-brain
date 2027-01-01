@@ -708,6 +708,22 @@ export interface OpencodeForm {
   fields: OpencodeFormField[];
 }
 
+export type SessionAttachmentKind = 'image' | 'pdf' | 'text' | 'file';
+
+/** Метаданные вложения сообщения AI-сессии (без содержимого файла). */
+export interface SessionAttachmentMeta {
+  id: string;
+  name: string;
+  mime: string;
+  size: number;
+  kind: SessionAttachmentKind;
+}
+
+/** Вложение сессии, загруженное на сервер (ответ REST-эндпоинта). */
+export interface SessionAttachment extends SessionAttachmentMeta {
+  sessionId: string;
+}
+
 export interface MessageMeta {
   sessionId?: string | null;
   usage?: MessageUsage | null;
@@ -725,6 +741,8 @@ export interface MessageMeta {
   recoveredFrom?: 'opencode' | null;
   /** Ответ harness утерян: прогон завершился без результата, восстановить не удалось. */
   lost?: boolean | null;
+  /** Вложения пользовательского сообщения (файлы лежат на сервере в DATA_DIR). */
+  attachments?: SessionAttachmentMeta[] | null;
 }
 
 export interface Message {

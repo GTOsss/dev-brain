@@ -16,6 +16,7 @@ import { WorktreesController } from '../worktrees/worktrees.controller';
 import { SessionsController } from './sessions.controller';
 import { SessionsService } from './sessions.service';
 import { SessionsGateway } from './sessions.gateway';
+import { SessionAttachmentsService } from './session-attachments.service';
 
 @Module({
   imports: [
@@ -29,7 +30,7 @@ import { SessionsGateway } from './sessions.gateway';
     WorktreesModule,
   ],
   controllers: [SessionsController, WorktreesController],
-  providers: [SessionsService, SessionsGateway],
+  providers: [SessionsService, SessionsGateway, SessionAttachmentsService],
   exports: [SessionsService, TypeOrmModule],
 })
 export class SessionsModule {}

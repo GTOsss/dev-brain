@@ -1,3 +1,14 @@
+import type { SessionAttachmentMeta } from '../sessions/session-attachment.rules';
+
+/** Вложение, передаваемое OpenCode в теле `POST /api/session/:id/prompt`. */
+export interface OpencodePromptFile {
+  /** Абсолютный `file:` URL (или `data:`/`media:`-ссылка) на машине сервера. */
+  uri: string;
+  name?: string;
+  description?: string;
+  mention?: boolean;
+}
+
 export type ActionCommentEffect = 'read' | 'write' | 'destructive';
 export type ActionCommentSensitivity = 'none' | 'personal' | 'secret';
 
@@ -213,6 +224,8 @@ export interface MessageMeta {
   recoveredFrom?: 'opencode' | null;
   /** Прогон потерян: ответ harness не получен и не восстановлен. */
   lost?: boolean | null;
+  /** Вложения пользовательского сообщения (файлы лежат в DATA_DIR/session-attachments). */
+  attachments?: SessionAttachmentMeta[] | null;
 }
 
 /** Ответ ассистента, восстановленный из `opencode session export`. */
@@ -273,6 +286,8 @@ export interface OpencodeRunOptions {
   model?: string | null;
   /** Безопасный режим: каждое действие harness требует подтверждения пользователя. */
   safeMode?: boolean;
+  /** Вложения сообщения — передаются в OpenCode отдельным полем `files`. */
+  files?: OpencodePromptFile[];
   /** Режим только чтения (RO): прогон идёт с RO-агентом и запретами мутаций. */
   roMode?: boolean;
   onEvent: (event: OpencodeEvent) => void;

@@ -2,7 +2,7 @@ import { create } from 'zustand';
 import { io, Socket } from 'socket.io-client';
 import { api, ApiError } from '@/shared/api/client';
 import { getApiOrigin, isDesktopRuntime } from '@/shared/api/config';
-import { readSessionDraft, removeSessionDraft } from './drafts';
+import { hasSessionDraft, removeSessionDraft } from './drafts';
 import {
   clearRunNotifications,
   normalizeRunOutcome,
@@ -20,6 +20,7 @@ import type {
   OpencodeForm,
   OpencodeFormAnswer,
   Session,
+  SessionAttachmentMeta,
   SessionOrigin,
   SessionPermission,
   SessionWorktree,
@@ -573,7 +574,7 @@ interface SessionsState {
   setSessionsUnread: (ids: string[], unread: boolean) => Promise<void>;
   /** Сообщает серверу, какой чат реально виден на экране; видимый чат читается. */
   setVisibleSession: (sessionId: string | null) => void;
-  sendMessage: (content: string) => Promise<void>;
+  sendMessage: (content: string, attachments?: SessionAttachmentMeta[]) => Promise<void>;
   stopGeneration: () => Promise<void>;
   requestActionComment: (messageId: string, actionId: string) => Promise<MessageActionComment>;
   replyForm: (formId: string, answer: OpencodeFormAnswer) => Promise<void>;
@@ -1275,7 +1276,7 @@ export const useSessionsStore = create<SessionsState>((set, get) => ({
       !state.pending &&
       !state.busySessionIds[activeId] &&
       state.messages.length === 0 &&
-      readSessionDraft(activeId).trim() === ''
+      !hasSessionDraft(activeId)
     ) {
       return false;
     }
@@ -1490,11 +1491,14 @@ export const useSessionsStore = create<SessionsState>((set, get) => ({
     if (next) void get().markSessionRead(next);
   },
 
-  sendMessage: async (content) => {
+  sendMessage: async (content, attachments) => {
     const sessionId = get().activeSessionId;
     const trimmed = content.trim();
+    const attachmentIds = (attachments ?? [])
+      .map((item) => item.id)
+      .filter((id): id is string => Boolean(id));
     const currentSocket = socket;
-    if (!sessionId || !trimmed || get().pending) return;
+    if (!sessionId || (!trimmed && attachmentIds.length === 0) || get().pending) return;
     if (!currentSocket || !currentSocket.connected) {
       // Ошибка действия отправки, а не состояния соединения: connectionError
       // отражает только Socket.IO, а композер показывает локальный sendError.
@@ -1510,7 +1514,11 @@ export const useSessionsStore = create<SessionsState>((set, get) => ({
           ? null
           : state.actionError,
     }));
-    currentSocket.emit('session:send', { sessionId, content: trimmed });
+    currentSocket.emit('session:send', {
+      sessionId,
+      content: trimmed,
+      ...(attachmentIds.length > 0 ? { attachments: attachmentIds } : {}),
+    });
   },
 
   stopGeneration: async () => {

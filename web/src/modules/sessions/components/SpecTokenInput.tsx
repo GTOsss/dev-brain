@@ -15,6 +15,7 @@ import {
   type SpecPathChip,
 } from '@/shared/specPaths';
 import { useTasksStore } from '@/modules/tasks/store';
+import { collectTransferFiles } from '../attachments';
 
 const MAX_INPUT_HEIGHT = 200;
 const GHOST_CARET_ATTR = 'data-spec-ghost-caret';
@@ -50,6 +51,8 @@ interface SpecTokenInputProps {
   className?: string;
   onFocus?: () => void;
   onBlur?: () => void;
+  /** Файлы из буфера обмена или перетаскивания на поле ввода. */
+  onAttachFiles?: (files: File[]) => void;
 }
 
 function isGhostCaret(node: Node): boolean {
@@ -386,9 +389,12 @@ export const SpecTokenInput = forwardRef<
     className = '',
     onFocus,
     onBlur,
+    onAttachFiles,
   },
   ref,
 ) {
+  const onAttachFilesRef = useRef(onAttachFiles);
+  onAttachFilesRef.current = onAttachFiles;
   const editorRef = useRef<HTMLDivElement | null>(null);
   const savedCaretRef = useRef(value.length);
   const lastRenderedValueRef = useRef<string | null>(null);
@@ -554,12 +560,30 @@ export const SpecTokenInput = forwardRef<
   const handlePaste = (event: ReactClipboardEvent<HTMLDivElement>) => {
     if (disabledRef.current) return;
     event.preventDefault();
+    // Файлы/скриншоты из буфера прикрепляются вложением; текст из этого же
+    // события не вставляем. Обычный текст без файлов вставляется как раньше.
+    const files = collectTransferFiles(event.clipboardData);
+    if (files.length > 0) {
+      onAttachFilesRef.current?.(files);
+      return;
+    }
     const text = event.clipboardData.getData('text/plain');
     if (!text) return;
     insertPlainTextAtSelection(text.replace(/\r\n?/g, '\n'));
   };
 
   const handleDrop = (event: ReactDragEvent<HTMLDivElement>) => {
+    event.preventDefault();
+    event.stopPropagation();
+    if (disabledRef.current) return;
+    const files = collectTransferFiles(event.dataTransfer);
+    if (files.length > 0) {
+      onAttachFilesRef.current?.(files);
+    }
+  };
+
+  const handleDragOver = (event: ReactDragEvent<HTMLDivElement>) => {
+    // Разрешаем drop файлов в поле (иначе браузер может открыть файл в окне).
     event.preventDefault();
   };
 
@@ -645,6 +669,7 @@ export const SpecTokenInput = forwardRef<
       onInput={handleInput}
       onKeyDown={handleKeyDown}
       onPaste={handlePaste}
+      onDragOver={handleDragOver}
       onDrop={handleDrop}
       onMouseDown={handleMouseDown}
       onClick={handleClick}
