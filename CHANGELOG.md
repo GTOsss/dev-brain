@@ -1,5 +1,33 @@
 # Changelog
 
+## [0.6.0] - 2027-01-01
+
+- [`df82a4a`](https://github.com/GTOsss/dev-brain/commit/df82a4ad4194466912588f764ffdb8c987f07ea8) — chore(release): подготовить релиз 0.5.0
+- [`a133499`](https://github.com/GTOsss/dev-brain/commit/a133499fc8a65a884f3585d8cda735470e9c9a5c) — docs(task): уточнить требования к счётчику AI-сессий и поведению spec-picker
+- [`c3a097d`](https://github.com/GTOsss/dev-brain/commit/c3a097da07f65d8e4f64feb8b0a2cb947eb299dd) — chore(tasks): включить worktree для двух задач
+- [`8cb898a`](https://github.com/GTOsss/dev-brain/commit/8cb898a8e545ec26af6cf14e4bce9684e99b7f47) — chore: улучшение UX/UX разедела списка-ai чатов [t-20270101-145746]
+- [`af7c6cb`](https://github.com/GTOsss/dev-brain/commit/af7c6cb02e1277b745ff4bc88576d7d6ed0fef41) — docs(worktree): актуализировать спеку мержа worktree и CLI dev-brain
+- [`a368ebf`](https://github.com/GTOsss/dev-brain/commit/a368ebf85836f645c2753166b17862da92dc1c16) — feat(sessions): улучшение UX в AI-сессиях [t-20270101-141553]
+- [`f0313c4`](https://github.com/GTOsss/dev-brain/commit/f0313c44ed810d365bcca1738ab50ae9662bcb2c) — chore: режим RO [t-20261230-235432]
+- [`ac38d32`](https://github.com/GTOsss/dev-brain/commit/ac38d327ccf8deb6c2ce8df31f628554b44ea758) — fix(ui): worktreeMergeModal — привести к регламенту модальных окон [t-20270101-152706]
+- [`8147957`](https://github.com/GTOsss/dev-brain/commit/8147957702858c14c57d26064d47564b202365cf) — feat(sessions): всплывающее уведомление о завершении операции harness [t-20261231-002757]
+- [`5ff9819`](https://github.com/GTOsss/dev-brain/commit/5ff98193a3d26d63c4b010555d100d51732a3bb3) — chore: открытые файлы спеки [t-20261230-173457]
+- [`9f4f5a3`](https://github.com/GTOsss/dev-brain/commit/9f4f5a309373841a75ef786e988bb92fc4dca308) — chore: возможность вставки файлов [t-20261230-210517]
+- [`e2d72cb`](https://github.com/GTOsss/dev-brain/commit/e2d72cbf4034f5173181abbb928849c22f777258) — chore: похоже по таймауту сбрасывается позиция скролла [t-20261231-010245]
+- [`6d0d83c`](https://github.com/GTOsss/dev-brain/commit/6d0d83ceaca91767b1c7ad659b0ea7d9c621ec69) — feat(sessions): улучшение UX раздела списка AI-чатов [t-20270101-145746]
+- [`689a368`](https://github.com/GTOsss/dev-brain/commit/689a368d414d843958c33cdd1eff7e2ac557c18a) — feat(settings): вынести инструкции harness в пользовательский файл в .dev-brain проекта [t-20261231-141600]
+- [`a7d6b58`](https://github.com/GTOsss/dev-brain/commit/a7d6b5869b56854c8dace9b4a2ad0a0ef26a0330) — feat(tasks): создание сущностей через Alt+Insert в разделе «Задачи и спецификация» [t-20261230-195750]
+- [`ae52511`](https://github.com/GTOsss/dev-brain/commit/ae5251156cbbb1f26d7d90c3f7964b6316e238a4) — fix(tasks): не сбрасывать позицию скролла дерева задач и спецификации при фоновом обновлении [t-20261231-010245]
+- [`b0decea`](https://github.com/GTOsss/dev-brain/commit/b0deceaf0cf8cd3cd1a73a3ebb01dc0b530328ba) — feat(sessions): режим RO (только чтение) для AI-сессий [t-20261230-235432]
+- [`97f094e`](https://github.com/GTOsss/dev-brain/commit/97f094eed5783081cf0c71cd7192b294f94ba750) — feat(spec): открытые файлы спецификации в разделе «Задачи и спецификация» [t-20261230-173457]
+- [`4e56ba9`](https://github.com/GTOsss/dev-brain/commit/4e56ba9495b76ec69c85cf2bda438ebcacd8dc21) — fix(tasks): удаление задачи — заменить window.confirm модальным подтверждением [t-20270101-152710]
+- [`2e0cd29`](https://github.com/GTOsss/dev-brain/commit/2e0cd2930760ba33a031cbb9f0632e5ef4af6d58) — feat(sessions): возможность вставки файлов [t-20261230-210517]
+- [`704eda6`](https://github.com/GTOsss/dev-brain/commit/704eda6c1a8b2abf9c52a41c53fb2fc2a3186ccb) — fix(editor): закрытие изменённого файла — заменить window.confirm модальным подтверждением [t-20270101-152709]
+- [`a40858c`](https://github.com/GTOsss/dev-brain/commit/a40858c1e9a53b946d6eb49af25e97d09af28e8e) — fix(worktree): worktreeConflictResolver — подтверждения по регламенту модальных окон [t-20270101-152707]
+- [`3cf8246`](https://github.com/GTOsss/dev-brain/commit/3cf8246915124be854b23a8b3c71198288c1a936) — docs(task): добавить задачу на пакетный мерж worktree-сессий и синхронизацию статусов
+- [`4eea2bc`](https://github.com/GTOsss/dev-brain/commit/4eea2bcf0505044eb32f501a7c7b164ecf35d6e3) — chore(dev-brain): создай задачу на улучшение окна просмотра релизов … [9a7f949a]
+- [`9df9ce4`](https://github.com/GTOsss/dev-brain/commit/9df9ce4b8cb6f1e29718c27e8caa7db1d3d73e28) — feat(ui): окно About — markdown-просмотр релизов, фиксированный размер и сайдбар со списком релизов [t-20270101-203455]
+
 ## [0.5.0] - 2027-01-01
 
 - [`053bb38`](https://github.com/GTOsss/dev-brain/commit/053bb3826d1176f423bfee3ac37092f3ef55f520) — chore(release): подготовить релиз 0.4.0
