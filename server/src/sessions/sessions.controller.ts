@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   Body,
   Controller,
   Delete,
@@ -14,6 +15,7 @@ import {
   Res,
   UseGuards,
 } from '@nestjs/common';
+import type { WorktreeConflictFileSaveInput } from '../worktrees/worktree.types';
 import type { Response } from 'express';
 import { AuthGuard } from '../auth/auth.guard';
 import { CurrentUser } from '../auth/current-user.decorator';
@@ -278,6 +280,32 @@ export class SessionsController {
   ) {
     const saved = await this.sessions.saveWorktreeConflictFile(user.id, id, dto);
     return saved;
+  }
+
+  @Put(':id/worktree/conflict/files')
+  async saveWorktreeConflictFiles(
+    @CurrentUser() user: JwtUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() body: unknown,
+  ) {
+    const files = Array.isArray(body)
+      ? body
+      : body && typeof body === 'object' && Array.isArray((body as { files?: unknown }).files)
+        ? (body as { files: unknown[] }).files
+        : null;
+    if (!files) {
+      throw new BadRequestException('Ожидается массив файлов (или { files: [...] })');
+    }
+    for (const item of files) {
+      if (!item || typeof item !== 'object' || Array.isArray(item)) {
+        throw new BadRequestException('Элемент списка файлов должен быть объектом');
+      }
+    }
+    return this.sessions.saveWorktreeConflictFiles(
+      user.id,
+      id,
+      files as WorktreeConflictFileSaveInput[],
+    );
   }
 
   @Post(':id/worktree/conflict/complete')

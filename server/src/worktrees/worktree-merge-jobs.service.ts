@@ -18,6 +18,7 @@ import type {
   MergeProjectLock,
   SessionWorktree,
   WorktreeConflictState,
+  WorktreeMergeBatch,
   WorktreeMergeJob,
 } from './worktree.types';
 
@@ -70,6 +71,47 @@ export class WorktreeMergeJobsService {
 
   jobPath(projectPath: string, jobId: string): string {
     return path.join(this.projectDir(projectPath), `${jobId}.json`);
+  }
+
+  batchesRoot(): string {
+    return path.join(this.harnessPresets.getDataDir(), 'merge-batches');
+  }
+
+  batchProjectDir(projectPath: string): string {
+    return path.join(this.batchesRoot(), this.projectKey(projectPath));
+  }
+
+  batchPath(projectPath: string, batchId: string): string {
+    return path.join(this.batchProjectDir(projectPath), `${batchId}.json`);
+  }
+
+  async readBatch(projectPath: string, batchId: string): Promise<WorktreeMergeBatch | null> {
+    if (!batchId || !/^[A-Za-z0-9._-]+$/.test(batchId)) return null;
+    return readJsonFile<WorktreeMergeBatch>(this.batchPath(projectPath, batchId));
+  }
+
+  async writeBatch(batch: WorktreeMergeBatch): Promise<void> {
+    const dir = this.batchProjectDir(batch.projectPath);
+    await fs.mkdir(dir, { recursive: true });
+    await writeJsonAtomic(this.batchPath(batch.projectPath, batch.batchId), batch);
+  }
+
+  async listBatches(projectPath: string): Promise<WorktreeMergeBatch[]> {
+    const dir = this.batchProjectDir(projectPath);
+    let entries: string[];
+    try {
+      entries = await fs.readdir(dir);
+    } catch {
+      return [];
+    }
+    const batches: WorktreeMergeBatch[] = [];
+    for (const name of entries) {
+      if (!name.endsWith('.json') || name.startsWith('.')) continue;
+      const batch = await readJsonFile<WorktreeMergeBatch>(path.join(dir, name));
+      if (batch?.batchId) batches.push(batch);
+    }
+    batches.sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt)));
+    return batches;
   }
 
   conflictStore(): ConflictStore {

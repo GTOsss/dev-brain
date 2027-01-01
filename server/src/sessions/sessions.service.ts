@@ -6,6 +6,7 @@ import {
   OnModuleInit,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
+import { randomUUID } from 'crypto';
 import * as path from 'path';
 import { In, Repository } from 'typeorm';
 import type { QueryDeepPartialEntity } from 'typeorm/query-builder/QueryPartialEntity';
@@ -48,10 +49,17 @@ import type {
   WorktreeConflictFileSaveInput,
   WorktreeConflictState,
   WorktreeConflictSummary,
+  WorktreeMergeAllInput,
+  WorktreeMergeAllResult,
+  WorktreeMergeBatch,
+  WorktreeMergeBatchBlocked,
+  WorktreeMergeBatchEntry,
   WorktreeMergeErrorBody,
   WorktreeMergeJob,
   WorktreeMergeResult,
+  WorktreeMergeSessionChange,
   WorktreeMergeStatus,
+  WorktreePendingMergeItem,
 } from '../worktrees/worktree.types';
 import {
   buildWorktreeCommitMessageVars,
@@ -92,6 +100,23 @@ export class SessionsService implements OnModuleInit {
   private readonly pendingWorktreeCreations = new Map<string, Promise<unknown>>();
   /** Очередь сохранений черновиков конфликта (read-modify-write одного файла состояния). */
   private readonly conflictSaveQueues = new Map<string, Promise<unknown>>();
+  /** Очередь batch-мержей по пути проекта (одновременно обрабатывается один batch). */
+  private readonly batchQueues = new Map<string, Promise<unknown>>();
+  /** Рассылка `session:updated`/`tasks:changed` после batch-мержа (регистрирует gateway). */
+  private worktreeMergeNotifier:
+    | ((
+        ownerId: string,
+        projectId: string,
+        changed: WorktreeMergeSessionChange[],
+      ) => void)
+    | null = null;
+
+  /** Регистрирует обработчик уведомлений о изменениях сессий после batch-мержа. */
+  setWorktreeMergeNotifier(
+    notifier: (ownerId: string, projectId: string, changed: WorktreeMergeSessionChange[]) => void,
+  ): void {
+    this.worktreeMergeNotifier = notifier;
+  }
 
   constructor(
     @InjectRepository(Session) private readonly sessions: Repository<Session>,
@@ -111,6 +136,7 @@ export class SessionsService implements OnModuleInit {
 
   async onModuleInit(): Promise<void> {
     await this.recoverAllWorktreeMerges().catch(() => undefined);
+    void this.recoverWorktreeMergeBatches().catch(() => undefined);
   }
 
   async findAll(ownerId: string, projectId?: string) {
@@ -654,14 +680,33 @@ export class SessionsService implements OnModuleInit {
     return toFileDetails(file);
   }
 
+  private normalizeConflictFileInput(input: WorktreeConflictFileSaveInput): {
+    path: string;
+    content?: string;
+    deleted?: boolean;
+    resolved?: boolean;
+    choice?: 'ours' | 'theirs' | 'delete';
+  } {
+    const normalizedPath = String(input?.path ?? '').trim();
+    const rawChoice = input?.choice ?? input?.side ?? input?.take;
+    const choice =
+      rawChoice === 'ours' || rawChoice === 'theirs' || rawChoice === 'delete'
+        ? rawChoice
+        : undefined;
+    const content = typeof input?.content === 'string' ? input.content : undefined;
+    const deleted = typeof input?.deleted === 'boolean' ? input.deleted : undefined;
+    const resolved = typeof input?.resolved === 'boolean' ? input.resolved : undefined;
+    return { path: normalizedPath, content, deleted, resolved, choice };
+  }
+
   async saveWorktreeConflictFile(
     ownerId: string,
     sessionId: string,
     input: WorktreeConflictFileSaveInput,
   ): Promise<WorktreeConflictFileDetails & { conflict: WorktreeConflictSummary }> {
     const { state } = await this.requireConflictContext(ownerId, sessionId);
-    const normalizedPath = String(input?.path ?? '').trim();
-    if (!normalizedPath) {
+    const normalized = this.normalizeConflictFileInput(input);
+    if (!normalized.path) {
       throw mergeErrorException({
         code: 'NOT_FOUND',
         message: 'Не указан путь файла конфликта',
@@ -669,14 +714,6 @@ export class SessionsService implements OnModuleInit {
         recoverable: false,
       });
     }
-    const rawChoice = input.choice ?? input.side ?? input.take;
-    const choice =
-      rawChoice === 'ours' || rawChoice === 'theirs' || rawChoice === 'delete'
-        ? rawChoice
-        : undefined;
-    const content = typeof input.content === 'string' ? input.content : undefined;
-    const deleted = typeof input.deleted === 'boolean' ? input.deleted : undefined;
-    const resolved = typeof input.resolved === 'boolean' ? input.resolved : undefined;
     const result = await this.withConflictQueue(state.conflictId, async () => {
       const fresh = await this.mergeJobs.readConflict(
         path.resolve(state.projectPath),
@@ -692,13 +729,7 @@ export class SessionsService implements OnModuleInit {
       }
       try {
         const store = this.mergeJobs.conflictStore();
-        return await saveConflictFileState(store, fresh, {
-          path: normalizedPath,
-          content,
-          deleted,
-          resolved,
-          choice,
-        });
+        return await saveConflictFileState(store, fresh, normalized);
       } catch (error) {
         throw mergeErrorException({
           code: 'NOT_FOUND',
@@ -710,6 +741,95 @@ export class SessionsService implements OnModuleInit {
     });
     return {
       ...toFileDetails(result.file),
+      conflict: toConflictSummary(result.state),
+    };
+  }
+
+  /**
+   * Bulk-сохранение разрешений конфликта: применяет массив изменений файлов
+   * за один запрос и одну сериализованную операцию очереди (валидация/ошибки
+   * те же, что у одиночного `conflict/file`).
+   */
+  async saveWorktreeConflictFiles(
+    ownerId: string,
+    sessionId: string,
+    inputs: WorktreeConflictFileSaveInput[],
+  ): Promise<{ files: WorktreeConflictFileDetails[]; conflict: WorktreeConflictSummary }> {
+    const { state } = await this.requireConflictContext(ownerId, sessionId);
+    const list = (Array.isArray(inputs) ? inputs : []).map((item) =>
+      this.normalizeConflictFileInput(item),
+    );
+    if (list.length === 0) {
+      throw mergeErrorException({
+        code: 'NOT_FOUND',
+        message: 'Не переданы файлы конфликта для сохранения',
+        stage: 'prepared',
+        recoverable: false,
+      });
+    }
+    const result = await this.withConflictQueue(state.conflictId, async () => {
+      const fresh = await this.mergeJobs.readConflict(
+        path.resolve(state.projectPath),
+        state.conflictId,
+      );
+      if (!fresh) {
+        throw mergeErrorException({
+          code: 'NOT_FOUND',
+          message: 'Активное разрешение конфликта не найдено',
+          stage: 'prepared',
+          recoverable: false,
+        });
+      }
+      // Сначала проверяем весь список, чтобы ошибка в одном файле не
+      // оставляла частично применённые изменения.
+      for (const item of list) {
+        if (!item.path) {
+          throw mergeErrorException({
+            code: 'NOT_FOUND',
+            message: 'Не указан путь файла конфликта',
+            stage: 'prepared',
+            recoverable: false,
+          });
+        }
+        const file = fresh.files.find((entry) => entry.path === item.path);
+        if (!file) {
+          throw mergeErrorException({
+            code: 'NOT_FOUND',
+            message: `Файл не найден в конфликте: ${item.path}`,
+            stage: 'prepared',
+            recoverable: false,
+          });
+        }
+        if (file.autoMerged) {
+          throw mergeErrorException({
+            code: 'NOT_FOUND',
+            message: `Файл не является конфликтным: ${item.path}`,
+            stage: 'prepared',
+            recoverable: false,
+          });
+        }
+      }
+      const store = this.mergeJobs.conflictStore();
+      let current = fresh;
+      const savedFiles = [];
+      try {
+        for (const item of list) {
+          const saved = await saveConflictFileState(store, current, item);
+          current = saved.state;
+          savedFiles.push(saved.file);
+        }
+      } catch (error) {
+        throw mergeErrorException({
+          code: 'NOT_FOUND',
+          message: error instanceof Error ? error.message : String(error),
+          stage: 'prepared',
+          recoverable: false,
+        });
+      }
+      return { state: current, files: savedFiles };
+    });
+    return {
+      files: result.files.map((file) => toFileDetails(file)),
       conflict: toConflictSummary(result.state),
     };
   }
@@ -744,7 +864,11 @@ export class SessionsService implements OnModuleInit {
   async completeWorktreeConflict(
     ownerId: string,
     sessionId: string,
-  ): Promise<{ session: Session; merge: WorktreeMergeResult }> {
+  ): Promise<{
+    session: Session;
+    merge: WorktreeMergeResult;
+    batch?: WorktreeMergeAllResult | null;
+  }> {
     const { project } = await this.findOwnedWithProject(ownerId, sessionId).catch((error) => {
       if (error instanceof NotFoundException) {
         throw mergeErrorException({
@@ -772,10 +896,17 @@ export class SessionsService implements OnModuleInit {
           .removeConflict(project.path, staleConflict.conflictId)
           .catch(() => undefined);
       }
-      return {
+      const already = {
         session: freshSession,
         merge: this.alreadyMergedResult(freshSession.worktree.branch),
       };
+      const batch = await this.continueBatchAfterConflict(
+        ownerId,
+        project.path,
+        sessionId,
+        already.merge,
+      ).catch(() => null);
+      return { ...already, ...(batch ? { batch } : {}) };
     }
 
     const state = await this.mergeJobs
@@ -858,7 +989,14 @@ export class SessionsService implements OnModuleInit {
       throw error;
     }
     const finished = await this.mergeJobs.waitForJob(project.path, job.jobId);
-    return this.finalizeMergeJob(project.path, sessionId, finished);
+    const completed = await this.finalizeMergeJob(project.path, sessionId, finished);
+    const batch = await this.continueBatchAfterConflict(
+      ownerId,
+      project.path,
+      sessionId,
+      completed.merge,
+    ).catch(() => null);
+    return { ...completed, ...(batch ? { batch } : {}) };
   }
 
   private alreadyMergedResult(branch: string, jobId?: string | null): WorktreeMergeResult {
@@ -1320,6 +1458,727 @@ export class SessionsService implements OnModuleInit {
       );
     }
     return this.mergeWorktree(ownerId, match.id);
+  }
+
+  private async enqueueBatchOp<T>(projectPath: string, task: () => Promise<T>): Promise<T> {
+    const key = path.resolve(projectPath);
+    const previous = this.batchQueues.get(key);
+    const run = (previous ? previous.catch(() => undefined) : Promise.resolve()).then(task);
+    const tracked = run.catch(() => undefined);
+    this.batchQueues.set(key, tracked);
+    void tracked.finally(() => {
+      if (this.batchQueues.get(key) === tracked) {
+        this.batchQueues.delete(key);
+      }
+    });
+    return run;
+  }
+
+  private isActiveWorktreeSession(session: Session): boolean {
+    const worktree = session.worktree;
+    return Boolean(worktree && !worktree.mergedAt && !worktree.missingAt);
+  }
+
+  private sessionCreatedTime(session: Session): number {
+    const value = session.createdAt as unknown;
+    const time = value instanceof Date ? value.getTime() : Date.parse(String(value ?? ''));
+    return Number.isFinite(time) ? time : 0;
+  }
+
+  /**
+   * Список активных (не вмерженных и не потерянных) worktree-сессий проекта с
+   * предварительной оценкой изменений/конфликтов (dry-run merge-preview).
+   */
+  async pendingWorktreeMerges(
+    ownerId: string,
+    projectId?: string,
+  ): Promise<WorktreePendingMergeItem[]> {
+    const normalizedProjectId = projectId?.trim() || undefined;
+    const sessions = await this.sessions.find({
+      where: normalizedProjectId ? { ownerId, projectId: normalizedProjectId } : { ownerId },
+    });
+    const projectCache = new Map<string, Project | null>();
+    const resolveProject = async (id: string): Promise<Project | null> => {
+      if (projectCache.has(id)) return projectCache.get(id) ?? null;
+      const project = await this.projects.findOne({ where: { id } }).catch(() => null);
+      projectCache.set(id, project ?? null);
+      return project ?? null;
+    };
+    const items: WorktreePendingMergeItem[] = [];
+    for (const session of sessions) {
+      const worktree = session.worktree;
+      if (!worktree || worktree.mergedAt || worktree.missingAt) continue;
+      const createdTime = this.sessionCreatedTime(session);
+      const item: WorktreePendingMergeItem = {
+        sessionId: session.id,
+        title: session.title ?? '',
+        branch: worktree.branch,
+        baseBranch: worktree.baseBranch ?? null,
+        taskId: worktree.taskId ?? null,
+        createdAt:
+          createdTime > 0
+            ? new Date(createdTime).toISOString()
+            : worktree.createdAt || new Date(0).toISOString(),
+        hasChanges: null,
+        hasConflicts: null,
+        conflicts: [],
+      };
+      try {
+        const project = await resolveProject(session.projectId);
+        if (!project) {
+          item.previewError = 'Проект сессии не найден';
+        } else {
+          const commitMessage = await this.buildCommitMessage(project, session, worktree);
+          const existingConflict = await this.mergeJobs
+            .findConflictBySession(project.path, session.id)
+            .catch(() => null);
+          const preview = await buildWorktreeMergePreview({
+            projectPath: project.path,
+            projectId: project.id,
+            sessionId: session.id,
+            worktree,
+            commitMessage,
+            existingConflictId: existingConflict?.conflictId ?? null,
+          });
+          item.hasChanges = preview.hasChanges;
+          item.hasConflicts = preview.hasConflicts;
+          item.conflicts = preview.conflicts;
+          item.branchConflicts = preview.branchConflicts;
+          item.workingCopyConflicts = preview.workingCopyConflicts;
+          item.existingConflictId = preview.existingConflictId;
+        }
+      } catch (error) {
+        item.previewError = error instanceof Error ? error.message : String(error);
+      }
+      items.push(item);
+    }
+    items.sort((a, b) => {
+      const diff = Date.parse(a.createdAt) - Date.parse(b.createdAt);
+      return Number.isFinite(diff) && diff !== 0 ? diff : a.sessionId.localeCompare(b.sessionId);
+    });
+    return items;
+  }
+
+  private async resolveMergeAllProject(
+    ownerId: string,
+    input: WorktreeMergeAllInput,
+  ): Promise<Project | null> {
+    const projectId = input.projectId?.trim();
+    if (projectId) {
+      const project = await this.projects
+        .findOne({ where: { id: projectId, ownerId } })
+        .catch(() => null);
+      if (!project) {
+        throw mergeErrorException({
+          code: 'NOT_FOUND',
+          message: 'Проект не найден',
+          stage: 'prepared',
+          recoverable: false,
+        });
+      }
+      return project;
+    }
+    const sessionIds = (input.sessionIds ?? [])
+      .map((id) => String(id ?? '').trim())
+      .filter(Boolean);
+    for (const sessionId of sessionIds) {
+      const session = await this.sessions
+        .findOne({ where: { id: sessionId, ownerId } })
+        .catch(() => null);
+      if (session) {
+        const project = await this.projects
+          .findOne({ where: { id: session.projectId, ownerId } })
+          .catch(() => null);
+        if (project) return project;
+      }
+    }
+    const cwd = input.cwd?.trim();
+    if (cwd) {
+      const resolved = path.resolve(cwd);
+      const ownerSessions = await this.sessions.find({ where: { ownerId } }).catch(() => []);
+      const sessionMatch = ownerSessions.find((session) => {
+        const worktree = session.worktree;
+        if (!worktree?.path) return false;
+        const worktreePath = path.resolve(worktree.path);
+        return (
+          resolved === worktreePath || resolved.startsWith(`${worktreePath}${path.sep}`)
+        );
+      });
+      if (sessionMatch) {
+        const project = await this.projects
+          .findOne({ where: { id: sessionMatch.projectId, ownerId } })
+          .catch(() => null);
+        if (project) return project;
+      }
+      const projects = await this.projects.find({ where: { ownerId } }).catch(() => []);
+      const projectMatches = projects
+        .filter((project) => {
+          if (!project.path) return false;
+          const projectPath = path.resolve(project.path);
+          return resolved === projectPath || resolved.startsWith(`${projectPath}${path.sep}`);
+        })
+        .sort((a, b) => path.resolve(b.path).length - path.resolve(a.path).length);
+      if (projectMatches.length > 0) return projectMatches[0];
+    }
+    throw mergeErrorException({
+      code: 'NOT_FOUND',
+      message: 'Не удалось определить проект для пакетного мержа (укажите projectId, sessionIds или cwd)',
+      stage: 'prepared',
+      recoverable: false,
+    });
+  }
+
+  private async findBatchForOwner(
+    ownerId: string,
+    batchId: string,
+    projectId?: string,
+  ): Promise<{ project: Project; batch: WorktreeMergeBatch } | null> {
+    let projects: Project[];
+    const normalizedProjectId = projectId?.trim();
+    if (normalizedProjectId) {
+      const project = await this.projects
+        .findOne({ where: { id: normalizedProjectId, ownerId } })
+        .catch(() => null);
+      projects = project ? [project] : [];
+    } else {
+      projects = await this.projects.find({ where: { ownerId } }).catch(() => []);
+    }
+    for (const project of projects) {
+      const batch = await this.mergeJobs.readBatch(project.path, batchId).catch(() => null);
+      if (batch && batch.ownerId === ownerId) {
+        return { project, batch };
+      }
+    }
+    return null;
+  }
+
+  private makeBatchEntry(session: Session): WorktreeMergeBatchEntry {
+    const worktree = session.worktree;
+    return {
+      sessionId: session.id,
+      title: session.title ?? '',
+      branch: worktree?.branch ?? null,
+      baseBranch: worktree?.baseBranch ?? null,
+      taskId: worktree?.taskId ?? null,
+      status: 'pending',
+      updatedAt: new Date().toISOString(),
+    };
+  }
+
+  /**
+   * Пакетный мерж активных worktree-сессий проекта: создаёт batch-job
+   * (`<DATA_DIR>/merge-batches/<projectKey>/<batchId>.json`) и последовательно
+   * прогоняет существующий merge по каждой сессии. `batchId`/`resume`
+   * продолжают сохранённый batch (идемпотентно, без дублей мержей).
+   */
+  async mergeAllWorktrees(
+    ownerId: string,
+    input: WorktreeMergeAllInput,
+  ): Promise<WorktreeMergeAllResult> {
+    let batchIdInput = input.batchId?.trim();
+    let resumeTarget: { project: Project; batch: WorktreeMergeBatch } | null = null;
+    if (!batchIdInput && input.resume === true) {
+      const resumeProject = await this.resolveMergeAllProject(ownerId, input);
+      const batches = resumeProject
+        ? await this.mergeJobs.listBatches(resumeProject.path).catch(() => [])
+        : [];
+      const latest = batches
+        .filter((batch) => batch.ownerId === ownerId && batch.status !== 'completed')
+        .sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)))[0];
+      if (!resumeProject || !latest) {
+        throw mergeErrorException({
+          code: 'NOT_FOUND',
+          message: 'Незавершённый batch мержа не найден',
+          stage: 'prepared',
+          recoverable: false,
+        });
+      }
+      batchIdInput = latest.batchId;
+      resumeTarget = { project: resumeProject, batch: latest };
+    }
+    if (batchIdInput) {
+      const found =
+        resumeTarget ?? (await this.findBatchForOwner(ownerId, batchIdInput, input.projectId));
+      if (!found) {
+        throw mergeErrorException({
+          code: 'NOT_FOUND',
+          message: `Batch мержа не найден: ${batchIdInput}`,
+          stage: 'prepared',
+          recoverable: false,
+        });
+      }
+      const projectPath = path.resolve(found.project.path);
+      const batchId = batchIdInput;
+      return this.enqueueBatchOp(projectPath, async () => {
+        const fresh = await this.mergeJobs.readBatch(projectPath, batchId);
+        if (!fresh || fresh.ownerId !== ownerId) {
+          throw mergeErrorException({
+            code: 'NOT_FOUND',
+            message: `Batch мержа не найден: ${batchId}`,
+            stage: 'prepared',
+            recoverable: false,
+          });
+        }
+        if (fresh.status === 'completed') {
+          return this.buildBatchResult(fresh, []);
+        }
+        return this.processBatch(fresh, []);
+      });
+    }
+
+    const project = await this.resolveMergeAllProject(ownerId, input);
+    if (!project) {
+      throw mergeErrorException({
+        code: 'NOT_FOUND',
+        message: 'Проект для пакетного мержа не найден',
+        stage: 'prepared',
+        recoverable: false,
+      });
+    }
+
+    const allSessions = await this.sessions.find({
+      where: { ownerId, projectId: project.id },
+    });
+    const byId = new Map(allSessions.map((session) => [session.id, session]));
+    const requestedIds = (input.sessionIds ?? [])
+      .map((id) => String(id ?? '').trim())
+      .filter(Boolean);
+    const targetSessions: Session[] = [];
+    const unknownIds: string[] = [];
+    if (requestedIds.length > 0) {
+      const seen = new Set<string>();
+      for (const id of requestedIds) {
+        if (seen.has(id)) continue;
+        seen.add(id);
+        const session = byId.get(id);
+        if (session) targetSessions.push(session);
+        else unknownIds.push(id);
+      }
+    } else {
+      for (const session of allSessions) {
+        if (this.isActiveWorktreeSession(session)) targetSessions.push(session);
+      }
+    }
+    targetSessions.sort((a, b) => {
+      const diff = this.sessionCreatedTime(a) - this.sessionCreatedTime(b);
+      return diff !== 0 ? diff : a.id.localeCompare(b.id);
+    });
+
+    const entries: WorktreeMergeBatchEntry[] = targetSessions.map((session) =>
+      this.makeBatchEntry(session),
+    );
+    for (const id of unknownIds) {
+      entries.push({
+        sessionId: id,
+        title: '',
+        branch: null,
+        baseBranch: null,
+        taskId: null,
+        status: 'pending',
+        updatedAt: new Date().toISOString(),
+      });
+    }
+
+    const now = new Date().toISOString();
+    const batch: WorktreeMergeBatch = {
+      batchId: `batch-${Date.now()}-${randomUUID().slice(0, 8)}`,
+      ownerId,
+      projectId: project.id,
+      projectPath: path.resolve(project.path),
+      createdAt: now,
+      updatedAt: now,
+      status: 'running',
+      failFast: input.failFast === true,
+      entries,
+      blocked: null,
+    };
+    await this.mergeJobs.writeBatch(batch);
+    return this.enqueueBatchOp(project.path, async () => {
+      const fresh = await this.mergeJobs.readBatch(project.path, batch.batchId);
+      if (!fresh) {
+        throw mergeErrorException({
+          code: 'NOT_FOUND',
+          message: `Batch мержа не найден: ${batch.batchId}`,
+          stage: 'prepared',
+          recoverable: false,
+        });
+      }
+      return this.processBatch(fresh, []);
+    });
+  }
+
+  private notifyWorktreeMergeChanges(
+    ownerId: string,
+    projectId: string,
+    changed: WorktreeMergeSessionChange[],
+  ): void {
+    if (changed.length === 0 || !this.worktreeMergeNotifier) return;
+    try {
+      this.worktreeMergeNotifier(ownerId, projectId, changed);
+    } catch {
+      // рассылка не должна ломать batch
+    }
+  }
+
+  private async reconcileAfterBatch(
+    batch: WorktreeMergeBatch,
+    changed: Map<string, WorktreeMergeSessionChange>,
+  ): Promise<void> {
+    try {
+      const sessions = await this.sessions.find({
+        where: { ownerId: batch.ownerId, projectId: batch.projectId },
+      });
+      const reconciled = await this.reconcileWorktrees(sessions);
+      for (const session of reconciled) {
+        changed.set(session.id, {
+          sessionId: session.id,
+          worktree: session.worktree ? { ...session.worktree } : null,
+        });
+      }
+    } catch {
+      // сверка не должна ломать итог batch
+    }
+  }
+
+  private buildBatchResult(
+    batch: WorktreeMergeBatch,
+    changed: WorktreeMergeSessionChange[],
+  ): WorktreeMergeAllResult {
+    const merged = batch.entries
+      .filter((entry) => entry.status === 'merged')
+      .map((entry) => ({
+        sessionId: entry.sessionId,
+        title: entry.title,
+        branch: entry.branch,
+        commitHash: entry.commitHash ?? null,
+        committedChanges: Boolean(entry.committedChanges),
+        alreadyMerged: Boolean(entry.alreadyMerged),
+        ...(entry.jobId ? { jobId: entry.jobId } : {}),
+      }));
+    const skipped = batch.entries
+      .filter((entry) => entry.status === 'skipped')
+      .map((entry) => ({
+        sessionId: entry.sessionId,
+        title: entry.title,
+        branch: entry.branch,
+        code: entry.code ?? 'GIT_ERROR',
+        message: entry.message ?? '',
+      }));
+    const blocked = batch.blocked ?? null;
+    const blockedEntry = blocked
+      ? batch.entries.find((entry) => entry.sessionId === blocked.sessionId)
+      : null;
+    const conflict = blocked
+      ? { ...blocked, code: 'CONFLICT', message: blockedEntry?.message ?? null }
+      : null;
+    const remaining = batch.entries.filter(
+      (entry) => entry.status === 'pending' || entry.status === 'blocked',
+    ).length;
+    return {
+      batchId: batch.batchId,
+      projectId: batch.projectId,
+      status: batch.status === 'running' ? 'completed' : batch.status,
+      merged,
+      skipped,
+      conflict,
+      blocked,
+      conflictId: blocked?.conflictId ?? null,
+      remaining,
+      sessions: batch.entries.map((entry) => ({
+        ...entry,
+        ...(entry.conflicts ? { conflicts: [...entry.conflicts] } : {}),
+      })),
+      changed,
+    };
+  }
+
+  private async processBatch(
+    batch: WorktreeMergeBatch,
+    initialChanged: WorktreeMergeSessionChange[],
+  ): Promise<WorktreeMergeAllResult> {
+    const changed = new Map<string, WorktreeMergeSessionChange>();
+    for (const item of initialChanged) changed.set(item.sessionId, item);
+    const touch = () => {
+      batch.updatedAt = new Date().toISOString();
+    };
+    const save = async () => {
+      touch();
+      await this.mergeJobs.writeBatch(batch);
+    };
+    const finish = async (): Promise<WorktreeMergeAllResult> => {
+      await save();
+      await this.reconcileAfterBatch(batch, changed);
+      const list = [...changed.values()];
+      this.notifyWorktreeMergeChanges(batch.ownerId, batch.projectId, list);
+      return this.buildBatchResult(batch, list);
+    };
+
+    batch.status = 'running';
+    batch.blocked = null;
+    await save();
+
+    for (const entry of batch.entries) {
+      if (entry.status === 'merged' || entry.status === 'skipped') continue;
+      if (entry.status === 'blocked') {
+        entry.status = 'pending';
+        entry.code = null;
+        entry.message = null;
+        entry.conflictId = null;
+        delete entry.conflicts;
+      }
+      entry.updatedAt = new Date().toISOString();
+      let session: Session | null = null;
+      try {
+        session = await this.sessions.findOne({
+          where: { id: entry.sessionId, ownerId: batch.ownerId },
+        });
+      } catch {
+        session = null;
+      }
+      if (!session) {
+        entry.status = 'skipped';
+        entry.code = 'NOT_FOUND';
+        entry.message = 'Сессия не найдена';
+        entry.updatedAt = new Date().toISOString();
+        await save();
+        if (batch.failFast) {
+          batch.status = 'failed';
+          return finish();
+        }
+        continue;
+      }
+      entry.title = session.title?.trim() || entry.title || session.id;
+      const worktree = session.worktree;
+      if (!worktree) {
+        entry.status = 'skipped';
+        entry.code = 'NOT_FOUND';
+        entry.message = 'У сессии нет отдельной ветки (worktree)';
+        entry.updatedAt = new Date().toISOString();
+        await save();
+        if (batch.failFast) {
+          batch.status = 'failed';
+          return finish();
+        }
+        continue;
+      }
+      entry.branch = worktree.branch;
+      entry.baseBranch = worktree.baseBranch ?? null;
+      entry.taskId = worktree.taskId ?? null;
+      if (worktree.mergedAt) {
+        entry.status = 'merged';
+        entry.alreadyMerged = true;
+        entry.committedChanges = false;
+        entry.commitHash = worktree.mergedCommit ?? null;
+        entry.code = null;
+        entry.message = null;
+        entry.updatedAt = new Date().toISOString();
+        changed.set(session.id, {
+          sessionId: session.id,
+          worktree: { ...worktree },
+        });
+        await save();
+        continue;
+      }
+      if (worktree.missingAt) {
+        entry.status = 'skipped';
+        entry.code = 'NOT_FOUND';
+        entry.message = 'Ветка worktree потеряна';
+        entry.updatedAt = new Date().toISOString();
+        await save();
+        if (batch.failFast) {
+          batch.status = 'failed';
+          return finish();
+        }
+        continue;
+      }
+
+      try {
+        const result = await this.mergeWorktree(batch.ownerId, entry.sessionId);
+        entry.status = 'merged';
+        entry.code = null;
+        entry.message = null;
+        entry.conflictId = null;
+        delete entry.conflicts;
+        entry.commitHash = result.merge.commitHash ?? null;
+        entry.committedChanges = Boolean(result.merge.committedChanges);
+        entry.alreadyMerged = Boolean(result.merge.alreadyMerged);
+        entry.jobId = result.merge.jobId ?? null;
+        entry.updatedAt = new Date().toISOString();
+        changed.set(result.session.id, {
+          sessionId: result.session.id,
+          worktree: result.session.worktree ? { ...result.session.worktree } : null,
+        });
+        await save();
+        continue;
+      } catch (error) {
+        if (error instanceof WorktreeMergeException) {
+          const body = error.body;
+          if (body.code === 'CONFLICT') {
+            const details = (body.details ?? {}) as {
+              conflictId?: string;
+              conflicts?: unknown;
+            };
+            const conflictId =
+              typeof details.conflictId === 'string'
+                ? details.conflictId
+                : (body.jobId ?? null);
+            const conflicts = Array.isArray(details.conflicts)
+              ? details.conflicts.filter((item): item is string => typeof item === 'string')
+              : [];
+            entry.status = 'blocked';
+            entry.code = 'CONFLICT';
+            entry.message = body.message;
+            entry.conflictId = conflictId;
+            entry.conflicts = conflicts;
+            entry.updatedAt = new Date().toISOString();
+            const blocked: WorktreeMergeBatchBlocked = {
+              sessionId: entry.sessionId,
+              conflictId,
+              conflicts,
+              details: body.details,
+            };
+            batch.status = 'blocked';
+            batch.blocked = blocked;
+            return finish();
+          }
+          entry.status = 'skipped';
+          entry.code = body.code;
+          entry.message = body.message;
+          entry.updatedAt = new Date().toISOString();
+        } else {
+          entry.status = 'skipped';
+          entry.code = 'GIT_ERROR';
+          entry.message = error instanceof Error ? error.message : String(error);
+          entry.updatedAt = new Date().toISOString();
+        }
+        await save();
+        if (batch.failFast) {
+          batch.status = 'failed';
+          return finish();
+        }
+      }
+    }
+    batch.status = 'completed';
+    batch.blocked = null;
+    return finish();
+  }
+
+  /**
+   * Автопродолжение batch после `conflict/complete`: помечает заблокировавшую
+   * сессию вмерженной и запускает оставшиеся сессии batch.
+   */
+  private async continueBatchAfterConflict(
+    ownerId: string,
+    projectPath: string,
+    sessionId: string,
+    merge: WorktreeMergeResult,
+  ): Promise<WorktreeMergeAllResult | null> {
+    const batches = await this.mergeJobs.listBatches(projectPath).catch(() => []);
+    const pending = batches
+      .filter(
+        (batch) =>
+          batch.ownerId === ownerId &&
+          batch.status === 'blocked' &&
+          batch.blocked?.sessionId === sessionId,
+      )
+      .sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
+    const target = pending[0];
+    if (!target) return null;
+    return this.enqueueBatchOp(projectPath, async () => {
+      const fresh = await this.mergeJobs.readBatch(projectPath, target.batchId);
+      if (!fresh || fresh.ownerId !== ownerId) return null;
+      if (fresh.status === 'completed') return this.buildBatchResult(fresh, []);
+      if (fresh.status !== 'blocked' || fresh.blocked?.sessionId !== sessionId) {
+        return null;
+      }
+      const entry = fresh.entries.find((item) => item.sessionId === sessionId);
+      if (entry) {
+        entry.status = 'merged';
+        entry.code = null;
+        entry.message = null;
+        entry.conflictId = null;
+        delete entry.conflicts;
+        entry.commitHash = merge.commitHash ?? null;
+        entry.committedChanges = Boolean(merge.committedChanges);
+        entry.alreadyMerged = Boolean(merge.alreadyMerged);
+        entry.jobId = merge.jobId ?? null;
+        entry.updatedAt = new Date().toISOString();
+      }
+      fresh.blocked = null;
+      fresh.status = 'running';
+      fresh.updatedAt = new Date().toISOString();
+      await this.mergeJobs.writeBatch(fresh);
+      return this.processBatch(fresh, []);
+    });
+  }
+
+  /**
+   * Восстановление batch-мержей после рестарта API: незавершённые (`running`)
+   * продолжаются с места паузы, а заблокированные — если конфликт уже
+   * разрешён/вмержен или отменён.
+   */
+  private async recoverWorktreeMergeBatches(): Promise<void> {
+    let projects: Project[];
+    try {
+      projects = await this.projects.find();
+    } catch {
+      return;
+    }
+    for (const project of projects) {
+      let batches: WorktreeMergeBatch[];
+      try {
+        batches = await this.mergeJobs.listBatches(project.path);
+      } catch {
+        continue;
+      }
+      for (const batch of batches) {
+        try {
+          if (!batch.ownerId) continue;
+          if (batch.status === 'running') {
+            void this.enqueueBatchOp(project.path, async () => {
+              const fresh = await this.mergeJobs.readBatch(project.path, batch.batchId);
+              if (!fresh || fresh.status !== 'running') return;
+              await this.processBatch(fresh, []);
+            }).catch(() => undefined);
+            continue;
+          }
+          if (batch.status !== 'blocked' || !batch.blocked) continue;
+          const session = await this.sessions
+            .findOne({ where: { id: batch.blocked.sessionId } })
+            .catch(() => null);
+          if (!session) continue;
+          const merged = Boolean(session.worktree?.mergedAt);
+          if (merged) {
+            const merge: WorktreeMergeResult = {
+              merged: true,
+              branch: session.worktree?.branch ?? '',
+              commitHash: session.worktree?.mergedCommit ?? null,
+              committedChanges: false,
+              alreadyMerged: true,
+            };
+            void this.continueBatchAfterConflict(
+              batch.ownerId,
+              project.path,
+              batch.blocked.sessionId,
+              merge,
+            ).catch(() => undefined);
+            continue;
+          }
+          const conflict = await this.mergeJobs
+            .findConflictBySession(project.path, batch.blocked.sessionId)
+            .catch(() => null);
+          if (!conflict && session.worktree && !session.worktree.missingAt) {
+            void this.enqueueBatchOp(project.path, async () => {
+              const fresh = await this.mergeJobs.readBatch(project.path, batch.batchId);
+              if (!fresh || fresh.status !== 'blocked') return;
+              await this.processBatch(fresh, []);
+            }).catch(() => undefined);
+          }
+        } catch {
+          // восстановление одного batch не должно ломать остальные
+        }
+      }
+    }
   }
 
   /**

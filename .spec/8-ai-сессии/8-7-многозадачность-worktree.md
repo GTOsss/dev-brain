@@ -433,6 +433,7 @@
     - `GET /api/sessions/:id/worktree/conflict` — сводка активного разрешения (`conflictId`, `branch`/`baseBranch`, `expectedHead`/`branchHead`, `files[]` со статусами `unresolved`/`resolved`, числом конфликтов, `autoMerged`, счётчики `conflictCount`/`resolvedFiles`/`totalFiles`) или `null`;
     - `GET /api/sessions/:id/worktree/conflict/file?path=...` — `base`/`ours`/`theirs`/`result`, `blocks`, метаданные (`binary`, `oursDeleted`/`theirsDeleted`, `truncated`, `nonConflicting`) и текущий черновик;
     - `PUT /api/sessions/:id/worktree/conflict/file` — `{ path, content?, deleted?, resolved?, choice? }`: автосохранение черновика при вводе/переключении файла/`Ctrl+S`, ручная отметка решённым/снятие, выбор стороны/удаления для бинарных и `modify/delete`/`delete/modify` (ответ — детали файла и обновлённая сводка `conflict`);
+    - `PUT /api/sessions/:id/worktree/conflict/files` — bulk-сохранение разрешений конфликта одним запросом: тело `{ files: [{ path, content?, deleted?, resolved?, choice? }] }` (также принимается голый массив элементов); элементы и валидация/ошибки те же, что у `conflict/file` (`NOT_FOUND` на пустой путь/неизвестный/неконфликтный файл), проверка всего списка идёт до применения изменений (без частичного сохранения), применение — одной сериализованной операцией очереди конфликта; ответ `{ files: WorktreeConflictFileDetails[], conflict: WorktreeConflictSummary }`;
     - `POST /api/sessions/:id/worktree/conflict/complete` — завершение (только когда все конфликтные файлы `resolved`, иначе `CONFLICT_NOT_RESOLVED` без побочных эффектов);
     - `DELETE /api/sessions/:id/worktree/conflict` — отмена разрешения (удаляет состояние и черновики, ветку/worktree не трогает);
     - `GET /api/sessions/:id/worktree/merge-status` — дополнен `hasConflict`/`conflictId`/`conflict` для восстановления экрана после перезагрузки/переподключения.
@@ -507,8 +508,99 @@
   восстанавливается так же по журналу. Проверка пересечения путей пользователя и ветки
   (`BOARD_DIRTY_CONFLICT`) выполняется до любых изменений основной папки.
 
+### Пакетный мерж активных веток
+
+- `GET /api/worktrees/pending?projectId=<id>` (ownerId берётся из JWT) — одним запросом
+  список активных (не вмерженных и не потерянных: `mergedAt`/`missingAt` пусты)
+  worktree-сессий проекта (без `projectId` — всех сессий владельца): элементы
+  `{ sessionId, title, branch, baseBranch, taskId, createdAt, hasChanges, hasConflicts,
+  conflicts[], branchConflicts[], workingCopyConflicts[], existingConflictId, previewError? }`,
+  отсортированные по `createdAt` (затем `sessionId`). `hasChanges`/`hasConflicts`/конфликты
+  — предварительная dry-run оценка по `buildWorktreeMergePreview` (ошибка чтения git не
+  ломает список: `hasChanges: null`, `hasConflicts: null`, `previewError`).
+- `POST /api/worktrees/merge-all` (JWT, HTTP 200) — тело `{ projectId?, sessionIds?,
+  all?, cwd?, failFast?, batchId?, resume? }`:
+  - без `batchId` создаёт batch-job в
+    `<DATA_DIR>/merge-batches/<projectKey>/<batchId>.json` (`projectKey` = первые 16
+    символов sha1 от `path.resolve(projectPath)`, как у merge-jobs; `batchId =
+    batch-<timestamp>-<8 hex>`). Проект определяется по `projectId`, иначе по первому
+    найденному `sessionId`, иначе по `cwd` (каталог внутри worktree-сессии или путь
+    проекта); не найден — `404 NOT_FOUND` (ошибка в формате merge `{ code, message,
+    stage, recoverable }`);
+  - состав batch: явные `sessionIds` (порядок сортируется по `createdAt` сессии по
+    возрастанию, дубли убираются; неизвестный id попадает в `skipped` с `NOT_FOUND`),
+    иначе (`all: true` или без `sessionIds`) — все активные worktree-сессии проекта;
+  - формат batch-файла: `{ batchId, ownerId, projectId, projectPath, createdAt,
+    updatedAt, status: 'running' | 'blocked' | 'completed' | 'failed', failFast,
+    entries: [{ sessionId, title, branch, baseBranch, taskId, status: 'pending' |
+    'merged' | 'skipped' | 'blocked', code?, message?, conflictId?, conflicts?,
+    commitHash?, committedChanges?, alreadyMerged?, jobId?, updatedAt? }], blocked:
+    { sessionId, conflictId, conflicts[], details? } | null }`; запись атомарная
+    (`writeJsonAtomic`), batch переживает рестарт API;
+  - сессии прогоняются строго последовательно через существующий `mergeWorktree`
+    (merge-worker проекта, single-flight на проект): следующая сессия видит актуальный
+    `HEAD` основной ветки после предыдущей; для каждой сессии сохраняется результат в
+    batch-файл до перехода к следующей;
+  - чистый мерж (включая идемпотентный `alreadyMerged`) — запись `merged` (с
+    `commitHash`/`committedChanges`/`alreadyMerged`/`jobId`), переход к следующей;
+  - `CONFLICT` — сессия помечается `blocked` (с `conflictId`, `conflicts`, `message`),
+    `blocked` batch заполняется, batch переходит в `status: 'blocked'` и возвращается
+    `{ batchId, projectId, status: 'blocked', merged, skipped, conflict, blocked, conflictId,
+    remaining, sessions, changed }`; основная ветка не меняется; сессии после
+    заблокировавшей остаются `pending`;
+  - `ACTIVE_RUN` / `MERGE_IN_PROGRESS` / `BRANCH_NOT_FOUND` (потерянная ветка или
+    отсутствие worktree) и прочие ошибки мержа (`NOT_FOUND`, `BOARD_DIRTY_CONFLICT`,
+    `BRANCH_MISMATCH`, `GIT_ERROR`, ...) — сессия помечается `skipped` с `code` и
+    `message`, batch продолжает следующие; при `failFast: true` batch останавливается
+    (`status: 'failed'`, оставшиеся `pending`), продолжить можно тем же `batchId`;
+  - итог: `{ batchId, projectId, status: 'completed' | 'blocked' | 'failed', merged:
+    [{ sessionId, title, branch, commitHash, committedChanges, alreadyMerged, jobId? }],
+    skipped: [{ sessionId, title, branch, code, message }], conflict: blocked-объект с
+    `code: 'CONFLICT'` и `message` (или `null`), blocked: blocked-объект | null,
+    conflictId: string | null, remaining: число сессий в `pending`/`blocked`, sessions:
+    entries[], changed: [{ sessionId, worktree }] }`;
+  - `POST .../merge-all` с `batchId` находит batch среди проектов владельца (или по
+    `projectId`) и продолжает его; `resume: true` без `batchId` берёт последний
+    незавершённый (`status !== 'completed'`) batch проекта (если его нет — `404
+    NOT_FOUND`): уже `merged`/`skipped` записи не трогаются и мержи не дублируются
+    (идемпотентность); `blocked`-сессия снова прогоняется через `mergeWorktree` (при
+    активном конфликте вернёт тот же `conflictId` и batch останется `blocked`);
+    завершённый batch возвращает итог без побочных эффектов; неизвестный `batchId` —
+    `404 NOT_FOUND`;
+  - после `POST /api/sessions/:id/worktree/conflict/complete` для заблокировавшей batch
+    сессии batch автоматически продолжается: запись получает `merged`, `blocked`
+    очищается, прогоняются оставшиеся сессии (ответ `complete` получает поле `batch?` с
+    новым итогом/следующим конфликтом); при отменённом конфликте (`DELETE .../conflict`)
+    batch остаётся `blocked` до явного продолжения с `batchId`;
+  - батч-операции и `conflict/complete` сериализуются по пути проекта (`batchQueues` —
+    один прогон batch на проект), поэтому параллельные запросы не создают дублей мержей;
+  - в конце прогона (включая `blocked`/`failed`) выполняется сверка
+    `reconcileWorktrees` по сессиям проекта (актуализация `mergedAt`/`missingAt`),
+    рассылаются `session:updated` по каждой изменённой сессии и `tasks:changed` в
+    проекте (через `setWorktreeMergeNotifier`, регистрируемый gateway) — без
+    обязательного ручного `GET /sessions`;
+  - восстановление после рестарта API (`recoverWorktreeMergeBatches` в
+    `onModuleInit` после восстановления merge-job'ов): незавершённые batch'и
+    (`status: 'running'`) продолжаются с места паузы с учётом уже записанных записей
+    (вмерженные/пропущенные не дублируются); `blocked` batch продолжается, если
+    заблокировавшая сессия уже вмержена (`mergedAt`) или её конфликт отменён/исчез, а
+    ветка активна; ошибки восстановления одного batch не ломают остальные;
+- CLI `dev-brain worktree merge-all` (короткая форма `dev-brain merge-all`): опции
+  `--all`, `--session <id>` (можно несколько), `--project <id>`, `--batch <batchId>`,
+  `--cwd <dir>`, `--json`; всегда отправляет вычисленный `cwd`
+  (`path.resolve(--cwd ?? process.cwd())`) в `POST /api/worktrees/merge-all` с токеном
+  `DEV_BRAIN_TOKEN`; при `--json` печатает в stdout исходный JSON ответа
+  (`batchId`, `merged`/`skipped`, `conflict`/`conflictId`, `remaining`); без `--json` —
+  человекочитаемую сводку «Вмержено N из M, осталось K» (при конфликте — «…, конфликт в
+  сессии …»), строки `batch <batchId>`, `conflict <sessionId> <conflictId>`, список
+  оставшихся сессий и подсказку `dev-brain worktree merge-all --batch <batchId>`;
+  коды выхода: `0` — `status: completed`, `1` — `status: blocked`/`failed` или ошибка
+  API/сети, `2` — неизвестная команда/usage.
+
 ### Штатный мерж для harness-агента (CLI)
 
+- Команда `dev-brain worktree merge-all` (пакетный мерж) и её контракт описаны в разделе
+  «Пакетный мерж активных веток» выше.
 - `OpencodeService.prepareEnvironment` → `ensureCliShim` создаёт в
   `<DATA_DIR>/opencode/bin` обёртки `dev-brain` (sh-скрипт
   `exec "<node>" "<path>/worktrees/dev-brain-cli.js" "$@"`) и `dev-brain.cmd`
@@ -559,13 +651,18 @@
   <message>` и код 1. Конфликт (`CONFLICT`) на выходе даёт `conflict <conflictId>` в stderr и
   код 1.
 - Fast-команда `merge` в `AGENTS.md` предписывает агенту вызывать `dev-brain worktree
-  merge` (из каталога worktree сессия определяется сама, из основного проекта нужно указать
-  `--branch <ветка>` или `--session <id>`), а не выполнять ручной `git merge` /
-  `git worktree remove` / `git branch -d`. Авто-коммит незакоммиченных изменений worktree,
-  squash-мерж (один коммит на сессию), удаление worktree/ветки и обновление статуса сессии
-  делает сервер; при ошибке CLI (конфликт, активный прогон, не та ветка в основной папке,
-  неоднозначность выбора) агент сообщает её пользователю и не обходит штатный мерж ручным
-  git.
+  merge` для одной сессии (из каталога worktree сессия определяется сама, из основного
+  проекта нужно указать `--branch <ветка>` или `--session <id>`) или `dev-brain worktree
+  merge-all --json` для всех активных worktree-сессий проекта, а не выполнять ручной
+  `git merge` / `git worktree remove` / `git branch -d`. Авто-коммит незакоммиченных
+  изменений worktree, squash-мерж (один коммит на сессию), удаление worktree/ветки,
+  синхронизация статусов и пакетный batch с автопродолжением после `conflict/complete`
+  делаются сервером. При конфликте (`blocked`, exit code 1) агент разрешает конфликт по
+  skill `.opencode/skills/merge/SKILL.md`: читает `base`/`ours`/`theirs`/`result`, сохраняет
+  решения через bulk `PUT .../worktree/conflict/files`, вызывает `POST .../conflict/complete`
+  (batch продолжается автоматически) или `dev-brain worktree merge-all --batch <batchId>`,
+  затем проверяет статусы сессий/задач и при необходимости актуализирует задачу/спеку. При
+  ошибке CLI агент сообщает её пользователю и не обходит штатный мерж ручным git.
 
 ### Сверка статуса с git
 
@@ -600,21 +697,21 @@
 | `server/src/worktrees/worktree-diff.ts` | Diff ветки worktree: `resolveWorktreeDiffRange` (`baseSnapshot` → рабочая копия worktree / `mergedCommit^..mergedCommit`), `getWorktreeDiffSummary`, `getWorktreeFileDiff`, `getWorktreeFileDiffContents` |
 | `server/src/worktrees/worktree-merge.engine.ts` | Атомарный merge-движок: `executeMergeJob` (`merge-tree`/`commit-tree`/`update-ref`/`reset`/`stash pop`, fallback `merge --squash`, авто-коммит worktree, проверка пересечений, запись стадий в журнал, создание конфликтного состояния через `ConflictStore`), `executeConflictCompletion` (завершение конфликта через временный `GIT_INDEX_FILE`, stale-проверка `CONFLICT_STALE`, CAS `update-ref`/reset/stash), `recoverInterruptedJob`, `restoreStashIfPresent`, `appendWorktreeMergeLog`, атомарное чтение/запись JSON, git-хелперы |
 | `server/src/worktrees/worktree-conflict.ts` | `ConflictStore` (`<DATA_DIR>/merge-conflicts/<projectKey>/<conflictId>.json`), сборка состояния конфликта (`createWorktreeConflictState`: base/ours/theirs/result, diff3-блоки, типы `content`/`add/add`/`modify/delete`/`delete/modify`/`binary`, `autoMerged`-файлы, лимиты/`truncated`; явные `mergeBase`/`oursRef`/`theirsRef`, `kind: 'branch' | 'working-copy'`, `targetCommit`/`workingCopySnapshot`, `skipSave` для предпросмотра), `parseConflictBlocks`, `toConflictSummary`/`toFileDetails`, `saveConflictFile` (черновики/выбор стороны/решён) |
-| `server/src/worktrees/worktree-merge-jobs.service.ts` | `WorktreeMergeJobsService`: пути `<DATA_DIR>/merge-jobs`, job-файлы, lock/mutex проекта, запуск detached worker'а (`spawn(..., { detached: true, stdio: 'ignore' })`), `waitForJob`, `recoverProjectJobs`, `getActiveJob`, `getLatestJobForSession`, `mergeStatus`; обёртки `ConflictStore` (`readConflict`/`saveConflict`/`listConflicts`/`findConflictBySession`/`findConflictByProject`/`removeConflict`), поля job'а `mode`/`conflictId`/`projectId` |
+| `server/src/worktrees/worktree-merge-jobs.service.ts` | `WorktreeMergeJobsService`: пути `<DATA_DIR>/merge-jobs` и `<DATA_DIR>/merge-batches/<projectKey>`, job-файлы, lock/mutex проекта, запуск detached worker'а (`spawn(..., { detached: true, stdio: 'ignore' })`), `waitForJob`, `recoverProjectJobs`, `getActiveJob`, `getLatestJobForSession`, `mergeStatus`; batch-файлы (`readBatch`/`writeBatch`/`listBatches`, санитизация `batchId`); обёртки `ConflictStore` (`readConflict`/`saveConflict`/`listConflicts`/`findConflictBySession`/`findConflictByProject`/`removeConflict`), поля job'а `mode`/`conflictId`/`projectId` |
 | `server/src/worktrees/merge-worker.ts` | Detached worker мержа: читает job, обновляет PID/lock, вызывает `executeMergeJob` или `executeConflictCompletion` (режим `complete`), передаёт `ConflictStore`, пишет журнал/лог, освобождает lock; тестовые хуки задержки/падения на стадии (`DEV_BRAIN_MERGE_TEST_*`) |
 | `server/src/worktrees/worktree-merge.exception.ts` | `WorktreeMergeException` (Nest-исключение с телом `{ code, message, details?, stage?, recoverable, jobId? }`), `mergeErrorException`, `buildMergeErrorBody`, маппинг кодов в HTTP-статусы (`MERGE_IN_PROGRESS` 409, `NOT_FOUND` 404) |
-| `server/src/worktrees/worktree.types.ts` | `SessionWorktree` (`baseCommit`, `baseSnapshot`, `mergedCommit`, `missingAt`, `taskTitle`/`taskType`/`taskScope`/`sessionTitle`), `WorktreeCreateInput`, `WorktreeMergeInput`, `WorktreeMergeResult` (`alreadyMerged`, `jobId`), `WorktreeInspection`, `WorktreeMergeJob` (`baseSnapshot`, `workingTree`, `mode`, `conflictId`)/`WorktreeMergeJobStage`/`WorktreeMergeJobStep`, `MergeProjectLock`, `WorktreeMergeErrorCode`/`WorktreeMergeErrorBody`, `WorktreeMergeStatus`, `WorktreeMergePreview`/`WorktreePreviewCommit`/`WorktreePreviewFileEntry`, `WorktreeDiffSummary`/`WorktreeDiffContents` |
+| `server/src/worktrees/worktree.types.ts` | `SessionWorktree` (`baseCommit`, `baseSnapshot`, `mergedCommit`, `missingAt`, `taskTitle`/`taskType`/`taskScope`/`sessionTitle`), `WorktreeCreateInput`, `WorktreeMergeInput`, `WorktreeMergeResult` (`alreadyMerged`, `jobId`), `WorktreeInspection`, `WorktreeMergeJob` (`baseSnapshot`, `workingTree`, `mode`, `conflictId`)/`WorktreeMergeJobStage`/`WorktreeMergeJobStep`, `MergeProjectLock`, `WorktreeMergeErrorCode`/`WorktreeMergeErrorBody`, `WorktreeMergeStatus`, `WorktreeMergePreview`/`WorktreePreviewCommit`/`WorktreePreviewFileEntry`, `WorktreeDiffSummary`/`WorktreeDiffContents`, batch-типы `WorktreeMergeBatch`/`WorktreeMergeBatchEntry`/`WorktreeMergeBatchBlocked`/`WorktreeMergeAllInput`/`WorktreeMergeAllResult`/`WorktreePendingMergeItem`/`WorktreeMergeSessionChange` |
 | `server/src/worktrees/worktree-names.ts` | Транслитерация кириллицы, slug для ветки/scope (`slugifyWorktreePart`), безопасная часть ветки (`safeBranchPart`) |
 | `server/src/worktrees/worktree-commit-message.ts` | Дефолтный шаблон сообщения мержа, подстановки `{{type}}`/`{{scope}}`/`{{taskTitle}}`/`{{taskId}}`/`{{sessionTitle}}`/`{{branch}}` с трансформациями `|lowerFirst`/`|lower`/`|upper`, очистка пустых скобок |
-| `server/src/worktrees/dev-brain-cli.ts` | CLI `dev-brain worktree merge` / `merge` для harness-агента: разбор аргументов (`--session`/`-s`, `--branch`/`-b`, `--cwd`, `--opt=value`), проверка `DEV_BRAIN_TOKEN`, `POST /api/worktrees/merge` с вычисленным `cwd`, человекочитаемый stdout без `merge.jobId`, stderr с `code`/`jobId`/`conflictId`, коды выхода 0/1/2 |
-| `server/src/worktrees/worktrees.controller.ts`, `dto/merge-worktree.dto.ts` | `POST /api/worktrees/merge` (`MergeWorktreeDto`: `sessionId?`/`branch?`/`cwd?`) → `SessionsService.mergeWorktreeByLocation` + broadcast `session:updated` |
+| `server/src/worktrees/dev-brain-cli.ts` | CLI `dev-brain worktree merge` / `merge` и `merge-all` для harness-агента: разбор аргументов (`--session`/`-s` с повтором для `merge-all`, `--branch`/`-b`, `--cwd`, `--all`, `--project`, `--batch`, `--json`, `--opt=value`), проверка `DEV_BRAIN_TOKEN`, `POST /api/worktrees/merge` (человекочитаемый stdout без `merge.jobId`, stderr с `code`/`jobId`/`conflictId`) и `POST /api/worktrees/merge-all` (JSON при `--json`; сводка «Вмержено N из M, осталось K», `batch`/`conflict` и оставшиеся сессии при конфликте), коды выхода 0/1/2 |
+| `server/src/worktrees/worktrees.controller.ts`, `dto/merge-worktree.dto.ts`, `dto/merge-all-worktrees.dto.ts` | `GET /api/worktrees/pending?projectId=` → `SessionsService.pendingWorktreeMerges`; `POST /api/worktrees/merge` (`MergeWorktreeDto`: `sessionId?`/`branch?`/`cwd?`) → `SessionsService.mergeWorktreeByLocation` + broadcast `session:updated`; `POST /api/worktrees/merge-all` (`MergeAllWorktreesDto`: `projectId?`/`sessionIds?`/`all?`/`cwd?`/`failFast?`/`batchId?`/`resume?`) → `SessionsService.mergeAllWorktrees` (уведомления `session:updated`/`tasks:changed` рассылает зарегистрированный gateway-нотификатор) |
 | `server/src/worktrees/worktrees.module.ts` | Модуль `WorktreesModule` (импортирует `HarnessModule`, провайдит/экспортирует `WorktreesService`, `WorktreeMergeJobsService`) |
 | `server/src/entities/session.entity.ts` | Колонка `sessions.worktree` (jsonb `SessionWorktree \| null`) |
-| `server/src/sessions/sessions.gateway.ts` | В `onSend`: ожидание идущей операции с worktree (`waitForWorktreeCreation`), уважение пред-созданного worktree и отказа `worktreeDisabled` (`shouldAutoCreateWorktreeOnSend`), `findReferencedTasks` + гейт статуса задачи (`ready` выполняется, `in-progress` от другой сессии сразу получает ответ `buildTaskInProgressMessage` через `replyWithoutRun` без запуска, `draft` и `done` добавляют в чат сообщение `buildTaskPreparationMessage`, помечают сессию `preparation: true` и получают промпт `buildPreparationPrompt` на каждый прогон независимо от флага worktree), `isTaskReadyForWorktree` (только `worktree: true` + `status === 'ready'`), создание worktree по `origin.tasks`/сохранённому `session.origin.tasks` (в том числе для `draft`/`done` с `worktree: true` в подготовительной сессии), выбор `runProjectPath`, `notifySessionWorktree` (включая `worktreeDisabled`), `notifyTasksChanged` (`tasks:changed` после `createRun` и в `finally`), выпуск `cliToken`/`cliApiUrl` для harness; fallback path в `recoverOrFailRun` |
-| `server/src/sessions/sessions.service.ts` | `setSessionWorktree`, `enableWorktree`/`performEnableWorktree` (ручное `taskId: null` и пред-создание по задаче `{ taskId }` с проверкой `isTaskEligibleForTaskWorktree`, снимок метаданных задачи, проверки активного прогона/использованной ветки, сброс `worktreeDisabled`), `cancelWorktree`/`performCancelWorktree` (отмена пред-созданной ветки до первого запуска, удаление worktree/ветки, `disableAuto` → `worktreeDisabled`), очередь операций сессии `enqueueWorktreeOp`/`pendingWorktreeCreations` и `waitForWorktreeCreation`, `remove`/`performRemove` (сериализованное удаление чата: проверка активного merge/конфликта `409`, остановка и ожидание активного прогона, best-effort очистка worktree/ветки, конфликтов, OpenCode-сессий и артефактов `_runs`/`_history`), `mergeWorktree` (проверки `ACTIVE_RUN`/`NOT_FOUND`/активного конфликта, идемпотентность, сообщение по шаблону настроек, single-flight/`MERGE_IN_PROGRESS`, запуск/ожидание detached job, `finalizeMergeJob` с очисткой конфликта), `mergeStatus` (с `hasConflict`/`conflictId`/`conflict`), `getWorktreeConflict`/`getWorktreeConflictFile`/`saveWorktreeConflictFile`/`completeWorktreeConflict`/`cancelWorktreeConflict` (жизненный цикл разрешения, очередь сохранений черновиков), `mergeWorktreeByLocation`, `reconcileWorktrees`, `onModuleInit`/`recoverProjectMerges`/`applyRecoveredMergeJobs` (восстановление прерванных job'ов, `mergedAt`, cleanup, очистка конфликтов) |
+| `server/src/sessions/sessions.gateway.ts` | В конструкторе регистрирует `SessionsService.setWorktreeMergeNotifier` (рассылка `session:updated` по изменённым сессиям и `tasks:changed` после batch-мержа); в `onSend`: ожидание идущей операции с worktree (`waitForWorktreeCreation`), уважение пред-созданного worktree и отказа `worktreeDisabled` (`shouldAutoCreateWorktreeOnSend`), `findReferencedTasks` + гейт статуса задачи (`ready` выполняется, `in-progress` от другой сессии сразу получает ответ `buildTaskInProgressMessage` через `replyWithoutRun` без запуска, `draft` и `done` добавляют в чат сообщение `buildTaskPreparationMessage`, помечают сессию `preparation: true` и получают промпт `buildPreparationPrompt` на каждый прогон независимо от флага worktree), `isTaskReadyForWorktree` (только `worktree: true` + `status === 'ready'`), создание worktree по `origin.tasks`/сохранённому `session.origin.tasks` (в том числе для `draft`/`done` с `worktree: true` в подготовительной сессии), выбор `runProjectPath`, `notifySessionWorktree` (включая `worktreeDisabled`), `notifyTasksChanged` (`tasks:changed` после `createRun` и в `finally`), выпуск `cliToken`/`cliApiUrl` для harness; fallback path в `recoverOrFailRun` |
+| `server/src/sessions/sessions.service.ts` | `setSessionWorktree`, `enableWorktree`/`performEnableWorktree` (ручное `taskId: null` и пред-создание по задаче `{ taskId }` с проверкой `isTaskEligibleForTaskWorktree`, снимок метаданных задачи, проверки активного прогона/использованной ветки, сброс `worktreeDisabled`), `cancelWorktree`/`performCancelWorktree` (отмена пред-созданной ветки до первого запуска, удаление worktree/ветки, `disableAuto` → `worktreeDisabled`), очередь операций сессии `enqueueWorktreeOp`/`pendingWorktreeCreations` и `waitForWorktreeCreation`, `remove`/`performRemove` (сериализованное удаление чата: проверка активного merge/конфликта `409`, остановка и ожидание активного прогона, best-effort очистка worktree/ветки, конфликтов, OpenCode-сессий и артефактов `_runs`/`_history`), `mergeWorktree` (проверки `ACTIVE_RUN`/`NOT_FOUND`/активного конфликта, идемпотентность, сообщение по шаблону настроек, single-flight/`MERGE_IN_PROGRESS`, запуск/ожидание detached job, `finalizeMergeJob` с очисткой конфликта), `mergeStatus` (с `hasConflict`/`conflictId`/`conflict`), `getWorktreeConflict`/`getWorktreeConflictFile`/`saveWorktreeConflictFile`/`saveWorktreeConflictFiles` (bulk-сохранение списка файлов одной очередью с предвалидацией)/`completeWorktreeConflict` (после мержа автопродолжает заблокировавший batch, возвращает `batch?`)/`cancelWorktreeConflict` (жизненный цикл разрешения, очередь сохранений черновиков), `mergeWorktreeByLocation`, `pendingWorktreeMerges` (список активных с preview), `mergeAllWorktrees`/`processBatch`/`continueBatchAfterConflict`/`recoverWorktreeMergeBatches`/`reconcileAfterBatch`/`buildBatchResult` (batch-мерж, идемпотентное продолжение по `batchId`, восстановление, сверка и уведомления через `setWorktreeMergeNotifier`), `reconcileWorktrees`, `onModuleInit`/`recoverProjectMerges`/`applyRecoveredMergeJobs` (восстановление прерванных job'ов, `mergedAt`, cleanup, очистка конфликтов и batch'ей) |
 | `server/src/sessions/task-worktree.ts` | `isTaskEligibleForTaskWorktree` (`worktree: true` и статус `draft`/`ready`/`done`), `shouldAutoCreateWorktreeOnSend` (нет worktree и не включён `worktreeDisabled`) |
 | `server/src/sessions/session-title.ts` | Очистка заголовков сессий от токенов `/.spec/...` и `/.task-manager/...`, заголовок-заглушка, `taskTitle` ручного worktree |
-| `server/src/sessions/sessions.controller.ts` | `POST /api/sessions/:id/worktree` (ручное включение или `{ taskId }`), `DELETE /api/sessions/:id/worktree` (`{ disableAuto? }` — отмена пред-созданной ветки/отказ), `POST /api/sessions/:id/worktree/merge` + broadcast `session:updated`, `GET /api/sessions/:id/worktree/merge-status`, `GET /api/sessions/:id/worktree/merge-preview`, `GET /api/sessions/:id/worktree/merge-preview/file?path=`, `GET /api/sessions/:id/worktree/diff`, `GET /api/sessions/:id/worktree/diff/file?path=`, `GET /api/sessions/:id/worktree/diff/file/contents?path=`, `GET/DELETE /api/sessions/:id/worktree/conflict`, `GET/PUT /api/sessions/:id/worktree/conflict/file`, `POST /api/sessions/:id/worktree/conflict/complete` + broadcast `session:updated`; в `GET /sessions` — сверка worktree/восстановление job'ов и рассылка обновлений |
+| `server/src/sessions/sessions.controller.ts` | `POST /api/sessions/:id/worktree` (ручное включение или `{ taskId }`), `DELETE /api/sessions/:id/worktree` (`{ disableAuto? }` — отмена пред-созданной ветки/отказ), `POST /api/sessions/:id/worktree/merge` + broadcast `session:updated`, `GET /api/sessions/:id/worktree/merge-status`, `GET /api/sessions/:id/worktree/merge-preview`, `GET /api/sessions/:id/worktree/merge-preview/file?path=`, `GET /api/sessions/:id/worktree/diff`, `GET /api/sessions/:id/worktree/diff/file?path=`, `GET /api/sessions/:id/worktree/diff/file/contents?path=`, `GET/DELETE /api/sessions/:id/worktree/conflict`, `GET/PUT /api/sessions/:id/worktree/conflict/file`, `PUT /api/sessions/:id/worktree/conflict/files` (bulk: `{ files: [...] }` или массив), `POST /api/sessions/:id/worktree/conflict/complete` + broadcast `session:updated` (продолжение batch рассылает нотификатор сервиса); в `GET /sessions` — сверка worktree/восстановление job'ов и рассылка обновлений |
 | `server/src/sessions/dto/enable-worktree.dto.ts`, `dto/cancel-worktree.dto.ts`, `dto/save-conflict-file.dto.ts` | DTO тел `POST /sessions/:id/worktree` (`taskId?: string`), `DELETE /sessions/:id/worktree` (`disableAuto?: boolean`) и `PUT /sessions/:id/worktree/conflict/file` (`path`, `content?`, `deleted?`, `resolved?`, `choice?`/`side?`/`take?`) |
 | `server/src/sessions/sessions.module.ts` | Импорт `TasksModule` и `WorktreesModule`, регистрация `WorktreesController` |
 | `server/src/opencode/opencode.service.ts` | `prepareEnvironment`: генерация PATH-обёрток `dev-brain`/`dev-brain.cmd` в `<DATA_DIR>/opencode/bin`; `run`: проброс `DEV_BRAIN_API_URL`/`DEV_BRAIN_TOKEN`/`DEV_BRAIN_SESSION_ID`; `deleteSession` (`opencode session delete <id> --standalone`) для удаления чата |

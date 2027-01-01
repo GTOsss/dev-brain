@@ -6,7 +6,7 @@
     "dev": "nest start --watch",
     "build": "nest build",
     "start": "cross-env NODE_ENV=production node dist/main.js",
-    "test:language": "cross-env TS_NODE_TRANSPILE_ONLY=true node -r ts-node/register/transpile-only --test test/document-store.test.ts test/task-spec-completion.test.ts test/ticket.test.ts test/vtsls.integration.test.ts test/gateway.integration.test.ts test/opencode-session-directory.test.ts test/worktree-merge.test.ts test/worktree-merge-jobs.test.ts test/worktree-conflict.test.ts test/worktree-snapshot.test.ts test/harness-instructions.test.ts test/ro-mode.test.ts test/task-worktree.test.ts test/task-worktree-done.test.ts test/spec-create.test.ts test/composer-task-state.test.mjs test/conflict-diff.test.mjs test/session-attachments.test.mjs"
+    "test:language": "cross-env TS_NODE_TRANSPILE_ONLY=true node -r ts-node/register/transpile-only --test test/document-store.test.ts test/task-spec-completion.test.ts test/ticket.test.ts test/vtsls.integration.test.ts test/gateway.integration.test.ts test/opencode-session-directory.test.ts test/worktree-merge.test.ts test/worktree-merge-jobs.test.ts test/worktree-merge-batch.test.ts test/worktree-conflict.test.ts test/worktree-snapshot.test.ts test/harness-instructions.test.ts test/ro-mode.test.ts test/task-worktree.test.ts test/task-worktree-done.test.ts test/spec-create.test.ts test/composer-task-state.test.mjs test/conflict-diff.test.mjs test/session-attachments.test.mjs"
   },
   "dependencies": {
     "@dev-brain/language-core": "*",

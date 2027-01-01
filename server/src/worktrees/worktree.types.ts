@@ -364,3 +364,123 @@ export interface WorktreeInspection {
   /** Ветка существует и её коммиты уже содержатся в `baseBranch`. */
   mergedIntoBase: boolean;
 }
+
+/** Статус batch-мержа worktree-сессий проекта. */
+export type WorktreeMergeBatchStatus = 'running' | 'blocked' | 'completed' | 'failed';
+
+/** Статус сессии внутри batch-мержа. */
+export type WorktreeMergeBatchEntryStatus = 'pending' | 'merged' | 'skipped' | 'blocked';
+
+export interface WorktreeMergeBatchEntry {
+  sessionId: string;
+  title: string;
+  branch: string | null;
+  baseBranch: string | null;
+  taskId: string | null;
+  status: WorktreeMergeBatchEntryStatus;
+  /** Код причины для skipped/blocked (например `ACTIVE_RUN`, `CONFLICT`, `NOT_FOUND`). */
+  code?: string | null;
+  /** Человекочитаемая причина для skipped/blocked. */
+  message?: string | null;
+  conflictId?: string | null;
+  conflicts?: string[];
+  /** Итог успешного мержа. */
+  commitHash?: string | null;
+  committedChanges?: boolean;
+  alreadyMerged?: boolean;
+  jobId?: string | null;
+  updatedAt?: string | null;
+}
+
+/** Сессия, заблокировавшая batch из-за merge-конфликта. */
+export interface WorktreeMergeBatchBlocked {
+  sessionId: string;
+  conflictId: string | null;
+  conflicts: string[];
+  details?: unknown;
+}
+
+/** Сохраняемый batch-файл `<DATA_DIR>/merge-batches/<projectKey>/<batchId>.json`. */
+export interface WorktreeMergeBatch {
+  batchId: string;
+  ownerId: string;
+  projectId: string;
+  projectPath: string;
+  createdAt: string;
+  updatedAt: string;
+  status: WorktreeMergeBatchStatus;
+  failFast: boolean;
+  entries: WorktreeMergeBatchEntry[];
+  blocked: WorktreeMergeBatchBlocked | null;
+}
+
+/** Элемент списка активных worktree-сессий, ожидающих мержа. */
+export interface WorktreePendingMergeItem {
+  sessionId: string;
+  title: string;
+  branch: string;
+  baseBranch: string | null;
+  taskId: string | null;
+  createdAt: string;
+  /** Предварительная оценка изменений ветки (null — не удалось посчитать). */
+  hasChanges: boolean | null;
+  /** Предварительная оценка конфликтов (null — не удалось посчитать). */
+  hasConflicts: boolean | null;
+  conflicts: string[];
+  branchConflicts?: string[];
+  workingCopyConflicts?: string[];
+  existingConflictId?: string | null;
+  previewError?: string | null;
+}
+
+export interface WorktreeMergeAllMerged {
+  sessionId: string;
+  title: string;
+  branch: string | null;
+  commitHash: string | null;
+  committedChanges: boolean;
+  alreadyMerged: boolean;
+  jobId?: string | null;
+}
+
+export interface WorktreeMergeAllSkipped {
+  sessionId: string;
+  title: string;
+  branch: string | null;
+  code: string;
+  message: string;
+}
+
+/** Изменение сессии для рассылки `session:updated` после batch-мержа. */
+export interface WorktreeMergeSessionChange {
+  sessionId: string;
+  worktree: SessionWorktree | null;
+}
+
+/** Итог batch-мержа (ответ `POST /api/worktrees/merge-all` и продолжения batch). */
+export interface WorktreeMergeAllResult {
+  batchId: string;
+  projectId: string;
+  status: 'completed' | 'blocked' | 'failed';
+  merged: WorktreeMergeAllMerged[];
+  skipped: WorktreeMergeAllSkipped[];
+  /** Заблокировавшая сессия и её конфликт (если есть). */
+  conflict: (WorktreeMergeBatchBlocked & { code?: string; message?: string | null }) | null;
+  blocked?: WorktreeMergeBatchBlocked | null;
+  /** Удобное для CLI/harness поле — conflictId заблокировавшей сессии. */
+  conflictId?: string | null;
+  remaining: number;
+  sessions: WorktreeMergeBatchEntry[];
+  changed?: WorktreeMergeSessionChange[];
+}
+
+/** Вход batch-мержа (`POST /api/worktrees/merge-all`). */
+export interface WorktreeMergeAllInput {
+  projectId?: string;
+  sessionIds?: string[];
+  all?: boolean;
+  cwd?: string;
+  failFast?: boolean;
+  batchId?: string;
+  resume?: boolean;
+}

@@ -403,7 +403,16 @@ export class SessionsGateway implements OnGatewayConnection, OnGatewayDisconnect
     private readonly tasks: TasksService,
     private readonly worktrees: WorktreesService,
     private readonly attachments: SessionAttachmentsService,
-  ) {}
+  ) {
+    this.sessions.setWorktreeMergeNotifier((ownerId, projectId, changed) => {
+      for (const item of changed) {
+        this.notifySessionWorktree(ownerId, item.sessionId, item.worktree);
+      }
+      if (changed.length > 0) {
+        this.notifyTasksChanged(ownerId, projectId);
+      }
+    });
+  }
 
   /** Рассылает владельцу обновление worktree-статуса сессии. */
   notifySessionWorktree(
