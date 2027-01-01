@@ -127,6 +127,7 @@ export function SessionComposer({
   const [sendError, setSendError] = useState<string | null>(null);
   const [focusTick, setFocusTick] = useState(0);
   const pendingFocusOffsetRef = useRef<number | null>(null);
+  const worktreeFocusPendingRef = useRef(false);
   const editorRef = useRef<SpecTokenInputHandle>(null);
   const formRef = useRef<HTMLFormElement>(null);
   const composerFocusedRef = useRef(false);
@@ -140,6 +141,8 @@ export function SessionComposer({
   const fileInputRef = useRef<HTMLInputElement>(null);
   const lastInsertIdRef = useRef<number | null>(null);
   const fullWidth = useWorkspaceStore((s) => s.fullWidth);
+  const busy = disabled || sending || enablingWorktree;
+  busyRef.current = busy;
 
   const applyInput = (value: string) => {
     inputValueRef.current = value;
@@ -233,39 +236,95 @@ export function SessionComposer({
   useEffect(() => {
     const offset = pendingFocusOffsetRef.current;
     if (offset === null) return;
+    if (disabled) {
+      pendingFocusOffsetRef.current = null;
+      worktreeFocusPendingRef.current = false;
+      return;
+    }
+    if (busy) {
+      // Операция с worktree временно блокирует композер: сохраняем намерение
+      // вернуть фокус и caret до её завершения. При отправке/генерации поведение
+      // прежнее — фокус остаётся в ленте.
+      if (enablingWorktree && !sending) return;
+      pendingFocusOffsetRef.current = null;
+      worktreeFocusPendingRef.current = false;
+      return;
+    }
     pendingFocusOffsetRef.current = null;
-    if (disabled) return;
+    worktreeFocusPendingRef.current = false;
     editorRef.current?.focusAtOffset(offset);
-  }, [input, focusTick, disabled]);
+  }, [input, focusTick, busy, disabled, enablingWorktree, sending]);
 
   useEffect(() => {
     onSpecTokensChange?.(extractSpecRelativePaths(input));
     onTaskTokensChange?.(extractTaskRelativePaths(input));
   }, [input, onSpecTokensChange, onTaskTokensChange]);
 
-  const busy = disabled || sending || enablingWorktree;
-  busyRef.current = busy;
   const uploading = attachments.some((item) => item.uploading);
   const readyAttachments = attachments.filter(
     (item): item is ComposerAttachmentItem & { id: string } =>
       Boolean(item.id) && !item.uploading,
   );
 
-  // Если композер заблокировался, пока в нём был фокус (отправка, идущая генерация
-  // или потеря соединения), браузер может потерять фокус вместе с contenteditable:
-  // переводим его в ленту, чтобы можно было прокручивать историю с клавиатуры.
+  // Если композер заблокировался, пока в нём был фокус (отправка, идущая генерация,
+  // потеря соединения или операция с worktree), браузер может потерять фокус вместе
+  // с contenteditable: переводим его в ленту, чтобы можно было прокручивать историю
+  // с клавиатуры. При операции с worktree запоминаем намерение вернуть фокус и
+  // caret в композер, когда операция завершится.
   useEffect(() => {
     if (!busy) return;
     const active = document.activeElement;
     const focusInside = Boolean(
       formRef.current && active && formRef.current.contains(active),
     );
-    if (!focusInside && !composerFocusedRef.current) return;
+    const hadComposerFocus = focusInside || composerFocusedRef.current;
+    if (!hadComposerFocus && pendingFocusOffsetRef.current === null) return;
+    if (enablingWorktree && !disabled && !sending) {
+      if (pendingFocusOffsetRef.current === null) {
+        pendingFocusOffsetRef.current =
+          editorRef.current?.getCaretOffset() ?? inputValueRef.current.length;
+      }
+      worktreeFocusPendingRef.current = true;
+    }
+    if (!hadComposerFocus) return;
     composerFocusedRef.current = false;
     document
       .querySelector<HTMLElement>('[data-chat-scroll="true"]')
       ?.focus({ preventScroll: true });
-  }, [busy]);
+  }, [busy, enablingWorktree, disabled, sending]);
+
+  // Пока идёт операция с worktree, любое действие пользователя (клик, ввод,
+  // переключение сессии/панели) отменяет запланированный возврат фокуса.
+  useEffect(() => {
+    if (!enablingWorktree) return;
+    const cancelWorktreeFocusReturn = (event: Event) => {
+      if (event instanceof KeyboardEvent) {
+        if (
+          event.repeat ||
+          event.key === 'Alt' ||
+          event.key === 'Control' ||
+          event.key === 'Meta' ||
+          event.key === 'Shift'
+        ) {
+          return;
+        }
+      }
+      if (
+        !worktreeFocusPendingRef.current &&
+        pendingFocusOffsetRef.current === null
+      ) {
+        return;
+      }
+      worktreeFocusPendingRef.current = false;
+      pendingFocusOffsetRef.current = null;
+    };
+    window.addEventListener('pointerdown', cancelWorktreeFocusReturn, true);
+    window.addEventListener('keydown', cancelWorktreeFocusReturn, true);
+    return () => {
+      window.removeEventListener('pointerdown', cancelWorktreeFocusReturn, true);
+      window.removeEventListener('keydown', cancelWorktreeFocusReturn, true);
+    };
+  }, [enablingWorktree]);
 
   const worktreeToggle = resolveWorktreeToggle({
     worktree,
