@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
-  ArrowLeft,
   Check,
   ChevronLeft,
   ChevronRight,
@@ -27,6 +26,7 @@ import {
   type ConflictChangeSource,
   type WorktreeConflictPanesHandle,
 } from './WorktreeConflictPanes';
+import { WorktreeConflictConfirmDialog } from './WorktreeConflictConfirmDialog';
 
 interface WorktreeConflictResolverProps {
   sessionId: string;
@@ -112,6 +112,13 @@ export function WorktreeConflictResolver({
   const mountedRef = useRef(true);
   const blockReplacementsRef = useRef<Map<string, string>>(new Map());
   const [confirmingCancel, setConfirmingCancel] = useState(false);
+  const [cancelBusy, setCancelBusy] = useState(false);
+  const cancelInFlightRef = useRef(false);
+  const cancelButtonRef = useRef<HTMLButtonElement | null>(null);
+  const [pendingAcceptAllSide, setPendingAcceptAllSide] =
+    useState<WorktreeConflictSide | null>(null);
+  const [acceptAllBusy, setAcceptAllBusy] = useState(false);
+  const acceptAllInFlightRef = useRef(false);
 
   const activeSummary: WorktreeConflictFileSummary | null =
     conflict.files.find((file) => file.path === activePath) ?? null;
@@ -444,6 +451,7 @@ export function WorktreeConflictResolver({
 
   const handleCancelClick = useCallback(() => {
     if (hasResolutionProgress) {
+      setPendingAcceptAllSide(null);
       setConfirmingCancel(true);
       return;
     }
@@ -453,27 +461,45 @@ export function WorktreeConflictResolver({
   }, [cancelWorktreeConflict, clearTimer, hasResolutionProgress, sessionId]);
 
   const handleConfirmCancel = useCallback(async () => {
-    setConfirmingCancel(false);
+    if (cancelInFlightRef.current || conflictCanceling) return;
+    cancelInFlightRef.current = true;
+    setCancelBusy(true);
     clearTimer();
     pendingSaveRef.current = null;
     setHasUnsaved(false);
-    await cancelWorktreeConflict(sessionId).catch(() => undefined);
-  }, [cancelWorktreeConflict, clearTimer, sessionId]);
+    try {
+      await cancelWorktreeConflict(sessionId).catch(() => undefined);
+    } finally {
+      cancelInFlightRef.current = false;
+      if (mountedRef.current) {
+        setCancelBusy(false);
+        setConfirmingCancel(false);
+      }
+    }
+  }, [cancelWorktreeConflict, clearTimer, conflictCanceling, sessionId]);
+
+  const openAcceptAllConfirm = useCallback((side: WorktreeConflictSide) => {
+    setConfirmingCancel(false);
+    setPendingAcceptAllSide(side);
+  }, []);
 
   const handleAcceptAllFiles = useCallback(
     async (side: WorktreeConflictSide) => {
-      const label = side === 'ours' ? 'текущей ветки (слева)' : 'вливаемой ветки (справа)';
-      if (
-        !window.confirm(
-          `Принять сторону ${label} для всех конфликтных файлов?\n\nРучные правки в конфликтах будут заменены, неконфликтные изменения слияния сохранятся.`,
-        )
-      ) {
-        return;
+      if (acceptAllInFlightRef.current || acceptAllBusy) return;
+      acceptAllInFlightRef.current = true;
+      setAcceptAllBusy(true);
+      try {
+        await flushSave();
+        await acceptAllConflictFiles(sessionId, side).catch(() => undefined);
+      } finally {
+        acceptAllInFlightRef.current = false;
+        if (mountedRef.current) {
+          setAcceptAllBusy(false);
+          setPendingAcceptAllSide(null);
+        }
       }
-      await flushSave();
-      await acceptAllConflictFiles(sessionId, side).catch(() => undefined);
     },
-    [acceptAllConflictFiles, flushSave, sessionId],
+    [acceptAllBusy, acceptAllConflictFiles, flushSave, sessionId],
   );
 
   const handleRestart = useCallback(async () => {
@@ -532,8 +558,8 @@ export function WorktreeConflictResolver({
           <button
             type="button"
             data-conflict-accept-all-project="ours"
-            disabled={busy || conflictSaving}
-            onClick={() => void handleAcceptAllFiles('ours')}
+            disabled={busy || conflictSaving || acceptAllBusy}
+            onClick={() => openAcceptAllConfirm('ours')}
             className="rounded-md border border-blue-500/40 bg-blue-600/15 px-2 py-1 text-xs text-blue-100 transition hover:bg-blue-600/30 disabled:opacity-50"
           >
             Принять всё слева (для всех)
@@ -541,8 +567,8 @@ export function WorktreeConflictResolver({
           <button
             type="button"
             data-conflict-accept-all-project="theirs"
-            disabled={busy || conflictSaving}
-            onClick={() => void handleAcceptAllFiles('theirs')}
+            disabled={busy || conflictSaving || acceptAllBusy}
+            onClick={() => openAcceptAllConfirm('theirs')}
             className="rounded-md border border-emerald-500/40 bg-emerald-600/15 px-2 py-1 text-xs text-emerald-100 transition hover:bg-emerald-600/30 disabled:opacity-50"
           >
             Принять всё справа (для всех)
@@ -567,9 +593,10 @@ export function WorktreeConflictResolver({
             Завершить слияние
           </button>
           <button
+            ref={cancelButtonRef}
             type="button"
             data-conflict-cancel="true"
-            disabled={busy}
+            disabled={busy || acceptAllBusy}
             onClick={handleCancelClick}
             className="inline-flex items-center gap-1 rounded-md border border-slate-600 px-2 py-1 text-xs text-slate-300 transition hover:border-rose-500/60 hover:text-rose-200 disabled:opacity-50"
           >
@@ -936,43 +963,32 @@ export function WorktreeConflictResolver({
       </div>
 
       {confirmingCancel && (
-        <div
-          data-conflict-cancel-confirm="true"
-          role="dialog"
-          aria-modal="true"
-          className="absolute inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
-        >
-          <div className="w-full max-w-md rounded-xl border border-slate-700 bg-[#2b2d30] p-4 shadow-2xl">
-            <div className="mb-2 text-sm font-semibold text-white">Отменить разрешение конфликта?</div>
-            <p className="mb-4 text-xs leading-relaxed text-slate-400">
-              Черновики и отметки о разрешении будут удалены. Основная папка и ветка worktree не
-              изменятся — вмерживание можно будет запустить заново.
-            </p>
-            <div className="flex justify-end gap-2">
-              <button
-                type="button"
-                data-conflict-cancel-dismiss="true"
-                onClick={() => setConfirmingCancel(false)}
-                className="rounded-md border border-slate-600 px-3 py-1.5 text-xs text-slate-300 hover:bg-white/5"
-              >
-                Продолжить разрешение
-              </button>
-              <button
-                type="button"
-                data-conflict-cancel-confirm-button="true"
-                onClick={() => void handleConfirmCancel()}
-                className="inline-flex items-center gap-1.5 rounded-md bg-rose-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-rose-500"
-              >
-                {confirmingCancel && conflictCanceling ? (
-                  <Loader2 size={12} className="animate-spin" />
-                ) : (
-                  <ArrowLeft size={12} />
-                )}
-                Отменить разрешение
-              </button>
-            </div>
-          </div>
-        </div>
+        <WorktreeConflictConfirmDialog
+          variant="cancel-resolution"
+          busy={cancelBusy || conflictCanceling}
+          returnFocusRef={cancelButtonRef}
+          onCancel={() => {
+            if (cancelBusy || conflictCanceling) return;
+            setConfirmingCancel(false);
+          }}
+          onConfirm={() => void handleConfirmCancel()}
+        />
+      )}
+
+      {pendingAcceptAllSide && (
+        <WorktreeConflictConfirmDialog
+          variant="accept-all"
+          side={pendingAcceptAllSide}
+          conflictCount={conflictFiles.length}
+          busy={acceptAllBusy || conflictSaving}
+          onCancel={() => {
+            if (acceptAllBusy || conflictSaving) return;
+            setPendingAcceptAllSide(null);
+          }}
+          onConfirm={() => {
+            if (pendingAcceptAllSide) void handleAcceptAllFiles(pendingAcceptAllSide);
+          }}
+        />
       )}
     </div>
   );
