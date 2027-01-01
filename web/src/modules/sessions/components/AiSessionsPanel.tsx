@@ -835,7 +835,7 @@ export function AiSessionsPanel() {
                 : 'Нет сессий для отображения.'}
           </div>
         ) : (
-          <ul className="flex flex-col divide-y divide-white/5">
+          <ul className="flex flex-col gap-1 px-1 py-0.5">
             {visibleSessions.map((session) => {
               const active = session.id === activeSessionId;
               const isCursor = session.id === cursorId;
@@ -891,18 +891,18 @@ export function AiSessionsPanel() {
                     data-session-executing-task={executingTask?.id ?? undefined}
                     onClick={(event) => handleRowClick(event, session.id)}
                     onContextMenu={(event) => handleRowContextMenu(event, session.id)}
-                    className={`flex w-full cursor-pointer select-none items-start gap-1.5 px-2 py-1.5 text-left text-sm transition ${
+                    className={`flex w-full cursor-pointer select-none items-start gap-1.5 rounded-md border px-1.5 py-1 text-left text-sm shadow-sm transition ${
                       isCursor
                         ? listFocused || speedSearch
-                          ? 'bg-[#2e436e] text-white'
-                          : 'bg-[#393b40] text-slate-100'
+                          ? 'border-blue-400/60 bg-[#2e436e] text-white'
+                          : 'border-white/10 bg-[#393b40] text-slate-100'
                         : isSelected
-                          ? 'bg-blue-600/30 text-white'
+                          ? 'border-blue-400/50 bg-blue-600/30 text-white'
                           : active
-                            ? 'bg-blue-600/20 text-slate-100'
+                            ? 'border-blue-500/35 bg-blue-600/20 text-slate-100'
                             : unread
-                              ? 'text-slate-200 hover:bg-white/5 hover:text-white'
-                              : 'text-slate-300 hover:bg-white/5 hover:text-slate-100'
+                              ? 'border-white/[0.07] bg-[#303338] text-slate-200 hover:border-white/15 hover:bg-[#34383e] hover:text-white'
+                              : 'border-white/[0.07] bg-[#303338] text-slate-300 hover:border-white/15 hover:bg-[#34383e] hover:text-slate-100'
                     }`}
                   >
                     <div
