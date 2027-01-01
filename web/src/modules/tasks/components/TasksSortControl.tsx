@@ -17,7 +17,8 @@ interface SortOption {
 }
 
 const SORT_OPTIONS: readonly SortOption[] = [
-  { value: 'created', label: 'По дате', mnemonic: 'т' },
+  { value: 'updated', label: 'По дате изменения' },
+  { value: 'created', label: 'По дате создания', mnemonic: 'т' },
   { value: 'priority', label: 'По приоритету' },
 ];
 
@@ -42,7 +43,9 @@ export function TasksSortControl({ sort, onSelect, altHeld }: TasksSortControlPr
   const listboxId = useId();
 
   const currentOption =
-    SORT_OPTIONS.find((option) => option.value === sort) ?? SORT_OPTIONS[0];
+    SORT_OPTIONS.find((option) => option.value === sort) ??
+    SORT_OPTIONS.find((option) => option.value === 'created') ??
+    SORT_OPTIONS[0];
   const optionId = (index: number) => `${listboxId}-option-${index}`;
 
   const syncActiveWithSort = () =>
@@ -180,7 +183,7 @@ export function TasksSortControl({ sort, onSelect, altHeld }: TasksSortControlPr
           tabIndex={-1}
           data-tasks-sort-list="true"
           onKeyDown={handleTriggerKeyDown}
-          className="absolute right-0 top-full z-50 mt-1 w-36 rounded border border-slate-700 bg-[#1e1f22] p-0.5 shadow-2xl"
+          className="absolute right-0 top-full z-50 mt-1 w-44 rounded border border-slate-700 bg-[#1e1f22] p-0.5 shadow-2xl"
         >
           {SORT_OPTIONS.map((option, index) => {
             const selected = option.value === sort;

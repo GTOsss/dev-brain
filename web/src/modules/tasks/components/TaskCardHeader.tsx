@@ -10,6 +10,7 @@ import {
   Loader2,
   Trash2,
 } from 'lucide-react';
+import { TaskDateText } from './TaskDateMeta';
 import {
   TASK_STATUSES,
   TASK_STATUS_LABELS,
@@ -26,7 +27,7 @@ import {
   useSpecStore,
 } from '@/modules/spec';
 import { useTasksStore } from '../store';
-import { formatTaskDate, priorityToneClass, taskStatusToneClass } from '../taskView';
+import { priorityToneClass, taskStatusToneClass } from '../taskView';
 import { openSessionById } from '@/modules/sessions/openSession';
 
 export function TaskCardHeader({ task }: { task: ProjectTask }) {
@@ -280,16 +281,12 @@ export function TaskCardHeader({ task }: { task: ProjectTask }) {
       </div>
 
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-slate-500">
-        <span className="inline-flex items-center gap-1" title={`Создана: ${task.createdAt}`}>
-          <Clock size={11} />
-          Создана: {formatTaskDate(task.createdAt)}
-        </span>
-        <span
-          className="inline-flex items-center gap-1"
-          title={`Изменена: ${task.updatedAt}`}
-        >
-          Обновлена: {formatTaskDate(task.updatedAt)}
-        </span>
+        <TaskDateText
+          iso={task.createdAt}
+          label="Создана"
+          icon={<Clock size={11} />}
+        />
+        <TaskDateText iso={task.updatedAt} label="Изменена" />
         <span className="inline-flex items-center gap-1">
           {task.source === 'local' ? (
             <>Файл: {task.path}</>

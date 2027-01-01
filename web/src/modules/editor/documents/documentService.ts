@@ -656,6 +656,17 @@ class DocumentService {
       editorModelService.markSaved(uri, result.mtimeMs, result.size, altVersion);
       useEditorStore.getState().clearConflict(uri);
       useEditorStore.getState().setError(uri, null);
+      if (currentMeta.relativePath.startsWith('.task-manager/') && typeof window !== 'undefined') {
+        window.dispatchEvent(
+          new CustomEvent('dev-brain:task-saved', {
+            detail: {
+              projectId,
+              path: currentMeta.relativePath,
+              mtimeMs: result.mtimeMs,
+            },
+          }),
+        );
+      }
 
       const currentModel = editorModelService.getModel(uri);
       if (currentModel && editorModelService.isDirty(uri)) {

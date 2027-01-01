@@ -21,6 +21,7 @@ import {
 } from './taskMeta';
 import {
   filterTasksByStatus,
+  normalizeTaskSort,
   normalizeTaskStatusFilter,
   sortTasks,
   toggleTaskStatusFilter,
@@ -33,7 +34,7 @@ const FILTER_KEY = 'dev-brain:tasks-status-filter';
 
 function readSort(): TaskSort {
   try {
-    return localStorage.getItem(SORT_KEY) === 'priority' ? 'priority' : 'created';
+    return normalizeTaskSort(localStorage.getItem(SORT_KEY)) ?? 'created';
   } catch {
     return 'created';
   }
@@ -488,9 +489,10 @@ export const useTasksStore = create<TasksState>((set, get) => ({
 
   applyProjectSettings: (settings) => {
     const next: Partial<TasksState> = {};
-    if (settings.sort === 'created' || settings.sort === 'priority') {
-      persistString(SORT_KEY, settings.sort);
-      next.sort = settings.sort;
+    const nextSort = normalizeTaskSort(settings.sort);
+    if (nextSort) {
+      persistString(SORT_KEY, nextSort);
+      next.sort = nextSort;
     }
     if (settings.statusFilter !== undefined) {
       const statusFilter = normalizeTaskStatusFilter(settings.statusFilter);
@@ -533,5 +535,24 @@ if (typeof window !== 'undefined') {
     if (!state.projectId) return;
     if (detail?.projectId && detail.projectId !== state.projectId) return;
     void state.refresh();
+  });
+  // Сохранение открытого md-файла задачи обновляет её `updatedAt` (mtime с сервера)
+  // без ожидания polling/перезагрузки списка.
+  window.addEventListener('dev-brain:task-saved', (event) => {
+    const detail = (
+      event as CustomEvent<{ projectId?: string; path?: string; mtimeMs?: number }>
+    ).detail;
+    if (!detail?.path || typeof detail.mtimeMs !== 'number') return;
+    const state = useTasksStore.getState();
+    if (!state.projectId) return;
+    if (detail.projectId && detail.projectId !== state.projectId) return;
+    const updatedAt = new Date(detail.mtimeMs).toISOString();
+    let changed = false;
+    const tasks = state.tasks.map((task) => {
+      if (task.path !== detail.path || task.updatedAt === updatedAt) return task;
+      changed = true;
+      return { ...task, updatedAt };
+    });
+    if (changed) useTasksStore.setState({ tasks });
   });
 }

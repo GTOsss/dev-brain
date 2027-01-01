@@ -329,7 +329,10 @@ const taskDefaultsSchema = z
 
 const tasksSettingsSchema = z
   .object({
-    sort: z.enum(['created', 'priority']).optional(),
+    sort: z
+      .enum(['created', 'updated', 'priority'])
+      .optional()
+      .catch(undefined),
     statusFilter: z
       .preprocess((value) => {
         const statuses = ['draft', 'ready', 'in-progress', 'done'];

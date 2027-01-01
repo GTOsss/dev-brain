@@ -12,9 +12,15 @@ export {
 export {
   filterTasksByStatus,
   sortTasks,
+  compareTasks,
   compareTasksByPriority,
+  normalizeTaskSort,
   priorityToneClass,
   formatTaskDate,
+  formatTaskDateExact,
+  formatTaskDateCompact,
+  formatTaskDateShort,
+  formatTaskTimeRelative,
   type TaskSort,
   type TaskStatusFilter,
 } from './taskView';

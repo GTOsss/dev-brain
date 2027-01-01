@@ -106,6 +106,7 @@ export function SpecPicker({
   const error = useSpecStore((state) => state.error);
   const loadSpec = useSpecStore((state) => state.load);
   const tasks = useTasksStore((state) => state.tasks);
+  const sort = useTasksStore((state) => state.sort);
   const loadTasks = useTasksStore((state) => state.load);
   const pickerView = useWorkspaceStore((state) => state.specPickerView);
   const setSpecPickerView = useWorkspaceStore((state) => state.setSpecPickerView);
@@ -151,7 +152,7 @@ export function SpecPicker({
     input.setSelectionRange(length, length);
   }, [speedSearchOpen]);
 
-  const sortedTasks = useMemo(() => sortTasks(tasks, 'priority'), [tasks]);
+  const sortedTasks = useMemo(() => sortTasks(tasks, sort), [tasks, sort]);
   /** В режиме «Всё» завершённые задачи скрываются, в «Задачи» — остаются отдельной группой. */
   const activeTasks = useMemo(
     () => sortedTasks.filter((task) => task.status !== 'done'),
@@ -166,9 +167,10 @@ export function SpecPicker({
         sections,
         tasks: pickerTasks,
         view: pickerView,
+        sort,
         groupTasksByStatus: pickerView === 'tasks',
       }),
-    [sections, pickerTasks, pickerView],
+    [sections, pickerTasks, pickerView, sort],
   );
 
   useEffect(() => {
@@ -199,10 +201,11 @@ export function SpecPicker({
         sections,
         tasks: pickerTasks,
         view: pickerView,
+        sort,
         groupTasksByStatus: pickerView === 'tasks',
         isCollapsed: (key) => expanded[key] === false,
       }),
-    [sections, pickerTasks, expanded, pickerView],
+    [sections, pickerTasks, expanded, pickerView, sort],
   );
 
   // Курсор на файле спецификации или задаче — справа показываем его Markdown-превью.

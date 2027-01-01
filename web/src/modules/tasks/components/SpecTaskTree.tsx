@@ -28,7 +28,12 @@ import { formatSpecDisplayName, formatSpecPath } from '@/shared/specPaths';
 import { useFileTreeStore } from '@/modules/projects/fileTreeStore';
 import { buildGitTreeLookup, resolvePathGitStatus } from '@/modules/projects/gitTree';
 import { GIT_STATUS_LABELS, getGitStatusVisual } from '@/modules/git/status';
-import { priorityToneClass, taskStatusToneClass } from '../taskView';
+import {
+  formatTaskDateExact,
+  priorityToneClass,
+  taskStatusToneClass,
+} from '../taskView';
+import { TaskDateMeta } from './TaskDateMeta';
 import type { SpecTreeRow } from '../specTree';
 
 export type SpecTaskTreeVariant = 'compact' | 'full';
@@ -660,6 +665,8 @@ export function SpecTaskTree({
                       : isCursor
                         ? 'bg-[#393b40] text-slate-100'
                         : 'text-slate-300 hover:bg-white/5 hover:text-white';
+            const createdExact = formatTaskDateExact(row.task.createdAt);
+            const updatedExact = formatTaskDateExact(row.task.updatedAt);
             return (
               <div
                 key={row.key}
@@ -681,6 +688,8 @@ export function SpecTaskTree({
                     ? `${label}\n${row.task.path} — ${GIT_STATUS_LABELS[gitStatus]}`
                     : `${label}\n${row.task.path}`) +
                   `\n${statusDescription(row.task.status)}` +
+                  (createdExact ? `\nСоздана: ${createdExact}` : '') +
+                  (updatedExact ? `\nИзменена: ${updatedExact}` : '') +
                   (inProgress && executingSession
                     ? `\nin-progress: AI-сессия «${executingSession.title || executingSession.id}» (${executingSession.id})`
                     : '') +
@@ -741,6 +750,7 @@ export function SpecTaskTree({
                     >
                       <HighlightedText text={label} query={searchQuery} />
                     </span>
+                    <TaskDateMeta task={row.task} variant="compact" />
                     <span
                       title={statusDescription(row.task.status)}
                       className={`shrink-0 rounded border px-1 text-[9px] font-medium ${taskStatusToneClass(
@@ -829,6 +839,7 @@ export function SpecTaskTree({
                     >
                       <HighlightedText text={label} query={searchQuery} />
                     </span>
+                    <TaskDateMeta task={row.task} variant="full" />
                     {inProgress &&
                       (executingSession && onTaskOpenSession ? (
                         <button

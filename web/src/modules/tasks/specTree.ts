@@ -7,7 +7,7 @@ import { TASK_STATUS_LABELS } from '@/shared/types';
 import { formatSpecDisplayName } from '@/shared/specPaths';
 import { resolveSpecLink } from '@/modules/spec/links';
 import type { SpecViewMode } from '@/modules/spec/view';
-import { compareTasksByPriority, sortTasks, type TaskSort } from './taskView';
+import { compareTasks, sortTasks, type TaskSort } from './taskView';
 
 export const UNBOUND_KEY = 'unbound';
 
@@ -92,6 +92,7 @@ export interface GroupedTreeTasks {
 export function groupTreeTasks(
   tasks: ProjectTask[],
   sections: ProjectSpecSection[],
+  sort: TaskSort = 'priority',
 ): GroupedTreeTasks {
   const sectionTasks = new Map<string, ProjectTask[]>();
   const fileTasks = new Map<string, ProjectTask[]>();
@@ -120,9 +121,9 @@ export function groupTreeTasks(
     if (!matched) unboundTasks.push(task);
   }
 
-  for (const list of sectionTasks.values()) list.sort(compareTasksByPriority);
-  for (const list of fileTasks.values()) list.sort(compareTasksByPriority);
-  unboundTasks.sort(compareTasksByPriority);
+  for (const list of sectionTasks.values()) list.sort((a, b) => compareTasks(a, b, sort));
+  for (const list of fileTasks.values()) list.sort((a, b) => compareTasks(a, b, sort));
+  unboundTasks.sort((a, b) => compareTasks(a, b, sort));
   return { sectionTasks, fileTasks, unboundTasks };
 }
 
@@ -248,7 +249,7 @@ export interface BuildSpecTreeRowsOptions {
   view: SpecViewMode;
   /** `true`, если узел свёрнут; по умолчанию все узлы раскрыты. */
   isCollapsed?: (key: string) => boolean;
-  /** Сортировка плоского списка задач в режиме `tasks`. */
+  /** Сортировка задач в списке `tasks` и внутри узлов дерева `all`. */
   sort?: TaskSort;
   /** В режиме `tasks` группировать задачи в «Активные» и «Выполненные». */
   groupTasksByStatus?: boolean;
@@ -356,7 +357,7 @@ export function buildSpecTreeRows(options: BuildSpecTreeRowsOptions): SpecTreeRo
     return rows;
   }
 
-  const { sectionTasks, fileTasks, unboundTasks } = groupTreeTasks(tasks, sections);
+  const { sectionTasks, fileTasks, unboundTasks } = groupTreeTasks(tasks, sections, sort);
 
   for (const section of sections) {
     const sectionTaskList = sectionTasks.get(section.name) ?? [];
