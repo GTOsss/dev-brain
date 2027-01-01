@@ -373,7 +373,7 @@ function parseCommitPorcelainZ(
   return entries;
 }
 
-function parseUnifiedDiff(output: string): {
+export function parseUnifiedDiff(output: string): {
   hunks: GitDiffHunk[];
   additions: number;
   deletions: number;
@@ -460,7 +460,7 @@ function normalizeCommitHash(input: string): string {
   return raw.toLowerCase();
 }
 
-function mapCommitFileStatus(letter: string): GitFileStatus {
+export function mapCommitFileStatus(letter: string): GitFileStatus {
   switch (letter.toUpperCase()) {
     case 'A':
       return 'added';
@@ -573,7 +573,7 @@ function isBinaryBuffer(buffer: Buffer): boolean {
   return false;
 }
 
-function normalizeRelativePath(input: string): string {
+export function normalizeRelativePath(input: string): string {
   const raw = (input ?? '').trim();
   if (!raw || raw.includes('\0')) {
     throw new BadRequestException('Некорректный путь файла');

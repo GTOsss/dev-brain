@@ -54,6 +54,16 @@ import { ProjectSettingsService } from '../languages/registry/project-settings.s
 import { TasksService } from '../tasks/tasks.service';
 import type { ProjectTask } from '../tasks/task.types';
 import { isTaskEligibleForTaskWorktree } from './task-worktree';
+import { removeSnapshotRef } from '../worktrees/worktree-snapshot';
+import {
+  buildWorktreeMergePreview,
+  getWorktreeMergePreviewFileDetails,
+} from '../worktrees/worktree-preview';
+import {
+  getWorktreeDiffSummary,
+  getWorktreeFileDiff,
+  getWorktreeFileDiffContents,
+} from '../worktrees/worktree-diff';
 
 @Injectable()
 export class SessionsService implements OnModuleInit {
@@ -322,7 +332,7 @@ export class SessionsService implements OnModuleInit {
         );
       }
       try {
-        await this.worktrees.cleanup(project.path, worktree);
+        await this.worktrees.cleanup(project.path, worktree, sessionId);
       } catch {
         // Ошибки git при отмене не должны оставлять сессию с «залипшей» веткой:
         // запись сбрасываем, очистка best-effort.
@@ -779,6 +789,8 @@ export class SessionsService implements OnModuleInit {
       path: state.worktreePath ?? null,
       baseBranch: state.baseBranch,
       baseCommit: null,
+      baseSnapshot: state.mergeBase ?? null,
+      mergedCommit: null,
       taskId: null,
       createdAt: state.createdAt,
       mergedAt: null,
@@ -917,12 +929,15 @@ export class SessionsService implements OnModuleInit {
         path: null,
         mergedAt: new Date().toISOString(),
         missingAt: null,
+        ...(job.result.commitHash ?? job.newCommit
+          ? { mergedCommit: job.result.commitHash ?? job.newCommit }
+          : {}),
       };
       try {
         await this.sessions.update({ id: session.id }, { worktree: next });
         session.worktree = next;
         changed.push(session);
-        await this.worktrees.cleanup(projectPath, original).catch(() => undefined);
+        await this.worktrees.cleanup(projectPath, original, session.id).catch(() => undefined);
         if (job.conflictId) {
           await this.mergeJobs
             .removeConflict(projectPath, job.conflictId)
@@ -954,10 +969,13 @@ export class SessionsService implements OnModuleInit {
         path: null,
         mergedAt: new Date().toISOString(),
         missingAt: null,
+        ...(job.result.commitHash ?? job.newCommit
+          ? { mergedCommit: job.result.commitHash ?? job.newCommit }
+          : {}),
       };
       await this.sessions.update({ id: sessionId }, { worktree: next });
       session.worktree = next;
-      await this.worktrees.cleanup(projectPath, original).catch(() => undefined);
+      await this.worktrees.cleanup(projectPath, original, sessionId).catch(() => undefined);
       if (job.conflictId) {
         await this.mergeJobs.removeConflict(projectPath, job.conflictId).catch(() => undefined);
       } else {
@@ -1054,6 +1072,138 @@ export class SessionsService implements OnModuleInit {
       updatedAt: job.updatedAt,
       ...conflictFields,
     };
+  }
+
+  private async requireSessionWorktree(
+    ownerId: string,
+    sessionId: string,
+  ): Promise<{ session: Session; project: Project; worktree: SessionWorktree }> {
+    const { session, project } = await this.findOwnedWithProject(ownerId, sessionId);
+    if (!session.worktree) {
+      throw new WorktreeMergeException(
+        buildMergeErrorBody({
+          code: 'NOT_FOUND',
+          message: 'У сессии нет отдельной ветки (worktree)',
+          stage: 'prepared',
+        }),
+        400,
+      );
+    }
+    return { session, project, worktree: session.worktree };
+  }
+
+  /** Предпросмотр вмерживания (dry-run): конфликты, будущий squash-коммит, коммиты ветки. */
+  async worktreeMergePreview(
+    ownerId: string,
+    sessionId: string,
+  ) {
+    const { session, project, worktree } = await this.requireSessionWorktree(
+      ownerId,
+      sessionId,
+    );
+    const commitMessage = await this.buildCommitMessage(project, session, worktree);
+    const existingConflict = await this.mergeJobs
+      .findConflictBySession(project.path, sessionId)
+      .catch(() => null);
+    try {
+      return await buildWorktreeMergePreview({
+        projectPath: project.path,
+        projectId: project.id,
+        sessionId,
+        worktree,
+        commitMessage,
+        existingConflictId: existingConflict?.conflictId ?? null,
+      });
+    } catch (error) {
+      throw new WorktreeMergeException(
+        buildMergeErrorBody({
+          code: 'GIT_ERROR',
+          message: error instanceof Error ? error.message : String(error),
+          stage: 'prepared',
+          recoverable: true,
+        }),
+        400,
+      );
+    }
+  }
+
+  /** Данные конфликтного файла для предпросмотра (без сохранения состояния конфликта). */
+  async worktreeMergePreviewFile(
+    ownerId: string,
+    sessionId: string,
+    filePath: string,
+  ): Promise<WorktreeConflictFileDetails> {
+    const { session, project, worktree } = await this.requireSessionWorktree(
+      ownerId,
+      sessionId,
+    );
+    const commitMessage = await this.buildCommitMessage(project, session, worktree);
+    let details: WorktreeConflictFileDetails | null = null;
+    try {
+      details = await getWorktreeMergePreviewFileDetails(
+        {
+          projectPath: project.path,
+          projectId: project.id,
+          sessionId,
+          worktree,
+          commitMessage,
+        },
+        filePath,
+      );
+    } catch (error) {
+      throw new WorktreeMergeException(
+        buildMergeErrorBody({
+          code: 'GIT_ERROR',
+          message: error instanceof Error ? error.message : String(error),
+          stage: 'prepared',
+          recoverable: true,
+        }),
+        400,
+      );
+    }
+    if (!details) {
+      throw mergeErrorException({
+        code: 'NOT_FOUND',
+        message: `Файл не найден среди конфликтов слияния: ${filePath}`,
+        stage: 'prepared',
+        recoverable: false,
+      });
+    }
+    return details;
+  }
+
+  /** Сводка git diff ветки worktree (изменения задачи от снимка/базы). */
+  async worktreeDiff(ownerId: string, sessionId: string) {
+    const { project, worktree } = await this.requireSessionWorktree(ownerId, sessionId);
+    return getWorktreeDiffSummary(project.path, worktree);
+  }
+
+  async worktreeDiffFile(ownerId: string, sessionId: string, filePath: string) {
+    const { project, worktree } = await this.requireSessionWorktree(ownerId, sessionId);
+    try {
+      return await getWorktreeFileDiff(project.path, worktree, filePath);
+    } catch (error) {
+      throw mergeErrorException({
+        code: 'NOT_FOUND',
+        message: error instanceof Error ? error.message : String(error),
+        stage: 'prepared',
+        recoverable: false,
+      });
+    }
+  }
+
+  async worktreeDiffContents(ownerId: string, sessionId: string, filePath: string) {
+    const { project, worktree } = await this.requireSessionWorktree(ownerId, sessionId);
+    try {
+      return await getWorktreeFileDiffContents(project.path, worktree, filePath);
+    } catch (error) {
+      throw mergeErrorException({
+        code: 'NOT_FOUND',
+        message: error instanceof Error ? error.message : String(error),
+        stage: 'prepared',
+        recoverable: false,
+      });
+    }
   }
 
   /**
@@ -1240,12 +1390,17 @@ export class SessionsService implements OnModuleInit {
         session.worktree = next;
         changedById.set(session.id, session);
         if (next.mergedAt) {
-          await this.worktrees.cleanup(projectPath, worktree).catch(() => undefined);
+          await this.worktrees.cleanup(projectPath, worktree, session.id).catch(
+            () => undefined,
+          );
         }
         if (next.mergedAt || next.missingAt) {
           await this.mergeJobs
             .removeConflictsForSession(projectPath, session.id)
             .catch(() => undefined);
+          if (next.missingAt) {
+            await removeSnapshotRef(projectPath, session.id).catch(() => undefined);
+          }
         }
       } catch {
         // Сверка не должна ломать список сессий — оставляем запись как была.

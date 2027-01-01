@@ -132,6 +132,13 @@ export interface TaskExecutionSession {
   title: string;
 }
 
+/** Задача отмечена `done` в worktree активной AI-сессии (ветка ждёт вмерживания). */
+export interface TaskWorktreeDone {
+  sessionId: string;
+  sessionTitle: string;
+  branch: string;
+}
+
 export interface ProjectTask {
   id: string;
   /** Путь от корня проекта: `.task-manager/<id>.md`. */
@@ -141,6 +148,8 @@ export interface ProjectTask {
   status: TaskStatus;
   /** AI-сессия, выполняющая задачу сейчас (только при статусе `in-progress`). */
   executingSession?: TaskExecutionSession | null;
+  /** Задача отмечена `done` в worktree активной AI-сессии (ветка ждёт мержа); иначе null. */
+  worktreeDone?: TaskWorktreeDone | null;
   /** Тип Conventional Commits; отсутствие в файле → `chore`. */
   type: TaskType;
   /** Scope Conventional Commits (нормализованный) или null. */
@@ -330,6 +339,10 @@ export interface SessionWorktree {
   baseBranch: string | null;
   /** Коммит основной ветки на момент создания worktree. */
   baseCommit?: string | null;
+  /** Снимок рабочей копии на момент старта (если в основной папке были правки). */
+  baseSnapshot?: string | null;
+  /** Хеш squash-коммита, созданного при вмерживании (для diff после мержа). */
+  mergedCommit?: string | null;
   /** Задача, чей флаг `worktree` включил отдельную ветку (null — вручную). */
   taskId: string | null;
   /** Снимок названия/типа/scope задачи (или ручного worktree) на момент создания. */
@@ -353,6 +366,58 @@ export interface SessionWorktreeMergeResult {
   /** Ветка уже была вмержена до вызова. */
   alreadyMerged: boolean;
   jobId?: string | null;
+}
+
+export interface WorktreePreviewCommit {
+  hash: string;
+  shortHash: string;
+  authorName: string;
+  authorDate: string;
+  subject: string;
+}
+
+export interface WorktreePreviewFileEntry {
+  path: string;
+  oldPath?: string;
+  status: GitFileStatus;
+}
+
+export interface WorktreeMergePreview {
+  branch: string;
+  baseBranch: string | null;
+  currentHead: string | null;
+  baseSnapshot: string | null;
+  hasChanges: boolean;
+  hasConflicts: boolean;
+  conflicts: string[];
+  branchConflicts: string[];
+  workingCopyConflicts: string[];
+  commitMessage: string;
+  squashFiles: WorktreePreviewFileEntry[];
+  recentCommits: WorktreePreviewCommit[];
+  existingConflictId: string | null;
+}
+
+export interface WorktreeDiffSummary {
+  available: boolean;
+  branch: string;
+  baseBranch: string | null;
+  base: string | null;
+  target: string | null;
+  merged: boolean;
+  mergedCommit: string | null;
+  files: WorktreePreviewFileEntry[];
+}
+
+export interface WorktreeDiffContents {
+  path: string;
+  oldPath?: string;
+  status: GitFileStatus;
+  binary: boolean;
+  truncated: boolean;
+  oldContent: string;
+  newContent: string;
+  notice: string | null;
 }
 
 export type WorktreeConflictType =

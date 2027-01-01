@@ -629,11 +629,20 @@ export interface CreateConflictInput {
   baseBranch: string;
   expectedHead: string;
   branchHead?: string | null;
+  /** Явная общая база (снимок S / основная ветка H); undefined — merge-base. */
   mergeBase?: string | null;
+  /** Явные версии сторон для данных трёх панелей (по умолчанию expectedHead/branch). */
+  oursRef?: string | null;
+  theirsRef?: string | null;
   worktreePath?: string | null;
   commitMessage: string;
   conflicts: string[];
   autoTree?: string | null;
+  kind?: 'branch' | 'working-copy' | null;
+  targetCommit?: string | null;
+  workingCopySnapshot?: string | null;
+  /** Не сохранять состояние в store (dry-run предпросмотра). */
+  skipSave?: boolean;
 }
 
 function buildStoredSummaryFields(
@@ -743,8 +752,10 @@ export async function createWorktreeConflictState(
   const repoRoot = input.repoRoot;
   const branchRef = `refs/heads/${input.branch}`;
   const branchHead = input.branchHead ?? (await runGitText(['rev-parse', branchRef], repoRoot)).trim();
-  let mergeBase = input.mergeBase ?? null;
-  if (mergeBase === undefined || mergeBase === null) {
+  const oursRef = input.oursRef ?? input.expectedHead;
+  const theirsRef = input.theirsRef ?? branchRef;
+  let mergeBase = input.mergeBase === undefined ? null : input.mergeBase;
+  if (input.mergeBase === undefined) {
     mergeBase = await runGitText(['merge-base', input.expectedHead, branchRef], repoRoot, {
       allowFailure: true,
     })
@@ -779,8 +790,8 @@ export async function createWorktreeConflictState(
   const files: WorktreeConflictStoredFile[] = [];
 
   for (const filePath of conflictPaths) {
-    const oursEntry = await lsTree(repoRoot, input.expectedHead, filePath);
-    const theirsEntry = await lsTree(repoRoot, branchRef, filePath);
+    const oursEntry = await lsTree(repoRoot, oursRef, filePath);
+    const theirsEntry = await lsTree(repoRoot, theirsRef, filePath);
     const baseEntry = mergeBase ? await lsTree(repoRoot, mergeBase, filePath) : null;
 
     const oursBuffer =
@@ -979,8 +990,13 @@ export async function createWorktreeConflictState(
     createdAt: now,
     updatedAt: now,
     files,
+    ...(input.kind ? { kind: input.kind } : {}),
+    ...(input.targetCommit ? { targetCommit: input.targetCommit } : {}),
+    ...(input.workingCopySnapshot ? { workingCopySnapshot: input.workingCopySnapshot } : {}),
   };
-  await input.store.save(state);
+  if (!input.skipSave) {
+    await input.store.save(state);
+  }
   return { state, summary: toConflictSummary(state) };
 }
 

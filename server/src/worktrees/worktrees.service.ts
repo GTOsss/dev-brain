@@ -8,6 +8,13 @@ import { cleanSessionTitle, resolveManualWorktreeTaskTitle } from '../sessions/s
 import { normalizeTaskScope, normalizeTaskType } from '../tasks/task-frontmatter';
 import { safeBranchPart, slugifyWorktreePart } from './worktree-names';
 import { appendWorktreeMergeLog, executeMergeJob } from './worktree-merge.engine';
+import {
+  createWorkingTreeSnapshot,
+  describeSnapshotGitError,
+  hasWorkingTreeChanges,
+  removeSnapshotRef,
+  snapshotRefName,
+} from './worktree-snapshot';
 import { WorktreeMergeException } from './worktree-merge.exception';
 import type {
   SessionWorktree,
@@ -171,6 +178,32 @@ export class WorktreesService {
       );
     }
 
+    // Если в основной папке есть незакоммиченные/неотслеживаемые правки —
+    // фиксируем снимок рабочей копии служебным коммитом (без изменения
+    // основной ветки/индекса/рабочей копии) и стартуем ветку от него.
+    let baseSnapshot: string | null = null;
+    try {
+      if (await hasWorkingTreeChanges(repoRoot)) {
+        const snapshot = await createWorkingTreeSnapshot(repoRoot, {
+          parent: baseCommit as string,
+          commit: true,
+          message: `dev-brain: снимок рабочей копии перед стартом сессии ${input.sessionId}`,
+        });
+        if (snapshot.commit) {
+          baseSnapshot = snapshot.commit;
+          await execGit(
+            ['update-ref', snapshotRefName(input.sessionId), baseSnapshot],
+            repoRoot,
+          );
+        }
+      }
+    } catch (error) {
+      await removeSnapshotRef(repoRoot, input.sessionId).catch(() => undefined);
+      throw new BadRequestException(
+        `Не удалось создать снимок рабочей копии: ${describeSnapshotGitError(error)}`,
+      );
+    }
+
     const isTaskWorktree = Boolean(input.taskId);
     const sessionTitle = cleanSessionTitle(input.sessionTitle ?? '');
     const taskTitle = isTaskWorktree
@@ -206,12 +239,13 @@ export class WorktreesService {
 
     try {
       await execGit(
-        ['worktree', 'add', '-b', branch, worktreeRoot, baseBranch],
+        ['worktree', 'add', '-b', branch, worktreeRoot, baseSnapshot ?? baseBranch],
         repoRoot,
         MERGE_TIMEOUT_MS,
       );
     } catch (error) {
       await fs.rm(worktreeRoot, { recursive: true, force: true }).catch(() => undefined);
+      await removeSnapshotRef(repoRoot, input.sessionId).catch(() => undefined);
       throw new BadRequestException(
         `Не удалось создать worktree: ${describeGitError(error)}`,
       );
@@ -220,15 +254,19 @@ export class WorktreesService {
     const workPath = prefix
       ? path.join(worktreeRoot, ...prefix.replace(/\/$/, '').split('/'))
       : worktreeRoot;
-    // Worktree создан от baseBranch и не видит незакоммиченных правок
-    // `.task-manager` в основной папке — синхронизируем файлы задач, чтобы
-    // агент в worktree работал с актуальным (причёсанным) описанием.
-    await this.syncTaskFiles(projectPath, workPath).catch(() => undefined);
+    // Для новых записей со снимком все незакоммиченные файлы (включая
+    // `.task-manager`) уже в ветке. Зеркалирование нужно только для старых
+    // записей без снимка (worktree создан от последнего коммита baseBranch).
+    if (!baseSnapshot) {
+      await this.syncTaskFiles(projectPath, workPath).catch(() => undefined);
+    }
     return {
       branch,
       path: workPath,
       baseBranch,
       baseCommit,
+      baseSnapshot,
+      mergedCommit: null,
       taskId: input.taskId,
       taskTitle,
       taskType,
@@ -341,7 +379,20 @@ export class WorktreesService {
       if (baseExists) {
         const branchCommit = await this.revParse(branchRef, root);
         const baseCommit = await this.revParse(baseRef, root);
-        if (branchCommit && baseCommit && branchCommit !== baseCommit) {
+        if (worktree.baseSnapshot) {
+          // Ветка стартует от снимка S: без коммитов агента (tip === S) это
+          // «нет работы», а не «вмержено». Вмержённой считаем, когда коммиты
+          // ветки уже содержатся в основной ветке.
+          const snapshotCommit = await this.revParse(worktree.baseSnapshot, root);
+          if (branchCommit && snapshotCommit && branchCommit !== snapshotCommit) {
+            try {
+              const pending = await this.countCommitsNotIn(branchRef, baseRef, root);
+              mergedIntoBase = pending === 0;
+            } catch {
+              mergedIntoBase = false;
+            }
+          }
+        } else if (branchCommit && baseCommit && branchCommit !== baseCommit) {
           try {
             const pending = await this.countCommitsNotIn(branchRef, baseRef, root);
             if (pending === 0) {
@@ -487,6 +538,7 @@ export class WorktreesService {
       stashMessage: null,
       committedChanges: false,
       fallback: null,
+      baseSnapshot: worktree.baseSnapshot ?? null,
       stage: 'prepared',
       createdAt: now,
       updatedAt: now,
@@ -515,7 +567,11 @@ export class WorktreesService {
    * Удаляет worktree и ветку после успешного мержа. Best-effort: ошибки
    * очистки не отменяют уже зафиксированный результат.
    */
-  async cleanup(projectPath: string, worktree: SessionWorktree): Promise<void> {
+  async cleanup(
+    projectPath: string,
+    worktree: SessionWorktree,
+    sessionId?: string | null,
+  ): Promise<void> {
     const root = path.resolve(projectPath);
     let worktreeRoot: string | null = null;
     if (worktree.path) {
@@ -556,6 +612,9 @@ export class WorktreesService {
       await execGit(['branch', '-D', worktree.branch], root).catch((error) => {
         errors.push(`branch -D: ${describeGitError(error)}`);
       });
+    }
+    if (sessionId) {
+      await removeSnapshotRef(root, sessionId).catch(() => undefined);
     }
     if (errors.length > 0) {
       await appendWorktreeMergeLog(root, {

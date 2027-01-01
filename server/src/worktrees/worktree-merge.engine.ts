@@ -4,6 +4,12 @@ import * as os from 'os';
 import * as path from 'path';
 import { buildMergeErrorBody } from './worktree-merge.exception';
 import { ConflictStore, createWorktreeConflictState } from './worktree-conflict';
+import {
+  commitTreeObject,
+  createWorkingTreeSnapshot,
+  materializeTreeWithIndex,
+  removeSnapshotRef,
+} from './worktree-snapshot';
 import type {
   WorktreeConflictState,
   WorktreeMergeErrorBody,
@@ -382,31 +388,26 @@ async function stashUserChanges(
   }
 }
 
-interface MergeTreeSuccess {
+export interface MergeTreeSuccess {
   kind: 'tree';
   tree: string;
 }
-interface MergeTreeConflict {
+export interface MergeTreeConflict {
   kind: 'conflict';
   conflicts: string[];
   output: string;
   tree?: string | null;
 }
-interface MergeTreeUnsupported {
+export interface MergeTreeUnsupported {
   kind: 'unsupported';
 }
 
-async function tryMergeTree(
+async function runMergeTreeCommand(
   repoRoot: string,
-  expectedHead: string,
-  branchRef: string,
+  args: string[],
 ): Promise<MergeTreeSuccess | MergeTreeConflict | MergeTreeUnsupported> {
   try {
-    const output = await execGit(
-      ['merge-tree', '--write-tree', '--name-only', '-z', expectedHead, branchRef],
-      repoRoot,
-      MERGE_TIMEOUT_MS,
-    );
+    const output = await execGit(args, repoRoot, MERGE_TIMEOUT_MS);
     const tree = output.split('\0')[0]?.trim() ?? '';
     if (!tree) {
       throw new MergeJobError('GIT_ERROR', 'git merge-tree не вернул дерево слияния', {
@@ -455,6 +456,58 @@ async function tryMergeTree(
   }
 }
 
+export async function tryMergeTree(
+  repoRoot: string,
+  expectedHead: string,
+  branchRef: string,
+): Promise<MergeTreeSuccess | MergeTreeConflict | MergeTreeUnsupported> {
+  return runMergeTreeCommand(repoRoot, [
+    'merge-tree',
+    '--write-tree',
+    '--name-only',
+    '-z',
+    expectedHead,
+    branchRef,
+  ]);
+}
+
+/**
+ * `git merge-tree --write-tree` с явной общей базой. Если git не поддерживает
+ * `--merge-base`, создаём синтетический коммит с деревом ours и родителем base
+ * (merge-base с theirs становится base) и используем обычный merge-tree.
+ */
+export async function tryMergeTreeWithBase(
+  repoRoot: string,
+  baseRef: string | null,
+  oursRef: string,
+  theirsRef: string,
+): Promise<MergeTreeSuccess | MergeTreeConflict | MergeTreeUnsupported> {
+  if (!baseRef) return tryMergeTree(repoRoot, oursRef, theirsRef);
+  const direct = await runMergeTreeCommand(repoRoot, [
+    'merge-tree',
+    '--write-tree',
+    '--name-only',
+    '-z',
+    `--merge-base=${baseRef}`,
+    oursRef,
+    theirsRef,
+  ]);
+  if (direct.kind !== 'unsupported') return direct;
+  const oursTree = (await execGit(['rev-parse', `${oursRef}^{tree}`], repoRoot)).trim();
+  if (!oursTree) {
+    throw new MergeJobError('GIT_ERROR', 'Не удалось получить дерево для слияния', {
+      stage: 'squashed',
+    });
+  }
+  const synthetic = await commitTreeObject(
+    repoRoot,
+    oursTree,
+    baseRef,
+    'dev-brain: merge-tree base adapter',
+  );
+  return tryMergeTree(repoRoot, synthetic, theirsRef);
+}
+
 export interface ExecuteMergeOptions {
   /** Писать ли итоговую запись в `.dev-brain/logs/worktree-merge.log`. */
   log?: boolean;
@@ -477,6 +530,13 @@ async function persistConflictOnConflict(
     commitMessage: string;
     conflicts: string[];
     autoTree?: string | null;
+    mergeBase?: string | null;
+    oursRef?: string | null;
+    theirsRef?: string | null;
+    kind?: 'branch' | 'working-copy' | null;
+    targetCommit?: string | null;
+    workingCopySnapshot?: string | null;
+    skipSave?: boolean;
   },
 ): Promise<string | null> {
   if (!store || !params.expectedHead) return null;
@@ -491,10 +551,17 @@ async function persistConflictOnConflict(
       baseBranch: params.baseBranch,
       expectedHead: params.expectedHead,
       branchHead: params.branchHead ?? null,
+      mergeBase: params.mergeBase,
+      oursRef: params.oursRef ?? null,
+      theirsRef: params.theirsRef ?? null,
       worktreePath: params.worktreePath ?? null,
       commitMessage: params.commitMessage,
       conflicts: params.conflicts,
       autoTree: params.autoTree ?? null,
+      kind: params.kind ?? null,
+      targetCommit: params.targetCommit ?? null,
+      workingCopySnapshot: params.workingCopySnapshot ?? null,
+      skipSave: params.skipSave === true,
     });
     return state.conflictId;
   } catch {
@@ -540,6 +607,391 @@ function buildTerminalLogRecord(
 }
 
 /**
+ * Мерж для worktree со снимком рабочей копии (`baseSnapshot`): применяет только
+ * дельту ветки `S..B` к актуальной основной ветке `H` через
+ * `merge-tree --merge-base=S`, проверяет конфликт с текущей рабочей копией `W`
+ * и материализует результат без stash (снимки и слияние — только в объектах).
+ */
+async function executeSnapshotMergeJob(
+  job: WorktreeMergeJob,
+  onUpdate: (state: WorktreeMergeJob) => Promise<void>,
+  options: ExecuteMergeOptions = {},
+): Promise<WorktreeMergeJob> {
+  const startedAt = Date.parse(job.createdAt) || Date.now();
+  const logEnabled = options.log !== false;
+  let state: WorktreeMergeJob = { ...job, steps: [...(job.steps ?? [])] };
+  const projectPath = path.resolve(job.projectPath);
+  const branch = job.branch;
+  const branchRef = `refs/heads/${branch}`;
+  const snapshotBase = job.baseSnapshot as string;
+
+  const persist = async (
+    patch: Partial<WorktreeMergeJob>,
+    step?: Omit<WorktreeMergeJobStep, 'at'>,
+  ): Promise<void> => {
+    const at = new Date().toISOString();
+    state = {
+      ...state,
+      ...patch,
+      updatedAt: at,
+      steps: step ? [...state.steps, { at, ...step }] : state.steps,
+    };
+    await onUpdate(state);
+  };
+
+  const finishWithLog = async (stderr?: string | null): Promise<WorktreeMergeJob> => {
+    if (logEnabled) {
+      await appendWorktreeMergeLog(
+        projectPath,
+        buildTerminalLogRecord(state, startedAt, stderr ?? null),
+      );
+    }
+    return state;
+  };
+
+  let committedApplied = false;
+  let committedChanges = state.committedChanges === true;
+  let expectedHead: string | null = state.expectedHead;
+  let repoRoot = projectPath;
+
+  try {
+    if (!(await refExists(branchRef, projectPath))) {
+      throw new MergeJobError('BRANCH_NOT_FOUND', `Ветка worktree не найдена: ${branch}`, {
+        stage: 'prepared',
+      });
+    }
+
+    // Авто-коммит незакоммиченных изменений worktree.
+    let worktreeRoot: string | null = null;
+    if (state.worktreePath) {
+      try {
+        worktreeRoot = (
+          await execGit(['rev-parse', '--show-toplevel'], state.worktreePath)
+        ).trim();
+      } catch {
+        worktreeRoot = null;
+      }
+    }
+    if (worktreeRoot) {
+      const statusOutput = await execGit(['status', '--porcelain'], worktreeRoot);
+      if (statusOutput.trim()) {
+        try {
+          await execGit(['add', '-A'], worktreeRoot);
+          await execGit(['commit', '-m', state.commitMessage], worktreeRoot, MERGE_TIMEOUT_MS);
+          committedChanges = true;
+          await persist({ committedChanges: true }, { stage: 'prepared', detail: 'worktree auto-commit' });
+        } catch (error) {
+          throw new MergeJobError(
+            'GIT_ERROR',
+            `Не удалось закоммитить изменения worktree: ${describeGitError(error)}`,
+            {
+              stage: 'prepared',
+              details: { stderr: describeGitError(error) },
+              stderr: describeGitError(error),
+            },
+          );
+        }
+      }
+    }
+
+    let baseBranch = state.baseBranch;
+    if (!baseBranch) {
+      try {
+        baseBranch = (
+          await execGit(['symbolic-ref', '--quiet', '--short', 'HEAD'], projectPath)
+        ).trim();
+      } catch {
+        throw new MergeJobError(
+          'BRANCH_MISMATCH',
+          'Основной проект находится в detached HEAD — переключитесь на основную ветку',
+          { stage: 'prepared' },
+        );
+      }
+    }
+    const compareRef = `refs/heads/${baseBranch}`;
+    if (!(await refExists(compareRef, projectPath))) {
+      throw new MergeJobError(
+        'BRANCH_NOT_FOUND',
+        `Основная ветка «${baseBranch}» не найдена в репозитории`,
+        { stage: 'prepared' },
+      );
+    }
+    let currentBranch: string;
+    try {
+      currentBranch = (
+        await execGit(['symbolic-ref', '--quiet', '--short', 'HEAD'], projectPath)
+      ).trim();
+    } catch {
+      throw new MergeJobError(
+        'BRANCH_MISMATCH',
+        'Основной проект находится в detached HEAD — переключитесь на основную ветку',
+        { stage: 'prepared' },
+      );
+    }
+    if (currentBranch !== baseBranch) {
+      throw new MergeJobError(
+        'BRANCH_MISMATCH',
+        `В основной папке открыта ветка «${currentBranch}», а worktree создан от «${baseBranch}». Переключитесь на «${baseBranch}» и повторите вмерживание`,
+        { stage: 'prepared' },
+      );
+    }
+
+    repoRoot = await resolveRepoRoot(projectPath);
+    expectedHead = await revParse(compareRef, repoRoot);
+    if (!expectedHead) {
+      throw new MergeJobError('GIT_ERROR', 'Не удалось определить HEAD основной ветки', {
+        stage: 'prepared',
+      });
+    }
+    await persist(
+      { baseBranch, expectedHead },
+      { stage: 'prepared', detail: `expectedHead ${expectedHead.slice(0, 12)}` },
+    );
+
+    const snapshotCommit = await revParse(snapshotBase, repoRoot);
+    if (!snapshotCommit) {
+      throw new MergeJobError(
+        'GIT_ERROR',
+        'Снимок рабочей копии для worktree не найден',
+        { stage: 'prepared' },
+      );
+    }
+    const branchHead = await revParse(branchRef, repoRoot);
+    if (!branchHead) {
+      throw new MergeJobError('BRANCH_NOT_FOUND', `Ветка worktree не найдена: ${branch}`, {
+        stage: 'prepared',
+      });
+    }
+
+    // Работы нет: ветка всё ещё на снимке или её дерево совпадает со снимком.
+    const pendingWork = await countCommitsNotIn(branchRef, snapshotCommit, repoRoot).catch(() => 1);
+    const branchTree = (await execGit(['rev-parse', `${branchRef}^{tree}`], repoRoot)).trim();
+    const snapshotTree = (
+      await execGit(['rev-parse', `${snapshotCommit}^{tree}`], repoRoot)
+    ).trim();
+    if (pendingWork === 0 || branchTree === snapshotTree) {
+      const commitHash = await revParse(compareRef, repoRoot);
+      const result = buildResult(state.jobId, branch, commitHash, committedChanges, true);
+      await persist(
+        { baseBranch, stage: 'done', result, error: null },
+        { stage: 'done', detail: 'already merged (no work)' },
+      );
+      await removeSnapshotRef(repoRoot, state.sessionId).catch(() => undefined);
+      return await finishWithLog(null);
+    }
+
+    const mergeTree = await tryMergeTreeWithBase(
+      repoRoot,
+      snapshotCommit,
+      expectedHead,
+      branchRef,
+    );
+    if (mergeTree.kind === 'unsupported') {
+      throw new MergeJobError(
+        'GIT_ERROR',
+        'git merge-tree недоступен для сборки результата слияния — обновите git',
+        { stage: 'squashed' },
+      );
+    }
+    if (mergeTree.kind === 'conflict') {
+      const conflictSuffix = mergeTree.conflicts.length
+        ? ` (${formatPathList(mergeTree.conflicts)})`
+        : '';
+      const conflictId = await persistConflictOnConflict(options.conflictStore, {
+        repoRoot,
+        projectPath,
+        projectId: state.projectId ?? null,
+        sessionId: state.sessionId,
+        branch,
+        baseBranch,
+        expectedHead,
+        branchHead,
+        mergeBase: snapshotCommit,
+        worktreePath: state.worktreePath,
+        commitMessage: state.commitMessage,
+        conflicts: mergeTree.conflicts,
+        autoTree: mergeTree.tree ?? null,
+        kind: 'branch',
+      });
+      throw new MergeJobError(
+        'CONFLICT',
+        `Не удалось вмержить ветку ${branch}: конфликт изменений с основной веткой${conflictSuffix}`,
+        {
+          stage: 'squashed',
+          details: {
+            conflicts: mergeTree.conflicts,
+            ...(conflictId ? { conflictId } : {}),
+            stderr: mergeTree.output,
+          },
+          stderr: mergeTree.output,
+        },
+      );
+    }
+
+    const tree = mergeTree.tree;
+    const headTree = (await execGit(['rev-parse', `${expectedHead}^{tree}`], repoRoot)).trim();
+    if (tree === headTree) {
+      const result = buildResult(state.jobId, branch, expectedHead, committedChanges, true);
+      await persist(
+        { stage: 'done', result, error: null },
+        { stage: 'done', detail: 'already merged (same tree)' },
+      );
+      await removeSnapshotRef(repoRoot, state.sessionId).catch(() => undefined);
+      return await finishWithLog(null);
+    }
+
+    const newCommit = await commitTreeObject(
+      repoRoot,
+      tree,
+      expectedHead,
+      state.commitMessage,
+    );
+    await persist(
+      { newCommit, stage: 'squashed' },
+      { stage: 'squashed', detail: 'merge-tree (snapshot delta)' },
+    );
+
+    // Проверяем текущую рабочую копию пользователя (включая правки,
+    // сделанные во время работы агента): снимок W от H и 3-way с C.
+    let resultTree = tree;
+    const working = await createWorkingTreeSnapshot(repoRoot, {
+      parent: expectedHead,
+      commit: true,
+      message: `dev-brain: рабочая копия основной папки перед мержем ${branch}`,
+    });
+    if (working.changed && working.commit) {
+      const wcMerge = await tryMergeTree(repoRoot, working.commit, newCommit);
+      if (wcMerge.kind === 'unsupported') {
+        throw new MergeJobError(
+          'GIT_ERROR',
+          'git merge-tree недоступен для проверки рабочей копии — обновите git',
+          { stage: 'squashed' },
+        );
+      }
+      if (wcMerge.kind === 'conflict') {
+        const conflictSuffix = wcMerge.conflicts.length
+          ? ` (${formatPathList(wcMerge.conflicts)})`
+          : '';
+        const conflictId = await persistConflictOnConflict(options.conflictStore, {
+          repoRoot,
+          projectPath,
+          projectId: state.projectId ?? null,
+          sessionId: state.sessionId,
+          branch,
+          baseBranch,
+          expectedHead,
+          branchHead,
+          mergeBase: expectedHead,
+          oursRef: working.commit,
+          theirsRef: newCommit,
+          worktreePath: state.worktreePath,
+          commitMessage: state.commitMessage,
+          conflicts: wcMerge.conflicts,
+          autoTree: wcMerge.tree ?? null,
+          kind: 'working-copy',
+          targetCommit: newCommit,
+          workingCopySnapshot: working.commit,
+        });
+        throw new MergeJobError(
+          'CONFLICT',
+          `Не удалось вмержить ветку ${branch}: конфликт изменений с незакоммиченными правками основной папки${conflictSuffix}`,
+          {
+            stage: 'squashed',
+            details: {
+              conflicts: wcMerge.conflicts,
+              ...(conflictId ? { conflictId } : {}),
+              workingCopyConflict: true,
+              stderr: wcMerge.output,
+            },
+            stderr: wcMerge.output,
+          },
+        );
+      }
+      resultTree = wcMerge.tree;
+    }
+    await persist(
+      { workingTree: resultTree },
+      { stage: 'squashed', detail: 'working copy checked' },
+    );
+
+    try {
+      await execGit(
+        ['update-ref', compareRef, newCommit, expectedHead],
+        repoRoot,
+        MERGE_TIMEOUT_MS,
+      );
+    } catch (error) {
+      throw new MergeJobError(
+        'GIT_ERROR',
+        `Не удалось обновить ветку ${baseBranch}: ${describeGitError(error)}`,
+        {
+          stage: 'squashed',
+          details: { stderr: describeGitError(error) },
+          stderr: describeGitError(error),
+        },
+      );
+    }
+    committedApplied = true;
+    await persist({ stage: 'committed' }, { stage: 'committed', detail: newCommit.slice(0, 12) });
+
+    await materializeTreeWithIndex(repoRoot, resultTree, newCommit, expectedHead);
+    await clearSquashMessage(repoRoot);
+    await removeSnapshotRef(repoRoot, state.sessionId).catch(() => undefined);
+
+    const result = buildResult(state.jobId, branch, newCommit, committedChanges, false);
+    await persist({ stage: 'done', result, error: null }, { stage: 'done' });
+    return await finishWithLog(null);
+  } catch (error) {
+    const mergeError =
+      error instanceof MergeJobError
+        ? error
+        : new MergeJobError(
+            'GIT_ERROR',
+            `Не удалось вмержить ветку ${branch}: ${describeGitError(error)}`,
+            {
+              stage: state.stage,
+              details: { stderr: describeGitError(error) },
+              stderr: describeGitError(error),
+            },
+          );
+
+    if (committedApplied) {
+      const errorBody = buildMergeErrorBody(
+        {
+          code: mergeError.code,
+          message: mergeError.message,
+          details: mergeError.details,
+          stage: 'committed',
+          recoverable: true,
+        },
+        state.jobId,
+      );
+      await persist(
+        { error: errorBody, stage: 'committed' },
+        { stage: 'committed', detail: 'completion retry needed', stderr: mergeError.stderr },
+      ).catch(() => undefined);
+      return state;
+    }
+
+    const errorBody = buildMergeErrorBody(
+      {
+        code: mergeError.code,
+        message: mergeError.message,
+        details: mergeError.details,
+        stage: mergeError.stage ?? state.stage,
+        recoverable: mergeError.recoverable,
+      },
+      state.jobId,
+    );
+    await persist(
+      { stage: 'failed', error: errorBody, result: null },
+      { stage: 'failed', detail: errorBody.code },
+    );
+    return await finishWithLog(mergeError.stderr ?? null);
+  }
+}
+
+/**
  * Выполняет squash-мерж атомарно: результат собирается в объектах git
  * (`merge-tree`/`commit-tree`), основная ветка обновляется CAS через
  * `update-ref`, затем рабочая копия переводится на новый коммит и возвращается
@@ -554,6 +1006,9 @@ export async function executeMergeJob(
   onUpdate: (state: WorktreeMergeJob) => Promise<void>,
   options: ExecuteMergeOptions = {},
 ): Promise<WorktreeMergeJob> {
+  if (job.baseSnapshot) {
+    return executeSnapshotMergeJob(job, onUpdate, options);
+  }
   const startedAt = Date.parse(job.createdAt) || Date.now();
   const logEnabled = options.log !== false;
   let state: WorktreeMergeJob = {
@@ -1230,38 +1685,60 @@ export async function executeConflictCompletion(
       { stage: 'prepared', detail: `resolve conflict ${conflictState.conflictId}` },
     );
 
-    let userPaths: string[] = [];
-    try {
-      userPaths = await listWorkingTreePaths(repoRoot);
-    } catch (error) {
-      throw new MergeJobError(
-        'GIT_ERROR',
-        `Не удалось проверить состояние основной папки: ${describeGitError(error)}`,
-        {
-          stage: 'prepared',
-          details: { stderr: describeGitError(error) },
-          stderr: describeGitError(error),
-        },
-      );
-    }
-    if (userPaths.length > 0) {
-      const branchPaths = await listBranchChangedPaths(repoRoot, branchRef);
-      for (const file of conflictFiles) branchPaths.add(file.path);
-      const overlapping = userPaths.filter((filePath) => branchPaths.has(filePath));
-      if (overlapping.length > 0) {
+    const workingCopyKind = Boolean(
+      conflictState.kind === 'working-copy' &&
+        conflictState.targetCommit &&
+        conflictState.workingCopySnapshot,
+    );
+    const snapshotMode = Boolean(state.baseSnapshot || conflictState.kind);
+
+    if (!snapshotMode) {
+      let userPaths: string[] = [];
+      try {
+        userPaths = await listWorkingTreePaths(repoRoot);
+      } catch (error) {
         throw new MergeJobError(
-          'BOARD_DIRTY_CONFLICT',
-          `Не удалось вмержить ветку ${branch}: незакоммиченные изменения в основной папке пересекаются с изменениями ветки (${formatPathList(overlapping)}). Закоммитьте, уберите или переименуйте эти изменения и повторите вмерживание`,
-          { stage: 'prepared', details: { paths: overlapping } },
+          'GIT_ERROR',
+          `Не удалось проверить состояние основной папки: ${describeGitError(error)}`,
+          {
+            stage: 'prepared',
+            details: { stderr: describeGitError(error) },
+            stderr: describeGitError(error),
+          },
         );
       }
-      const stash = await stashUserChanges(repoRoot, branch);
-      stashRef = stash.ref;
-      stashMessage = stash.message;
-      await persist({ stashRef, stashMessage }, { stage: 'prepared', detail: 'stash user changes' });
+      if (userPaths.length > 0) {
+        const branchPaths = await listBranchChangedPaths(repoRoot, branchRef);
+        for (const file of conflictFiles) branchPaths.add(file.path);
+        const overlapping = userPaths.filter((filePath) => branchPaths.has(filePath));
+        if (overlapping.length > 0) {
+          throw new MergeJobError(
+            'BOARD_DIRTY_CONFLICT',
+            `Не удалось вмержить ветку ${branch}: незакоммиченные изменения в основной папке пересекаются с изменениями ветки (${formatPathList(overlapping)}). Закоммитьте, уберите или переименуйте эти изменения и повторите вмерживание`,
+            { stage: 'prepared', details: { paths: overlapping } },
+          );
+        }
+        const stash = await stashUserChanges(repoRoot, branch);
+        stashRef = stash.ref;
+        stashMessage = stash.message;
+        await persist({ stashRef, stashMessage }, { stage: 'prepared', detail: 'stash user changes' });
+      }
     }
 
-    const mergeTree = await tryMergeTree(repoRoot, expectedHead, branchRef);
+    const mergeTree = workingCopyKind
+      ? await tryMergeTree(
+          repoRoot,
+          conflictState.workingCopySnapshot as string,
+          conflictState.targetCommit as string,
+        )
+      : snapshotMode
+        ? await tryMergeTreeWithBase(
+            repoRoot,
+            conflictState.mergeBase ?? state.baseSnapshot ?? null,
+            expectedHead,
+            branchRef,
+          )
+        : await tryMergeTree(repoRoot, expectedHead, branchRef);
     let autoTree: string | null = null;
     if (mergeTree.kind === 'tree') autoTree = mergeTree.tree;
     else if (mergeTree.kind === 'conflict') autoTree = mergeTree.tree ?? null;
@@ -1379,29 +1856,81 @@ export async function executeConflictCompletion(
     tempIndexDir = null;
 
     let newCommit: string;
-    try {
-      const output = await execGit(
-        ['commit-tree', tree, '-p', expectedHead, '-m', state.commitMessage],
-        repoRoot,
-        MERGE_TIMEOUT_MS,
+    let resultTree: string | null = null;
+    if (workingCopyKind) {
+      newCommit = conflictState.targetCommit as string;
+      resultTree = tree;
+      await persist(
+        { newCommit, workingTree: tree, stage: 'squashed' },
+        { stage: 'squashed', detail: 'resolved working-copy conflict tree' },
       );
-      newCommit = output.trim();
-      if (!newCommit) throw new Error('git commit-tree не вернул коммит');
-    } catch (error) {
-      throw new MergeJobError(
-        'GIT_ERROR',
-        `Не удалось создать squash-коммит: ${describeGitError(error)}`,
-        {
-          stage: 'squashed',
-          details: { stderr: describeGitError(error) },
-          stderr: describeGitError(error),
-        },
-      );
+    } else {
+      try {
+        const output = await execGit(
+          ['commit-tree', tree, '-p', expectedHead, '-m', state.commitMessage],
+          repoRoot,
+          MERGE_TIMEOUT_MS,
+        );
+        newCommit = output.trim();
+        if (!newCommit) throw new Error('git commit-tree не вернул коммит');
+      } catch (error) {
+        throw new MergeJobError(
+          'GIT_ERROR',
+          `Не удалось создать squash-коммит: ${describeGitError(error)}`,
+          {
+            stage: 'squashed',
+            details: { stderr: describeGitError(error) },
+            stderr: describeGitError(error),
+          },
+        );
+      }
+      if (snapshotMode) {
+        resultTree = tree;
+        const working = await createWorkingTreeSnapshot(repoRoot, {
+          parent: expectedHead,
+          commit: true,
+          message: `dev-brain: рабочая копия основной папки перед мержем ${branch}`,
+        });
+        if (working.changed && working.commit) {
+          const wcMerge = await tryMergeTree(repoRoot, working.commit, newCommit);
+          if (wcMerge.kind === 'unsupported') {
+            throw new MergeJobError(
+              'GIT_ERROR',
+              'git merge-tree недоступен для проверки рабочей копии — обновите git',
+              { stage: 'squashed' },
+            );
+          }
+          if (wcMerge.kind === 'conflict') {
+            const suffix = wcMerge.conflicts.length
+              ? ` (${formatPathList(wcMerge.conflicts)})`
+              : '';
+            throw new MergeJobError(
+              'CONFLICT',
+              `Не удалось вмержить ветку ${branch}: конфликт изменений с незакоммиченными правками основной папки${suffix}`,
+              {
+                stage: 'squashed',
+                details: {
+                  conflicts: wcMerge.conflicts,
+                  workingCopyConflict: true,
+                  stderr: wcMerge.output,
+                },
+                stderr: wcMerge.output,
+              },
+            );
+          }
+          resultTree = wcMerge.tree;
+        }
+        await persist(
+          { newCommit, workingTree: resultTree, stage: 'squashed' },
+          { stage: 'squashed', detail: 'resolved conflict tree' },
+        );
+      } else {
+        await persist(
+          { newCommit, stage: 'squashed' },
+          { stage: 'squashed', detail: 'resolved conflict tree' },
+        );
+      }
     }
-    await persist(
-      { newCommit, stage: 'squashed' },
-      { stage: 'squashed', detail: 'resolved conflict tree' },
-    );
 
     try {
       await execGit(
@@ -1439,6 +1968,20 @@ export async function executeConflictCompletion(
     }
     committedApplied = true;
     await persist({ stage: 'committed' }, { stage: 'committed', detail: newCommit.slice(0, 12) });
+
+    if (snapshotMode) {
+      await materializeTreeWithIndex(
+        repoRoot,
+        resultTree ?? tree,
+        newCommit,
+        expectedHead,
+      );
+      await clearSquashMessage(repoRoot);
+      await removeSnapshotRef(repoRoot, state.sessionId).catch(() => undefined);
+      const result = buildResult(state.jobId, branch, newCommit, committedChanges, false);
+      await persist({ stage: 'done', result, error: null }, { stage: 'done' });
+      return await finishWithLog(null);
+    }
 
     await execGit(['reset', '--hard', newCommit], repoRoot, MERGE_TIMEOUT_MS);
     await clearSquashMessage(repoRoot);
@@ -1623,7 +2166,24 @@ export async function recoverInterruptedJob(
     if (newCommit && currentRef === newCommit) {
       // Коммит уже применён к ветке — доделываем рабочую копию и stash.
       try {
-        await execGit(['reset', '--hard', newCommit], repoRoot, MERGE_TIMEOUT_MS);
+        if (state.baseSnapshot) {
+          const resultTree =
+            state.workingTree ||
+            (await revParse(`${newCommit}^{tree}`, repoRoot));
+          if (resultTree) {
+            await materializeTreeWithIndex(
+              repoRoot,
+              resultTree,
+              newCommit,
+              state.expectedHead,
+            );
+          } else {
+            await execGit(['reset', '--hard', newCommit], repoRoot, MERGE_TIMEOUT_MS);
+          }
+          await removeSnapshotRef(repoRoot, state.sessionId).catch(() => undefined);
+        } else {
+          await execGit(['reset', '--hard', newCommit], repoRoot, MERGE_TIMEOUT_MS);
+        }
       } catch (error) {
         const errorBody = buildMergeErrorBody(
           {

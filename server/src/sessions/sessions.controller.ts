@@ -148,6 +148,49 @@ export class SessionsController {
     return this.sessions.mergeStatus(user.id, id);
   }
 
+  @Get(':id/worktree/merge-preview')
+  async mergePreview(
+    @CurrentUser() user: JwtUser,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    return this.sessions.worktreeMergePreview(user.id, id);
+  }
+
+  @Get(':id/worktree/merge-preview/file')
+  async mergePreviewFile(
+    @CurrentUser() user: JwtUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Query('path') filePath?: string,
+  ) {
+    return this.sessions.worktreeMergePreviewFile(user.id, id, filePath ?? '');
+  }
+
+  @Get(':id/worktree/diff')
+  async worktreeDiff(
+    @CurrentUser() user: JwtUser,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    return this.sessions.worktreeDiff(user.id, id);
+  }
+
+  @Get(':id/worktree/diff/file')
+  async worktreeDiffFile(
+    @CurrentUser() user: JwtUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Query('path') filePath?: string,
+  ) {
+    return this.sessions.worktreeDiffFile(user.id, id, filePath ?? '');
+  }
+
+  @Get(':id/worktree/diff/file/contents')
+  async worktreeDiffContents(
+    @CurrentUser() user: JwtUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Query('path') filePath?: string,
+  ) {
+    return this.sessions.worktreeDiffContents(user.id, id, filePath ?? '');
+  }
+
   @Get(':id/worktree/conflict')
   async getWorktreeConflict(
     @CurrentUser() user: JwtUser,

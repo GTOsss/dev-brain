@@ -1012,7 +1012,7 @@ export class SessionsGateway implements OnGatewayConnection, OnGatewayDisconnect
               `Каталог worktree сессии не найден: ${activeWorktree.path ?? '—'}`,
             );
           }
-          if (!session.opencodeSessionId) {
+          if (!session.opencodeSessionId && !activeWorktree.baseSnapshot) {
             await this.worktrees
               .syncTaskFilesIntoWorktree(project.path, activeWorktree.path)
               .catch(() => undefined);

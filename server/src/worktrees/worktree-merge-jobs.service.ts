@@ -294,6 +294,8 @@ export class WorktreeMergeJobsService {
       error: null,
       mode: input.mode ?? 'merge',
       conflictId: input.conflictId ?? null,
+      baseSnapshot: input.worktree.baseSnapshot ?? null,
+      workingTree: null,
     };
 
     const filePath = this.jobPath(projectPath, jobId);

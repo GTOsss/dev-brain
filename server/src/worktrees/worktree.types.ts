@@ -13,6 +13,14 @@ export interface SessionWorktree {
   baseBranch: string | null;
   /** Коммит основной ветки на момент создания worktree (для определения мержа без гонок). */
   baseCommit?: string | null;
+  /**
+   * Служебный коммит-снимок рабочей копии на момент старта (если в основной
+   * папке были незакоммиченные/неотслеживаемые изменения). Ветка worktree
+   * стартует от него, а мерж применяет только дельту `baseSnapshot..branch`.
+   */
+  baseSnapshot?: string | null;
+  /** Хеш squash-коммита, созданного при вмерживании (для diff после мержа). */
+  mergedCommit?: string | null;
   /** Задача, чей флаг `worktree` включил режим отдельной ветки (null — включён вручную). */
   taskId: string | null;
   /** Снимок метаданных задачи/сессии на момент создания worktree (для коммита мержа). */
@@ -129,6 +137,10 @@ export interface WorktreeMergeJob {
   mode?: 'merge' | 'complete' | null;
   /** Id активного разрешения конфликта (для complete и для очистки после мержа). */
   conflictId?: string | null;
+  /** Снимок рабочей копии основной папки на старте worktree (база мержа/конфликтов). */
+  baseSnapshot?: string | null;
+  /** Итоговое дерево рабочей копии (W') для восстановления после update-ref. */
+  workingTree?: string | null;
 }
 
 export interface MergeProjectLock {
@@ -156,6 +168,58 @@ export interface WorktreeMergeStatus {
   hasConflict?: boolean;
   conflictId?: string | null;
   conflict?: WorktreeConflictSummary | null;
+}
+
+export interface WorktreePreviewCommit {
+  hash: string;
+  shortHash: string;
+  authorName: string;
+  authorDate: string;
+  subject: string;
+}
+
+export interface WorktreePreviewFileEntry {
+  path: string;
+  oldPath?: string;
+  status: 'modified' | 'added' | 'untracked' | 'deleted' | 'conflict' | 'renamed';
+}
+
+export interface WorktreeMergePreview {
+  branch: string;
+  baseBranch: string | null;
+  currentHead: string | null;
+  baseSnapshot: string | null;
+  hasChanges: boolean;
+  hasConflicts: boolean;
+  conflicts: string[];
+  branchConflicts: string[];
+  workingCopyConflicts: string[];
+  commitMessage: string;
+  squashFiles: WorktreePreviewFileEntry[];
+  recentCommits: WorktreePreviewCommit[];
+  existingConflictId: string | null;
+}
+
+export interface WorktreeDiffSummary {
+  available: boolean;
+  branch: string;
+  baseBranch: string | null;
+  base: string | null;
+  target: string | null;
+  merged: boolean;
+  mergedCommit: string | null;
+  files: WorktreePreviewFileEntry[];
+}
+
+export interface WorktreeDiffContents {
+  path: string;
+  oldPath?: string;
+  status: WorktreePreviewFileEntry['status'];
+  binary: boolean;
+  truncated: boolean;
+  oldContent: string;
+  newContent: string;
+  notice: string | null;
 }
 
 export type WorktreeConflictType =
@@ -256,6 +320,12 @@ export interface WorktreeConflictState {
   createdAt: string;
   updatedAt: string;
   files: WorktreeConflictStoredFile[];
+  /** Для новых снимков: конфликт ветки с основной веткой или с рабочей копией. */
+  kind?: 'branch' | 'working-copy' | null;
+  /** Для working-copy: коммит результата слияния ветки поверх основной ветки. */
+  targetCommit?: string | null;
+  /** Для working-copy: снимок рабочей копии (коммит-потомок expectedHead). */
+  workingCopySnapshot?: string | null;
 }
 
 export interface WorktreeConflictSummary {
