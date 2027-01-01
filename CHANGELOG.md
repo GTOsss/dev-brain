@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.3.0] - 2027-01-01
+
+- [`15b2ce9`](https://github.com/GTOsss/dev-brain/commit/15b2ce998e03c7ccc0ff55b7c67f96a3a8b238ae) — chore: статусы задач в SpecPicker [t-20270101-031207]
+- [`10ce74c`](https://github.com/GTOsss/dev-brain/commit/10ce74c7935006745204686e1b44cd61dbb33c27) — feat(git): окно истории Git (Alt+9) [t-20261230-130932]
+- [`17958f0`](https://github.com/GTOsss/dev-brain/commit/17958f06deeefc6f7f7381173c1a7ebee9c97b36) — chore(release): подготовить релиз 0.2.0
+- [`87933ed`](https://github.com/GTOsss/dev-brain/commit/87933edf557df47acdbe322c342d4f28772849db) — feat(git): генерация сообщения коммита через LLM по Ctrl+Alt+G [t-20270101-041102]
+- [`7b872da`](https://github.com/GTOsss/dev-brain/commit/7b872da7dec6fd28a943067b43c671e3331d68d9) — chore(task): добавить задачу «Фильтры задач» [t-20270101-112138]
+- [`9a10e95`](https://github.com/GTOsss/dev-brain/commit/9a10e95bd653f4f5be8a930b373f63caddfd53aa) — feat(worktree): пред-создание worktree задачи в композере и предупреждения до отправки [t-20270101-145200]
+- [`8117273`](https://github.com/GTOsss/dev-brain/commit/8117273022364ea559a22749915b8084ca1ebd50) — chore: фильтры задач [t-20270101-112138]
+- [`67a9ad0`](https://github.com/GTOsss/dev-brain/commit/67a9ad014aed465dd195854f9966cb5f263cb5cc) — feat(worktree): разрешение merge-конфликтов в трёхпанельном редакторе
+
 ## [0.2.0] - 2027-01-01
 
 - [`e6a039c`](https://github.com/GTOsss/dev-brain/commit/e6a039c255cb471eedee70bc59c59267bfb31435) — chore(release): добавить changelog и release notes 0.1.0
