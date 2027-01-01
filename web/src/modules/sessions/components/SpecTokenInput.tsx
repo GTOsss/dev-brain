@@ -37,6 +37,8 @@ export interface SpecTokenInputHandle {
   setCaretOffset(offset: number): void;
   /** Переводит фокус в поле и ставит курсор в конец текста. */
   focusAtEnd(): void;
+  /** Переводит фокус в поле и ставит курсор по смещению в тексте. */
+  focusAtOffset(offset: number): void;
 }
 
 interface SpecTokenInputProps {
@@ -440,6 +442,17 @@ export const SpecTokenInput = forwardRef<
         editor.normalize();
         savedCaretRef.current = serializeEditor(editor).length;
         setNativeCaret(editor, savedCaretRef.current);
+      },
+      focusAtOffset(offset) {
+        const editor = editorRef.current;
+        if (!editor || disabledRef.current) return;
+        editor.focus({ preventScroll: true });
+        removeGhostCaret(editor);
+        editor.normalize();
+        const length = serializeEditor(editor).length;
+        savedCaretRef.current = Math.max(0, Math.min(offset, length));
+        setNativeCaret(editor, savedCaretRef.current);
+        adjustEditorHeight(editor);
       },
     }),
     [],

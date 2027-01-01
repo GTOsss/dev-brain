@@ -228,6 +228,8 @@ export interface LanguageRegistrySnapshot {
 }
 
 export type SpecViewMode = 'all' | 'spec' | 'tasks';
+
+export type AiSessionsViewMode = 'attention' | 'all' | 'archive';
 export type MarkdownPreviewMode = 'editor' | 'split' | 'preview';
 
 export interface EditorProjectSettings {
@@ -269,6 +271,7 @@ export interface WorkspaceProjectSettings {
   tasksSidebarView?: SpecViewMode;
   tasksMainView?: 'tasks' | 'spec';
   specPickerView?: SpecViewMode;
+  aiSessionsView?: AiSessionsViewMode;
   [key: string]: unknown;
 }
 

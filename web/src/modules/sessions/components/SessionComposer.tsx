@@ -22,6 +22,8 @@ export interface ComposerInsertRequest {
   insert?: string[];
   /** Пути внутри `.spec/` или полные токены задач (`/.task-manager/...`). */
   remove?: string[];
+  /** Перевести фокус в композер и поставить курсор после вставленного фрагмента. */
+  focusComposer?: boolean;
 }
 
 interface SessionComposerProps {
@@ -81,6 +83,8 @@ export function SessionComposer({
   const [input, setInput] = useState(() => readSessionDraft(sessionId));
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
+  const [focusTick, setFocusTick] = useState(0);
+  const pendingFocusOffsetRef = useRef<number | null>(null);
   const editorRef = useRef<SpecTokenInputHandle>(null);
   const formRef = useRef<HTMLFormElement>(null);
   const composerFocusedRef = useRef(false);
@@ -124,8 +128,20 @@ export function SessionComposer({
     if (next !== inputValueRef.current) {
       applyInput(next);
     }
+    if (insertRequest.focusComposer) {
+      pendingFocusOffsetRef.current = caret;
+      setFocusTick((previous) => previous + 1);
+    }
     onInsertRequestApplied?.(insertRequest.id);
   }, [insertRequest, sessionId, disabled, onInsertRequestApplied]);
+
+  useEffect(() => {
+    const offset = pendingFocusOffsetRef.current;
+    if (offset === null) return;
+    pendingFocusOffsetRef.current = null;
+    if (disabled) return;
+    editorRef.current?.focusAtOffset(offset);
+  }, [input, focusTick, disabled]);
 
   useEffect(() => {
     onSpecTokensChange?.(extractSpecRelativePaths(input));

@@ -19,6 +19,7 @@ import {
 } from '@/modules/projects';
 import { AiSessionsPanel, useSessionsStore } from '@/modules/sessions';
 import { HARNESS_STEP_EVENT } from '@/modules/sessions/harnessNavigation';
+import { sessionNeedsAttention } from '@/modules/sessions/sessionAttention';
 import { requestSessionContentFocus } from '@/modules/sessions/sessionFocus';
 import {
   CommitChangesPanel,
@@ -65,9 +66,18 @@ export function AppLayout() {
   const navigate = useNavigate();
 
   const activeProjectId = useProjectsStore((s) => s.activeProjectId);
-  const unreadSessionsCount = useSessionsStore((s) =>
-    s.sessions.reduce((count, session) => count + (session.unread === true ? 1 : 0), 0),
-  );
+  const attentionSessionsCount = useSessionsStore((s) => {
+    const context = {
+      activeSessionId: s.activeSessionId,
+      pending: s.pending,
+      busySessionIds: s.busySessionIds,
+    };
+    return s.sessions.reduce(
+      (count, session) =>
+        count + (sessionNeedsAttention(session, context) ? 1 : 0),
+      0,
+    );
+  });
   const { activePanel, sidebarVisible, togglePanel, sidebarWidths } = useWorkspaceStore();
   const tasksSidebarView = useWorkspaceStore((s) => s.tasksSidebarView);
   const setTasksSidebarView = useWorkspaceStore((s) => s.setTasksSidebarView);
@@ -394,6 +404,13 @@ export function AppLayout() {
         const activeElement = document.activeElement as HTMLElement | null;
         if (activeElement?.closest('[data-spec-picker-root="true"]')) {
           // Событие обрабатывает сам SpecPicker.
+          return;
+        }
+        if (
+          useWorkspaceStore.getState().activePanel === 'ai' &&
+          activeElement?.closest('[data-ai-sessions-panel="true"]')
+        ) {
+          // Событие обрабатывает сама панель «AI-сессии».
           return;
         }
         const sidebarElement = activeElement?.closest<HTMLElement>(
@@ -749,14 +766,15 @@ export function AppLayout() {
             <span className="absolute left-[-2px] top-1/2 h-6 w-0.5 -translate-y-1/2 rounded-r bg-blue-400" />
           )}
           <Sparkles size={20} />
-          {unreadSessionsCount > 0 && (
+          {attentionSessionsCount > 0 && (
             <span
+              data-sessions-attention-badge="true"
               data-sessions-unread-badge="true"
-              title={`Непрочитанных AI-сессий: ${unreadSessionsCount}`}
-              aria-label={`Непрочитанных AI-сессий: ${unreadSessionsCount}`}
+              title={`AI-сессий, требующих внимания: ${attentionSessionsCount}`}
+              aria-label={`AI-сессий, требующих внимания: ${attentionSessionsCount}`}
               className="absolute right-0.5 top-0.5 min-w-4 rounded-full bg-blue-600 px-1 text-center text-[10px] font-semibold leading-4 text-white"
             >
-              {unreadSessionsCount}
+              {attentionSessionsCount}
             </span>
           )}
         </button>

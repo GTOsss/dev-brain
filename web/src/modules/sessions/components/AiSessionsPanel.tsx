@@ -34,6 +34,13 @@ import {
 import { SessionChips } from './SessionChips';
 import { SessionDeleteConfirmDialog } from './SessionDeleteConfirmDialog';
 import { SessionPreview } from './SessionPreview';
+import { AiSessionsViewSwitcher } from './AiSessionsViewSwitcher';
+import { useWorkspaceStore } from '@/modules/workspace/store';
+import {
+  filterSessionsByView,
+  isSessionBusyNow,
+} from '../sessionAttention';
+import type { AiSessionsViewMode } from '../view';
 import { useTasksStore } from '@/modules/tasks/store';
 import {
   findExecutingTaskForSession,
@@ -69,6 +76,17 @@ export function AiSessionsPanel() {
     select,
     setSessionsUnread,
   } = useSessionsStore();
+  const aiSessionsView = useWorkspaceStore((s) => s.aiSessionsView);
+  const setAiSessionsView = useWorkspaceStore((s) => s.setAiSessionsView);
+  const cycleAiSessionsView = useWorkspaceStore((s) => s.cycleAiSessionsView);
+  const attentionContext = useMemo(
+    () => ({ activeSessionId, pending, busySessionIds }),
+    [activeSessionId, pending, busySessionIds],
+  );
+  const visibleSessions = useMemo(
+    () => filterSessionsByView(sessions, aiSessionsView, attentionContext),
+    [sessions, aiSessionsView, attentionContext],
+  );
   const runtimeApplyInProgress = useRuntimeStore(isRuntimeApplyInProgress);
   const showConnectionBanner =
     connectionState !== 'connected' &&
@@ -126,13 +144,18 @@ export function AiSessionsPanel() {
 
   useEffect(() => {
     setCursorId((previous) => {
-      if (previous && sessions.some((session) => session.id === previous)) return previous;
-      if (activeSessionId && sessions.some((session) => session.id === activeSessionId)) {
+      if (previous && visibleSessions.some((session) => session.id === previous)) {
+        return previous;
+      }
+      if (
+        activeSessionId &&
+        visibleSessions.some((session) => session.id === activeSessionId)
+      ) {
         return activeSessionId;
       }
-      return sessions[0]?.id ?? null;
+      return visibleSessions[0]?.id ?? null;
     });
-  }, [sessions, activeSessionId]);
+  }, [visibleSessions, activeSessionId]);
 
   useEffect(() => {
     if (!cursorId) return;
@@ -143,16 +166,18 @@ export function AiSessionsPanel() {
     setSelectedIds((previous) => {
       if (previous.size === 0) return previous;
       const next = new Set<string>();
-      for (const session of sessions) {
+      for (const session of visibleSessions) {
         if (previous.has(session.id)) next.add(session.id);
       }
       return next.size === previous.size ? previous : next;
     });
     setSelectionAnchorId((previous) => {
       if (!previous) return previous;
-      return sessions.some((session) => session.id === previous) ? previous : null;
+      return visibleSessions.some((session) => session.id === previous)
+        ? previous
+        : null;
     });
-  }, [sessions]);
+  }, [visibleSessions]);
 
   useEffect(() => {
     if (!contextMenu) return;
@@ -174,11 +199,15 @@ export function AiSessionsPanel() {
 
   useEffect(() => {
     if (!contextMenu) return;
-    if (contextMenu.sessionIds.some((id) => sessions.some((session) => session.id === id))) {
+    if (
+      contextMenu.sessionIds.some((id) =>
+        visibleSessions.some((session) => session.id === id),
+      )
+    ) {
       return;
     }
     setContextMenu(null);
-  }, [contextMenu, sessions]);
+  }, [contextMenu, visibleSessions]);
 
   useEffect(() => {
     if (!pendingDelete || deleteBusy) return;
@@ -230,18 +259,22 @@ export function AiSessionsPanel() {
       list?.removeEventListener('scroll', updateRect);
       window.removeEventListener('resize', updateRect);
     };
-  }, [previewId, sessions]);
+  }, [previewId, visibleSessions]);
 
   const speedSearchMatches = useMemo(() => {
     const query = speedSearch?.query.trim().toLowerCase() ?? '';
     if (!query) return [];
-    return sessions.filter((session) => session.title.toLowerCase().includes(query));
-  }, [sessions, speedSearch?.query]);
+    return visibleSessions.filter((session) =>
+      session.title.toLowerCase().includes(query),
+    );
+  }, [visibleSessions, speedSearch?.query]);
 
   const findSpeedSearchMatches = (query: string) => {
     const needle = query.trim().toLowerCase();
     if (!needle) return [];
-    return sessions.filter((session) => session.title.toLowerCase().includes(needle));
+    return visibleSessions.filter((session) =>
+      session.title.toLowerCase().includes(needle),
+    );
   };
 
   const startSpeedSearch = (initialKey: string) => {
@@ -252,9 +285,12 @@ export function AiSessionsPanel() {
       if (currentMatch >= 0) {
         matchIndex = currentMatch;
       } else {
-        const cursorIndex = sessions.findIndex((session) => session.id === cursorId);
+        const cursorIndex = visibleSessions.findIndex(
+          (session) => session.id === cursorId,
+        );
         const after = matches.findIndex(
-          (session) => sessions.findIndex((item) => item.id === session.id) > cursorIndex,
+          (session) =>
+            visibleSessions.findIndex((item) => item.id === session.id) > cursorIndex,
         );
         matchIndex = after >= 0 ? after : 0;
       }
@@ -303,19 +339,19 @@ export function AiSessionsPanel() {
   };
 
   const getRangeIds = (fromId: string, toId: string): string[] => {
-    const fromIndex = sessions.findIndex((session) => session.id === fromId);
-    const toIndex = sessions.findIndex((session) => session.id === toId);
+    const fromIndex = visibleSessions.findIndex((session) => session.id === fromId);
+    const toIndex = visibleSessions.findIndex((session) => session.id === toId);
     if (fromIndex < 0 || toIndex < 0) return [];
     const start = Math.min(fromIndex, toIndex);
     const end = Math.max(fromIndex, toIndex);
-    return sessions.slice(start, end + 1).map((session) => session.id);
+    return visibleSessions.slice(start, end + 1).map((session) => session.id);
   };
 
   const selectRangeTo = (targetId: string, anchorId: string | null) => {
     const anchor =
-      anchorId && sessions.some((session) => session.id === anchorId)
+      anchorId && visibleSessions.some((session) => session.id === anchorId)
         ? anchorId
-        : cursorId && sessions.some((session) => session.id === cursorId)
+        : cursorId && visibleSessions.some((session) => session.id === cursorId)
           ? cursorId
           : targetId;
     setSelectedIds(new Set(getRangeIds(anchor, targetId)));
@@ -353,7 +389,7 @@ export function AiSessionsPanel() {
     options?: { clearSelection?: boolean },
   ) => {
     const unique = new Set(ids);
-    const existing = sessions.filter((session) => unique.has(session.id));
+    const existing = visibleSessions.filter((session) => unique.has(session.id));
     if (existing.length === 0) return;
     // Удаление из списка всегда идёт через модальное подтверждение до любых изменений
     // выбора и списка; предупреждение про worktree встроено в ту же модалку.
@@ -394,7 +430,7 @@ export function AiSessionsPanel() {
 
   const openContextMenuAt = (x: number, y: number, sessionIds: string[]) => {
     const ids = sessionIds.filter((id) =>
-      sessions.some((session) => session.id === id),
+      visibleSessions.some((session) => session.id === id),
     );
     if (ids.length === 0) return;
     const menuWidth = 216;
@@ -449,11 +485,37 @@ export function AiSessionsPanel() {
     openSession(sessionId);
   };
 
+  const handlePanelKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    const isMod = event.ctrlKey || event.metaKey;
+    if (
+      !event.altKey ||
+      isMod ||
+      event.shiftKey ||
+      event.nativeEvent.getModifierState('AltGraph')
+    ) {
+      return;
+    }
+    const isLeft = event.code === 'ArrowLeft' || event.key === 'ArrowLeft';
+    const isRight = event.code === 'ArrowRight' || event.key === 'ArrowRight';
+    if (!isLeft && !isRight) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (event.repeat) return;
+    cycleAiSessionsView(isRight ? 'next' : 'prev');
+  };
+
+  const handleViewChange = (view: AiSessionsViewMode) => {
+    setAiSessionsView(view);
+    listRef.current?.focus({ preventScroll: true });
+  };
+
   const handleListKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     if (event.target !== event.currentTarget) return;
-    if (sessions.length === 0) return;
+    if (visibleSessions.length === 0) return;
     const key = event.key;
-    const currentIndex = cursorId ? sessions.findIndex((s) => s.id === cursorId) : -1;
+    const currentIndex = cursorId
+      ? visibleSessions.findIndex((s) => s.id === cursorId)
+      : -1;
     const modifier = event.ctrlKey || event.metaKey;
 
     if (
@@ -468,7 +530,7 @@ export function AiSessionsPanel() {
           ? [...selectedIds]
           : cursorId
             ? [cursorId]
-            : [sessions[0].id];
+            : [visibleSessions[0].id];
       const targetId =
         cursorId && ids.includes(cursorId) ? cursorId : ids[0];
       const rect = rowRefs.current.get(targetId)?.getBoundingClientRect();
@@ -492,29 +554,30 @@ export function AiSessionsPanel() {
       event.preventDefault();
       let nextIndex = 0;
       if (key === 'Home') nextIndex = 0;
-      else if (key === 'End') nextIndex = sessions.length - 1;
+      else if (key === 'End') nextIndex = visibleSessions.length - 1;
       else if (key === 'PageDown' || key === 'PageUp') {
         const referenceRow = cursorId
           ? rowRefs.current.get(cursorId)
-          : sessions[0]
-            ? rowRefs.current.get(sessions[0].id)
+          : visibleSessions[0]
+            ? rowRefs.current.get(visibleSessions[0].id)
             : null;
         const pageStep = getListPageStep(listRef.current, referenceRow);
         nextIndex = getPageTargetIndex(
           key === 'PageDown' ? 'down' : 'up',
           currentIndex,
-          sessions.length,
+          visibleSessions.length,
           pageStep,
         );
-      } else if (currentIndex < 0) nextIndex = key === 'ArrowDown' ? 0 : sessions.length - 1;
-      else {
+      } else if (currentIndex < 0) {
+        nextIndex = key === 'ArrowDown' ? 0 : visibleSessions.length - 1;
+      } else {
         const delta = key === 'ArrowDown' ? 1 : -1;
         nextIndex = Math.min(
-          sessions.length - 1,
+          visibleSessions.length - 1,
           Math.max(0, currentIndex + delta),
         );
       }
-      const target = sessions[nextIndex];
+      const target = visibleSessions[nextIndex];
       if (!target) return;
       setCursorId(target.id);
       if (event.shiftKey) {
@@ -528,7 +591,9 @@ export function AiSessionsPanel() {
 
     if (key === ' ' && !event.altKey && !event.shiftKey) {
       event.preventDefault();
-      const target = sessions.find((session) => session.id === cursorId) ?? sessions[0];
+      const target =
+        visibleSessions.find((session) => session.id === cursorId) ??
+        visibleSessions[0];
       if (!target) return;
       if (modifier) {
         setSelectedIds((previous) => {
@@ -545,7 +610,7 @@ export function AiSessionsPanel() {
         );
       }
       setSelectionAnchorId(target.id);
-      const next = sessions[currentIndex + 1];
+      const next = visibleSessions[currentIndex + 1];
       if (next) setCursorId(next.id);
       return;
     }
@@ -576,8 +641,8 @@ export function AiSessionsPanel() {
       !event.altKey
     ) {
       event.preventDefault();
-      setSelectedIds(new Set(sessions.map((session) => session.id)));
-      setSelectionAnchorId(cursorId ?? sessions[0]?.id ?? null);
+      setSelectedIds(new Set(visibleSessions.map((session) => session.id)));
+      setSelectionAnchorId(cursorId ?? visibleSessions[0]?.id ?? null);
       return;
     }
 
@@ -593,7 +658,9 @@ export function AiSessionsPanel() {
 
     if (key === 'Enter' && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey) {
       event.preventDefault();
-      const target = sessions.find((session) => session.id === cursorId) ?? sessions[0];
+      const target =
+        visibleSessions.find((session) => session.id === cursorId) ??
+        visibleSessions[0];
       if (target) openSession(target.id);
       return;
     }
@@ -611,7 +678,7 @@ export function AiSessionsPanel() {
   };
 
   const previewSession = previewId
-    ? sessions.find((session) => session.id === previewId) ?? null
+    ? visibleSessions.find((session) => session.id === previewId) ?? null
     : null;
 
   const handleSpeedSearchKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
@@ -657,9 +724,25 @@ export function AiSessionsPanel() {
   };
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
+    <div
+      data-ai-sessions-panel="true"
+      data-ai-sessions-view={aiSessionsView}
+      onKeyDown={handlePanelKeyDown}
+      className="flex min-h-0 flex-1 flex-col"
+    >
       <div className="flex h-9 shrink-0 items-center justify-between px-3 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-        <span>AI-сессии</span>
+        <span className="flex min-w-0 items-center gap-1.5">
+          <span>AI-сессии</span>
+          {activeProjectId && !loading && (
+            <span
+              data-ai-sessions-count="true"
+              title={`Показано сессий: ${visibleSessions.length}`}
+              className="rounded bg-white/5 px-1 text-[10px] font-medium leading-4 tabular-nums text-slate-400"
+            >
+              {visibleSessions.length}
+            </span>
+          )}
+        </span>
         <button
           type="button"
           title="Новая AI-сессия (Ctrl+Alt+N)"
@@ -675,6 +758,12 @@ export function AiSessionsPanel() {
           <Plus size={15} />
         </button>
       </div>
+
+      <AiSessionsViewSwitcher
+        value={aiSessionsView}
+        onChange={handleViewChange}
+        className="mx-2 mb-1 shrink-0 rounded-md border border-black/30 bg-[#26282c] px-1 py-0.5"
+      />
 
       {showConnectionBanner && (
         <div
@@ -734,13 +823,24 @@ export function AiSessionsPanel() {
           <div className="px-3 py-2 text-xs leading-relaxed text-slate-400">
             У этого проекта ещё нет AI-сессий. Нажмите «+», чтобы создать первую.
           </div>
+        ) : visibleSessions.length === 0 ? (
+          <div
+            data-ai-sessions-empty={aiSessionsView}
+            className="px-3 py-2 text-xs leading-relaxed text-slate-400"
+          >
+            {aiSessionsView === 'attention'
+              ? 'Нет сессий, требующих внимания.'
+              : aiSessionsView === 'archive'
+                ? 'Архив пуст.'
+                : 'Нет сессий для отображения.'}
+          </div>
         ) : (
           <ul className="flex flex-col divide-y divide-white/5">
-            {sessions.map((session) => {
+            {visibleSessions.map((session) => {
               const active = session.id === activeSessionId;
               const isCursor = session.id === cursorId;
               const isSelected = selectedIds.has(session.id);
-              const busy = busySessionIds[session.id] === true || (active && pending);
+              const busy = isSessionBusyNow(session.id, attentionContext);
               const presentation = describeSession(session);
               const displayTitle = presentation.title;
               const unread = presentation.unread;
@@ -1037,7 +1137,7 @@ export function AiSessionsPanel() {
       )}
 
       {contextMenu && (() => {
-        const targets = sessions.filter((session) =>
+        const targets = visibleSessions.filter((session) =>
           contextMenu.sessionIds.includes(session.id),
         );
         if (targets.length === 0) return null;

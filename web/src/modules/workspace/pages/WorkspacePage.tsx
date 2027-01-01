@@ -235,7 +235,11 @@ export function WorkspacePage() {
   }, []);
 
   const requestSpecChange = useCallback(
-    (change: { insert?: string[]; remove?: string[] }) => {
+    (change: {
+      insert?: string[];
+      remove?: string[];
+      focusComposer?: boolean;
+    }) => {
       if (!activeSessionId || pending || !connected) return;
       specInsertCounterRef.current += 1;
       setSpecInsertRequest({
@@ -243,6 +247,7 @@ export function WorkspacePage() {
         sessionId: activeSessionId,
         insert: change.insert,
         remove: change.remove,
+        ...(change.focusComposer ? { focusComposer: true } : {}),
       });
     },
     [activeSessionId, pending, connected],
@@ -1098,8 +1103,11 @@ export function WorkspacePage() {
             fullWidth={fullWidth}
             selectedPaths={composerSpecPaths}
             selectedTaskPaths={activeComposerTaskPaths}
-            onInsertPaths={(relativePaths) =>
-              requestSpecChange({ insert: relativePaths })
+            onInsertPaths={(relativePaths, options) =>
+              requestSpecChange({
+                insert: relativePaths,
+                focusComposer: options?.focusComposer,
+              })
             }
             onRemovePaths={(relativePaths) =>
               requestSpecChange({ remove: relativePaths })

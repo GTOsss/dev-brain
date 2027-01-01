@@ -54,6 +54,7 @@ const DEFAULT_SETTINGS: ProjectSettings = {
     tasksSidebarView: 'all',
     tasksMainView: 'tasks',
     specPickerView: 'all',
+    aiSessionsView: 'all',
   },
   tasks: {
     sort: 'created',

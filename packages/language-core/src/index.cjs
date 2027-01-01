@@ -244,6 +244,7 @@ const packSchema = z.object({
 });
 
 const viewModeSchema = z.enum(['all', 'spec', 'tasks']);
+const aiSessionsViewModeSchema = z.enum(['attention', 'all', 'archive']);
 const markdownPreviewModeSchema = z.enum(['editor', 'split', 'preview']);
 
 const editorSettingsSchema = z
@@ -290,6 +291,7 @@ const workspaceSettingsSchema = z
     tasksSidebarView: viewModeSchema.optional(),
     tasksMainView: z.enum(['tasks', 'spec']).optional(),
     specPickerView: viewModeSchema.optional(),
+    aiSessionsView: aiSessionsViewModeSchema.optional(),
   })
   .passthrough();
 

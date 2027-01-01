@@ -5,6 +5,11 @@ import {
   isSpecViewMode,
   type SpecViewMode,
 } from '@/modules/spec/view';
+import {
+  cycleAiSessionsViewMode,
+  isAiSessionsViewMode,
+  type AiSessionsViewMode,
+} from '@/modules/sessions/view';
 
 export type WorkspacePanel = 'explorer' | 'ai' | 'commit' | 'tasks' | 'history';
 export type TasksMainView = 'tasks' | 'spec';
@@ -30,6 +35,7 @@ const ACTIVE_PANEL_KEY = 'dev-brain:active-panel';
 const TASKS_SIDEBAR_VIEW_KEY = 'dev-brain:tasks-sidebar-view';
 const TASKS_MAIN_VIEW_KEY = 'dev-brain:tasks-main-view';
 const SPEC_PICKER_VIEW_KEY = 'dev-brain:spec-picker-view';
+const AI_SESSIONS_VIEW_KEY = 'dev-brain:ai-sessions-view';
 const RAW_TOOLS_KEY = 'dev-brain:raw-tools';
 const FULL_WIDTH_KEY = 'dev-brain:chat-full-width';
 const BLOCK_HEIGHT_UNLIMITED_KEY = 'dev-brain:block-height-unlimited';
@@ -174,6 +180,16 @@ function readSpecViewMode(key: string): SpecViewMode {
   return 'all';
 }
 
+function readAiSessionsViewMode(): AiSessionsViewMode {
+  try {
+    const raw = localStorage.getItem(AI_SESSIONS_VIEW_KEY);
+    if (isAiSessionsViewMode(raw)) return raw;
+  } catch {
+    // localStorage может быть недоступен
+  }
+  return 'all';
+}
+
 function readTasksMainView(): TasksMainView {
   try {
     return localStorage.getItem(TASKS_MAIN_VIEW_KEY) === 'spec' ? 'spec' : 'tasks';
@@ -227,6 +243,7 @@ interface WorkspaceState {
   tasksSidebarView: SpecViewMode;
   tasksMainView: TasksMainView;
   specPickerView: SpecViewMode;
+  aiSessionsView: AiSessionsViewMode;
   autoScroll: boolean;
   rawTools: boolean;
   fullWidth: boolean;
@@ -244,6 +261,8 @@ interface WorkspaceState {
   setTasksMainView: (view: TasksMainView) => void;
   setSpecPickerView: (view: SpecViewMode) => void;
   cycleSpecPickerView: (direction: 'prev' | 'next') => void;
+  setAiSessionsView: (view: AiSessionsViewMode) => void;
+  cycleAiSessionsView: (direction: 'prev' | 'next') => void;
   setAutoScroll: (value: boolean) => void;
   toggleAutoScroll: () => void;
   setRawTools: (value: boolean) => void;
@@ -273,6 +292,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
             ? ('spec' as TasksMainView)
             : readTasksMainView(),
       specPickerView: readSpecViewMode(SPEC_PICKER_VIEW_KEY),
+      aiSessionsView: readAiSessionsViewMode(),
     };
   })(),
   autoScroll: readAutoScroll(),
@@ -343,6 +363,10 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     if (isSpecViewMode(settings.specPickerView)) {
       writeString(SPEC_PICKER_VIEW_KEY, settings.specPickerView);
       next.specPickerView = settings.specPickerView;
+    }
+    if (isAiSessionsViewMode(settings.aiSessionsView)) {
+      writeString(AI_SESSIONS_VIEW_KEY, settings.aiSessionsView);
+      next.aiSessionsView = settings.aiSessionsView;
     }
     if (Object.keys(next).length > 0) set(next);
   },
@@ -440,6 +464,15 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
 
   cycleSpecPickerView: (direction) => {
     get().setSpecPickerView(cycleSpecViewMode(get().specPickerView, direction));
+  },
+
+  setAiSessionsView: (view) => {
+    writeString(AI_SESSIONS_VIEW_KEY, view);
+    set({ aiSessionsView: view });
+  },
+
+  cycleAiSessionsView: (direction) => {
+    get().setAiSessionsView(cycleAiSessionsViewMode(get().aiSessionsView, direction));
   },
 
   adjustSpecPickerWidth: (delta) => {

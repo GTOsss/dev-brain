@@ -69,6 +69,7 @@ function localWorkspaceSection(): WorkspaceProjectSettings {
     tasksSidebarView: state.tasksSidebarView,
     tasksMainView: state.tasksMainView,
     specPickerView: state.specPickerView,
+    aiSessionsView: state.aiSessionsView,
   };
 }
 

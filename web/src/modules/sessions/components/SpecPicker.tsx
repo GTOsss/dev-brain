@@ -60,7 +60,10 @@ interface SpecPickerProps {
   /** Пути `.task-manager/...` задач, чипы которых сейчас есть в черновике композера. */
   selectedTaskPaths?: string[];
   /** Вставить пути `.spec/` (или полные токены задач `/.task-manager/...`) в позицию последнего курсора композера. */
-  onInsertPaths: (relativePaths: string[]) => void;
+  onInsertPaths: (
+    relativePaths: string[],
+    options?: { focusComposer?: boolean },
+  ) => void;
   /** Убрать чипы путей `.spec/`/задач из черновика композера. */
   onRemovePaths: (relativePaths: string[]) => void;
 }
@@ -379,18 +382,24 @@ export function SpecPicker({
     else onInsertPaths([ref]);
   };
 
-  const insertTokenAtCursor = (ref: string, rowKey: string | null) => {
-    onInsertPaths([ref]);
+  const insertTokenAtCursor = (
+    ref: string,
+    rowKey: string | null,
+    options?: { focusComposer?: boolean },
+  ) => {
+    onInsertPaths([ref], options);
     setSpeedSearch(null);
     if (rowKey) setCursor(rowKey);
-    window.requestAnimationFrame(() => listRef.current?.focus({ preventScroll: true }));
+    if (!options?.focusComposer) {
+      window.requestAnimationFrame(() => listRef.current?.focus({ preventScroll: true }));
+    }
   };
 
-  /** Enter / кнопка «Вставить» / Speed Search: вставить путь в позицию последнего курсора. */
-  const insertRow = (row: SpecTreeRow) => {
+  /** Кнопка «Вставить» / Speed Search: вставить путь в позицию последнего курсора. */
+  const insertRow = (row: SpecTreeRow, options?: { focusComposer?: boolean }) => {
     const ref = refForRow(row);
     if (!ref) return;
-    insertTokenAtCursor(ref, row.key);
+    insertTokenAtCursor(ref, row.key, options);
   };
 
   /** Подставляет путь `/.spec/...` в композер в позицию курсора (превью остаётся открытым). */
@@ -521,8 +530,8 @@ export function SpecPicker({
         return;
       }
       // Enter на файле/разделе/задаче подставляет путь в композер (одиночный
-      // выбор); раскрытие/сворачивание — стрелками ←/→ или кликом.
-      insertRow(currentRow);
+      // выбор) и переводит фокус в композер; раскрытие/сворачивание — стрелками ←/→ или кликом.
+      insertRow(currentRow, { focusComposer: true });
       return;
     }
 
@@ -553,7 +562,9 @@ export function SpecPicker({
       const index = activeSpeedSearchIndex >= 0 ? activeSpeedSearchIndex : 0;
       const key = speedSearchMatchKeys[index];
       const row = key ? treeRowByKey.get(key) : undefined;
-      if (row && (row.kind === 'file' || row.kind === 'task')) insertRow(row);
+      if (row && (row.kind === 'file' || row.kind === 'task')) {
+        insertRow(row, event.key === 'Enter' ? { focusComposer: true } : undefined);
+      }
       return;
     }
     if (event.key === 'Escape') {
@@ -724,10 +735,10 @@ export function SpecPicker({
           )}
 
           <div
-            title="↑↓/Ctrl+↑↓ — фокус, Space — вставить/убрать чип в позиции курсора, Enter — вставить в позицию курсора, ←/→ — свернуть/развернуть, Alt+←/→ — Всё/Спека/Задачи, Tab — в чат, Shift+Tab — назад, Shift+стрелки — прокрутка превью, Ctrl+Shift+Alt+←/→ — ширина"
+            title="↑↓/Ctrl+↑↓ — фокус, Space — вставить/убрать чип и остаться в дереве, Enter — вставить чип и перейти в композер, ←/→ — свернуть/развернуть, Alt+←/→ — Всё/Спека/Задачи, Tab — в чат, Shift+Tab — назад, Shift+стрелки — прокрутка превью, Ctrl+Shift+Alt+←/→ — ширина"
             className="shrink-0 truncate border-t border-black/20 px-2 py-0.5 text-[9px] text-slate-500"
           >
-            ↑↓/Ctrl+↑↓ — фокус · Space — вставить/убрать · Enter — вставить · ←/→ — свернуть
+            ↑↓/Ctrl+↑↓ — фокус · Space — вставить/убрать · Enter — вставить в чат · ←/→ — свернуть
           </div>
         </div>
 
