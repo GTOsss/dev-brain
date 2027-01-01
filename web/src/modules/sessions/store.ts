@@ -101,7 +101,7 @@ function withoutActionError(
 // Merge worktree: single-flight по сессии и опрос merge-status после сетевых сбоев
 // ---------------------------------------------------------------------------
 
-type MergeOutcome = 'merged' | 'conflict' | 'failed' | 'idle' | 'cancelled';
+type MergeOutcome = 'merged' | 'conflict' | 'failed' | 'idle' | 'cancelled' | 'pending';
 
 const MERGE_POLL_INTERVAL_MS = 1500;
 

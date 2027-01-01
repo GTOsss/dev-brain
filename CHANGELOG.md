@@ -1,5 +1,26 @@
 # Changelog
 
+## [0.5.0] - 2027-01-01
+
+- [`053bb38`](https://github.com/GTOsss/dev-brain/commit/053bb3826d1176f423bfee3ac37092f3ef55f520) — chore(release): подготовить релиз 0.4.0
+- [`f97b84b`](https://github.com/GTOsss/dev-brain/commit/f97b84b04e8f9df408f38fb06ec88a80ffb00fb8) — feat(worktree): снимок рабочей копии, diff ветки и модалка вмерживания с предпросмотром [t-20270101-124423]
+- [`45f16af`](https://github.com/GTOsss/dev-brain/commit/45f16af0c63681e3600ba7f8fb298c08f9252144) — feat(tasks): показывать задачи, выполненные в worktree, во всех списках [t-20270101-134918-3]
+- [`f8099b1`](https://github.com/GTOsss/dev-brain/commit/f8099b10989aef4e51b094f6d67ab57521e6ca73) — feat(worktree): хоткей Alt+W для переключения отдельной ветки [t-20270101-134918]
+- [`b28d417`](https://github.com/GTOsss/dev-brain/commit/b28d41762eccf494487d32a3db1a2a1e3148ad20) — chore(tasks): добавить черновик задачи об улучшении UX AI-сессий
+- [`c47b565`](https://github.com/GTOsss/dev-brain/commit/c47b56510abba234097ff74a50e67ecd3e2e94a4) — fix(sessions): разделение ошибок соединения и действий, состояние кнопки мержа и восстановление после сетевой ошибки [t-20261230-224246-6]
+- [`b483a08`](https://github.com/GTOsss/dev-brain/commit/b483a0888e9977a06a20f7d9a5c2450bc7f4d5e6) — chore: удаление чата с worktree [t-20261231-060314]
+- [`cc232e9`](https://github.com/GTOsss/dev-brain/commit/cc232e9089dd70e53629a181dcb8b122dd094906) — feat(worktree): удаление чата с worktree — подтверждение и очистка worktree и сессии harness [t-20261231-060314]
+- [`4b18e9b`](https://github.com/GTOsss/dev-brain/commit/4b18e9b4f04efc27c60da05c02270e1cefda28f8) — feat(runtime): фоновая сборка релиза после squash-мержа worktree [t-20261230-224246-4]
+- [`e583b81`](https://github.com/GTOsss/dev-brain/commit/e583b8112255703c663f940d6e899854d3be5ab0) — chore: улучшение UX в AI-сессиях [t-20270101-141553]
+- [`2923b95`](https://github.com/GTOsss/dev-brain/commit/2923b95d18ee10d19d48d536dbf4f85b288dde5d) — chore(dev-brain): task t-20270101-134918-2 [a213b012]
+- [`2646714`](https://github.com/GTOsss/dev-brain/commit/26467146c705fadb375015d3accd1a5e908e5095) — chore: создание сущностей через hotkey [t-20261230-195750]
+- [`c3734f2`](https://github.com/GTOsss/dev-brain/commit/c3734f2b2bfc386c28ef9ca2b366faf6642882b2) — fix(sessions): разделение ошибок соединения и действий, состояние кнопки мержа и восстановление после сетевой ошибки [t-20261230-224246-6]
+- [`9753fc4`](https://github.com/GTOsss/dev-brain/commit/9753fc427dc26557e2bf32454f7351052d94f865) — chore(task-manager): добавить задачу на 3-way merge-редактор конфликтов
+- [`dd31108`](https://github.com/GTOsss/dev-brain/commit/dd311086fa6a661f9014bf5ffe363cb6377c5bea) — docs(release): закрепить правило вычитки релизных заметок и добавить задачу по UX AI-сессий
+- [`12d6d10`](https://github.com/GTOsss/dev-brain/commit/12d6d105f92873969b14a69c3c6cba6f0029e97e) — chore(dev-brain): task t-20270101-175100 [b1a8dde2]
+- [`91cdac8`](https://github.com/GTOsss/dev-brain/commit/91cdac8ab920d6b37044e02cf6db5908ae1f7aca) — chore(dev-brain): task t-20261231-052433 [838eec97]
+- [`91162d1`](https://github.com/GTOsss/dev-brain/commit/91162d1484611530a26f11fe78621db0b8cf6136) — feat(task-manager): требовать worktree: true для задач агента
+
 ## [0.4.0] - 2027-01-01
 
 - [`d16cd39`](https://github.com/GTOsss/dev-brain/commit/d16cd3903ea78af1d5ae48f69dd0fc05df8ed65d) — chore(release): подготовить релиз 0.3.2

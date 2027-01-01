@@ -262,9 +262,7 @@ export function applyTaskContentToMeta(task: ProjectTask, content: string): Proj
     // Признак выполнения в worktree приходит с сервера; локальная правка основной
     // папки в `done`/активное выполнение его скрывает (приоритет статуса).
     worktreeDone:
-      parsedStatus === 'done' || (task.executingSession && parsedStatus !== 'done')
-        ? null
-        : task.worktreeDone ?? null,
+      parsedStatus === 'done' || task.executingSession ? null : task.worktreeDone ?? null,
   };
 }
 

@@ -1,0 +1,392 @@
+{
+  "version": "0.5.0",
+  "date": "2027-01-01",
+  "tag": "v0.5.0",
+  "repositoryUrl": "https://github.com/GTOsss/dev-brain",
+  "previousVersion": "0.4.0",
+  "range": {
+    "from": "099f43674cbc21a2f9e1ef1d20f6040bc812188d",
+    "to": "91162d1484611530a26f11fe78621db0b8cf6136"
+  },
+  "commits": [
+    {
+      "hash": "053bb3826d1176f423bfee3ac37092f3ef55f520",
+      "shortHash": "053bb38",
+      "subject": "chore(release): подготовить релиз 0.4.0",
+      "body": "",
+      "author": "Timofey Goncharov",
+      "date": "2027-01-01T17:02:22+03:00",
+      "paths": [
+        ".task-manager/t-20261231-024927.md",
+        "CHANGELOG.md",
+        "package.json",
+        "release-notes/0.4.0.json",
+        "release-notes/0.4.0.md"
+      ],
+      "type": "chore",
+      "scope": "release",
+      "breaking": false,
+      "technical": true
+    },
+    {
+      "hash": "f97b84b04e8f9df408f38fb06ec88a80ffb00fb8",
+      "shortHash": "f97b84b",
+      "subject": "feat(worktree): снимок рабочей копии, diff ветки и модалка вмерживания с предпросмотром [t-20270101-124423]",
+      "body": "",
+      "author": "Timofey Goncharov",
+      "date": "2027-01-01T17:32:26+03:00",
+      "paths": [
+        "\".spec/7-git/7-1-\\321\\200\\320\\265\\320\\266\\320\\270\\320\\274-\\320\\272\\320\\276\\320\\274\\320\\274\\320\\270\\321\\202\\320\\260.md\"",
+        "\".spec/8-ai-\\321\\201\\320\\265\\321\\201\\321\\201\\320\\270\\320\\270/8-6-\\320\\262\\320\\267\\320\\260\\320\\270\\320\\274\\320\\276\\320\\264\\320\\265\\320\\271\\321\\201\\321\\202\\320\\262\\320\\270\\320\\265-\\321\\201-harness.md\"",
+        "\".spec/8-ai-\\321\\201\\320\\265\\321\\201\\321\\201\\320\\270\\320\\270/8-7-\\320\\274\\320\\275\\320\\276\\320\\263\\320\\276\\320\\267\\320\\260\\320\\264\\320\\260\\321\\207\\320\\275\\320\\276\\321\\201\\321\\202\\321\\214-worktree.md\"",
+        ".task-manager/t-20270101-124423.md",
+        "server/package.json",
+        "server/src/projects/project-git.service.ts",
+        "server/src/sessions/sessions.controller.ts",
+        "server/src/sessions/sessions.gateway.ts",
+        "server/src/sessions/sessions.service.ts",
+        "server/src/worktrees/worktree-conflict.ts",
+        "server/src/worktrees/worktree-diff.ts",
+        "server/src/worktrees/worktree-merge-jobs.service.ts",
+        "server/src/worktrees/worktree-merge.engine.ts",
+        "server/src/worktrees/worktree-preview.ts",
+        "server/src/worktrees/worktree-snapshot.ts",
+        "server/src/worktrees/worktree.types.ts",
+        "server/src/worktrees/worktrees.service.ts",
+        "server/test/worktree-snapshot.test.ts",
+        "web/src/modules/workspace/components/WorktreeMergeModal.tsx",
+        "web/src/shared/types.ts"
+      ],
+      "type": "feat",
+      "scope": "worktree",
+      "breaking": false,
+      "technical": false
+    },
+    {
+      "hash": "45f16af0c63681e3600ba7f8fb298c08f9252144",
+      "shortHash": "45f16af",
+      "subject": "feat(tasks): показывать задачи, выполненные в worktree, во всех списках [t-20270101-134918-3]",
+      "body": "",
+      "author": "Timofey Goncharov",
+      "date": "2027-01-01T17:32:35+03:00",
+      "paths": [
+        "\".spec/10-\\320\\267\\320\\260\\320\\264\\320\\260\\321\\207\\320\\270-\\320\\270-\\321\\201\\320\\277\\320\\265\\321\\206\\320\\270\\321\\204\\320\\270\\320\\272\\320\\260\\321\\206\\320\\270\\321\\217/10-1-\\321\\202\\320\\260\\321\\201\\320\\272-\\320\\274\\320\\265\\320\\275\\320\\265\\320\\264\\320\\266\\320\\265\\321\\200.md\"",
+        "\".spec/8-ai-\\321\\201\\320\\265\\321\\201\\321\\201\\320\\270\\320\\270/8-1-\\321\\201\\320\\277\\320\\270\\321\\201\\320\\276\\320\\272-ai-\\321\\201\\320\\265\\321\\201\\321\\201\\320\\270\\320\\271.md\"",
+        "\".spec/8-ai-\\321\\201\\320\\265\\321\\201\\321\\201\\320\\270\\320\\270/8-4-\\320\\276\\320\\261\\320\\267\\320\\276\\321\\200\\321\\211\\320\\270\\320\\272-\\321\\201\\320\\277\\320\\265\\321\\206\\320\\270\\321\\204\\320\\270\\320\\272\\320\\260\\321\\206\\320\\270\\320\\270.md\"",
+        "\".spec/8-ai-\\321\\201\\320\\265\\321\\201\\321\\201\\320\\270\\320\\270/8-5-\\320\\272\\320\\276\\320\\274\\320\\277\\320\\276\\320\\267\\320\\265\\321\\200-\\320\\270-\\321\\207\\320\\270\\320\\277\\321\\213-\\321\\201\\320\\277\\320\\265\\321\\206\\320\\270\\321\\204\\320\\270\\320\\272\\320\\260\\321\\206\\320\\270\\320\\270.md\"",
+        ".task-manager/t-20270101-134918-3.md",
+        "server/package.json",
+        "server/src/tasks/local-task.provider.ts",
+        "server/src/tasks/task.types.ts",
+        "server/src/tasks/tasks.service.ts",
+        "server/test/composer-task-state.test.mjs",
+        "server/test/task-worktree-done.test.ts",
+        "server/test/task-worktree.test.ts",
+        "web/src/modules/sessions/components/AiSessionsPanel.tsx",
+        "web/src/modules/sessions/components/SessionPreview.tsx",
+        "web/src/modules/sessions/components/SpecChips.tsx",
+        "web/src/modules/sessions/components/SpecPicker.tsx",
+        "web/src/modules/sessions/components/SpecTokenInput.tsx",
+        "web/src/modules/sessions/composerTaskState.ts",
+        "web/src/modules/sessions/store.ts",
+        "web/src/modules/tasks/components/SpecTaskTree.tsx",
+        "web/src/modules/tasks/components/TaskCardHeader.tsx",
+        "web/src/modules/tasks/components/TaskInProgressNotice.tsx",
+        "web/src/modules/tasks/components/TasksPanel.tsx",
+        "web/src/modules/tasks/openTask.ts",
+        "web/src/modules/tasks/specTree.ts",
+        "web/src/modules/tasks/store.ts",
+        "web/src/modules/tasks/taskMeta.ts",
+        "web/src/styles.css"
+      ],
+      "type": "feat",
+      "scope": "tasks",
+      "breaking": false,
+      "technical": false
+    },
+    {
+      "hash": "f8099b10989aef4e51b094f6d67ab57521e6ca73",
+      "shortHash": "f8099b1",
+      "subject": "feat(worktree): хоткей Alt+W для переключения отдельной ветки [t-20270101-134918]",
+      "body": "",
+      "author": "Timofey Goncharov",
+      "date": "2027-01-01T17:32:41+03:00",
+      "paths": [
+        "\".spec/9-\\321\\205\\320\\276\\321\\202\\320\\272\\320\\265\\320\\270/9-1-\\321\\205\\320\\276\\321\\202\\320\\272\\320\\265\\320\\270-\\320\\270-\\320\\270\\321\\205-\\320\\277\\320\\276\\320\\262\\320\\265\\320\\264\\320\\265\\320\\275\\320\\270\\320\\265.md\"",
+        "\".spec/9-\\321\\205\\320\\276\\321\\202\\320\\272\\320\\265\\320\\270/9-2-\\320\\277\\320\\276\\320\\264\\321\\201\\320\\272\\320\\260\\320\\267\\320\\272\\320\\270-\\321\\205\\320\\276\\321\\202\\320\\272\\320\\265\\320\\265\\320\\262.md\"",
+        ".task-manager/t-20270101-134918.md",
+        "web/src/modules/sessions/components/SessionComposer.tsx",
+        "web/src/modules/workspace/pages/WorkspacePage.tsx",
+        "web/src/shared/ui/shortcuts.ts"
+      ],
+      "type": "feat",
+      "scope": "worktree",
+      "breaking": false,
+      "technical": false
+    },
+    {
+      "hash": "b28d41762eccf494487d32a3db1a2a1e3148ad20",
+      "shortHash": "b28d417",
+      "subject": "chore(tasks): добавить черновик задачи об улучшении UX AI-сессий",
+      "body": "",
+      "author": "Timofey Goncharov",
+      "date": "2027-01-01T17:32:47+03:00",
+      "paths": [
+        ".task-manager/t-20270101-141553.md"
+      ],
+      "type": "chore",
+      "scope": "tasks",
+      "breaking": false,
+      "technical": true
+    },
+    {
+      "hash": "c47b56510abba234097ff74a50e67ecd3e2e94a4",
+      "shortHash": "c47b565",
+      "subject": "fix(sessions): разделение ошибок соединения и действий, состояние кнопки мержа и восстановление после сетевой ошибки [t-20261230-224246-6]",
+      "body": "",
+      "author": "Timofey Goncharov",
+      "date": "2027-01-01T17:33:39+03:00",
+      "paths": [
+        ".task-manager/t-20261230-224246-6.md"
+      ],
+      "type": "fix",
+      "scope": "sessions",
+      "breaking": false,
+      "technical": true
+    },
+    {
+      "hash": "b483a0888e9977a06a20f7d9a5c2450bc7f4d5e6",
+      "shortHash": "b483a08",
+      "subject": "chore: удаление чата с worktree [t-20261231-060314]",
+      "body": "",
+      "author": "Timofey Goncharov",
+      "date": "2027-01-01T17:33:45+03:00",
+      "paths": [
+        ".task-manager/t-20261231-060314.md"
+      ],
+      "type": "chore",
+      "scope": null,
+      "breaking": false,
+      "technical": true
+    },
+    {
+      "hash": "cc232e9089dd70e53629a181dcb8b122dd094906",
+      "shortHash": "cc232e9",
+      "subject": "feat(worktree): удаление чата с worktree — подтверждение и очистка worktree и сессии harness [t-20261231-060314]",
+      "body": "",
+      "author": "Timofey Goncharov",
+      "date": "2027-01-01T17:40:09+03:00",
+      "paths": [
+        "\".spec/8-ai-\\321\\201\\320\\265\\321\\201\\321\\201\\320\\270\\320\\270/8-1-\\321\\201\\320\\277\\320\\270\\321\\201\\320\\276\\320\\272-ai-\\321\\201\\320\\265\\321\\201\\321\\201\\320\\270\\320\\271.md\"",
+        "\".spec/8-ai-\\321\\201\\320\\265\\321\\201\\321\\201\\320\\270\\320\\270/8-6-\\320\\262\\320\\267\\320\\260\\320\\270\\320\\274\\320\\276\\320\\264\\320\\265\\320\\271\\321\\201\\321\\202\\320\\262\\320\\270\\320\\265-\\321\\201-harness.md\"",
+        "\".spec/8-ai-\\321\\201\\320\\265\\321\\201\\321\\201\\320\\270\\320\\270/8-7-\\320\\274\\320\\275\\320\\276\\320\\263\\320\\276\\320\\267\\320\\260\\320\\264\\320\\260\\321\\207\\320\\275\\320\\276\\321\\201\\321\\202\\321\\214-worktree.md\"",
+        ".task-manager/t-20261231-060314.md",
+        "server/src/opencode/harness-runner.service.ts",
+        "server/src/opencode/opencode.service.ts",
+        "server/src/sessions/sessions.service.ts",
+        "web/src/modules/sessions/components/AiSessionsPanel.tsx",
+        "web/src/modules/sessions/components/SessionDeleteConfirmDialog.tsx"
+      ],
+      "type": "feat",
+      "scope": "worktree",
+      "breaking": false,
+      "technical": false
+    },
+    {
+      "hash": "4b18e9b4f04efc27c60da05c02270e1cefda28f8",
+      "shortHash": "4b18e9b",
+      "subject": "feat(runtime): фоновая сборка релиза после squash-мержа worktree [t-20261230-224246-4]",
+      "body": "",
+      "author": "Timofey Goncharov",
+      "date": "2027-01-01T17:40:33+03:00",
+      "paths": [
+        "\".spec/2-\\320\\260\\321\\200\\321\\205\\320\\270\\321\\202\\320\\265\\320\\272\\321\\202\\321\\203\\321\\200\\320\\260-\\320\\270-\\320\\267\\320\\260\\320\\277\\321\\203\\321\\201\\320\\272/2-2-runtime-\\320\\270-\\320\\276\\320\\261\\320\\275\\320\\276\\320\\262\\320\\273\\320\\265\\320\\275\\320\\270\\320\\265-\\320\\262\\320\\265\\321\\200\\321\\201\\320\\270\\320\\270.md\"",
+        "\".spec/2-\\320\\260\\321\\200\\321\\205\\320\\270\\321\\202\\320\\265\\320\\272\\321\\202\\321\\203\\321\\200\\320\\260-\\320\\270-\\320\\267\\320\\260\\320\\277\\321\\203\\321\\201\\320\\272/2-\\320\\260\\321\\200\\321\\205\\320\\270\\321\\202\\320\\265\\320\\272\\321\\202\\321\\203\\321\\200\\320\\260-\\320\\270-\\320\\267\\320\\260\\320\\277\\321\\203\\321\\201\\320\\272.md\"",
+        ".task-manager/t-20261230-224246-4.md",
+        "README.md"
+      ],
+      "type": "feat",
+      "scope": "runtime",
+      "breaking": false,
+      "technical": true
+    },
+    {
+      "hash": "e583b8112255703c663f940d6e899854d3be5ab0",
+      "shortHash": "e583b81",
+      "subject": "chore: улучшение UX в AI-сессиях [t-20270101-141553]",
+      "body": "",
+      "author": "Timofey Goncharov",
+      "date": "2027-01-01T17:41:03+03:00",
+      "paths": [
+        ".task-manager/t-20270101-141553.md"
+      ],
+      "type": "chore",
+      "scope": null,
+      "breaking": false,
+      "technical": true
+    },
+    {
+      "hash": "2923b95d18ee10d19d48d536dbf4f85b288dde5d",
+      "shortHash": "2923b95",
+      "subject": "chore(dev-brain): task t-20270101-134918-2 [a213b012]",
+      "body": "",
+      "author": "Timofey Goncharov",
+      "date": "2027-01-01T17:43:05+03:00",
+      "paths": [
+        "\".spec/10-\\320\\267\\320\\260\\320\\264\\320\\260\\321\\207\\320\\270-\\320\\270-\\321\\201\\320\\277\\320\\265\\321\\206\\320\\270\\321\\204\\320\\270\\320\\272\\320\\260\\321\\206\\320\\270\\321\\217/10-1-\\321\\202\\320\\260\\321\\201\\320\\272-\\320\\274\\320\\265\\320\\275\\320\\265\\320\\264\\320\\266\\320\\265\\321\\200.md\"",
+        "\".spec/8-ai-\\321\\201\\320\\265\\321\\201\\321\\201\\320\\270\\320\\270/8-4-\\320\\276\\320\\261\\320\\267\\320\\276\\321\\200\\321\\211\\320\\270\\320\\272-\\321\\201\\320\\277\\320\\265\\321\\206\\320\\270\\321\\204\\320\\270\\320\\272\\320\\260\\321\\206\\320\\270\\320\\270.md\"",
+        "\".spec/9-\\321\\205\\320\\276\\321\\202\\320\\272\\320\\265\\320\\270/9-1-\\321\\205\\320\\276\\321\\202\\320\\272\\320\\265\\320\\270-\\320\\270-\\320\\270\\321\\205-\\320\\277\\320\\276\\320\\262\\320\\265\\320\\264\\320\\265\\320\\275\\320\\270\\320\\265.md\"",
+        "\".spec/9-\\321\\205\\320\\276\\321\\202\\320\\272\\320\\265\\320\\270/9-2-\\320\\277\\320\\276\\320\\264\\321\\201\\320\\272\\320\\260\\320\\267\\320\\272\\320\\270-\\321\\205\\320\\276\\321\\202\\320\\272\\320\\265\\320\\265\\320\\262.md\"",
+        ".task-manager/t-20270101-134918-2.md",
+        "packages/language-core/src/index.cjs",
+        "packages/language-core/src/index.d.ts",
+        "web/src/modules/editor/documents/documentService.ts",
+        "web/src/modules/sessions/components/SpecPicker.tsx",
+        "web/src/modules/tasks/components/SpecTaskTree.tsx",
+        "web/src/modules/tasks/components/TaskCardHeader.tsx",
+        "web/src/modules/tasks/components/TaskDateMeta.tsx",
+        "web/src/modules/tasks/components/TasksSortControl.tsx",
+        "web/src/modules/tasks/index.ts",
+        "web/src/modules/tasks/specTree.ts",
+        "web/src/modules/tasks/store.ts",
+        "web/src/modules/tasks/taskClock.ts",
+        "web/src/modules/tasks/taskView.ts"
+      ],
+      "type": "chore",
+      "scope": "dev-brain",
+      "breaking": false,
+      "technical": false
+    },
+    {
+      "hash": "26467146c705fadb375015d3accd1a5e908e5095",
+      "shortHash": "2646714",
+      "subject": "chore: создание сущностей через hotkey [t-20261230-195750]",
+      "body": "",
+      "author": "Timofey Goncharov",
+      "date": "2027-01-01T17:43:13+03:00",
+      "paths": [
+        ".task-manager/t-20261230-195750.md"
+      ],
+      "type": "chore",
+      "scope": null,
+      "breaking": false,
+      "technical": true
+    },
+    {
+      "hash": "c3734f2b2bfc386c28ef9ca2b366faf6642882b2",
+      "shortHash": "c3734f2",
+      "subject": "fix(sessions): разделение ошибок соединения и действий, состояние кнопки мержа и восстановление после сетевой ошибки [t-20261230-224246-6]",
+      "body": "",
+      "author": "Timofey Goncharov",
+      "date": "2027-01-01T17:49:26+03:00",
+      "paths": [
+        "\".spec/2-\\320\\260\\321\\200\\321\\205\\320\\270\\321\\202\\320\\265\\320\\272\\321\\202\\321\\203\\321\\200\\320\\260-\\320\\270-\\320\\267\\320\\260\\320\\277\\321\\203\\321\\201\\320\\272/2-2-runtime-\\320\\270-\\320\\276\\320\\261\\320\\275\\320\\276\\320\\262\\320\\273\\320\\265\\320\\275\\320\\270\\320\\265-\\320\\262\\320\\265\\321\\200\\321\\201\\320\\270\\320\\270.md\"",
+        "\".spec/4-\\321\\200\\320\\260\\320\\261\\320\\276\\321\\207\\320\\260\\321\\217-\\320\\276\\320\\261\\320\\273\\320\\260\\321\\201\\321\\202\\321\\214/4-\\321\\200\\320\\260\\320\\261\\320\\276\\321\\207\\320\\260\\321\\217-\\320\\276\\320\\261\\320\\273\\320\\260\\321\\201\\321\\202\\321\\214.md\"",
+        "\".spec/8-ai-\\321\\201\\320\\265\\321\\201\\321\\201\\320\\270\\320\\270/8-1-\\321\\201\\320\\277\\320\\270\\321\\201\\320\\276\\320\\272-ai-\\321\\201\\320\\265\\321\\201\\321\\201\\320\\270\\320\\271.md\"",
+        "\".spec/8-ai-\\321\\201\\320\\265\\321\\201\\321\\201\\320\\270\\320\\270/8-6-\\320\\262\\320\\267\\320\\260\\320\\270\\320\\274\\320\\276\\320\\264\\320\\265\\320\\271\\321\\201\\321\\202\\320\\262\\320\\270\\320\\265-\\321\\201-harness.md\"",
+        "\".spec/8-ai-\\321\\201\\320\\265\\321\\201\\321\\201\\320\\270\\320\\270/8-7-\\320\\274\\320\\275\\320\\276\\320\\263\\320\\276\\320\\267\\320\\260\\320\\264\\320\\260\\321\\207\\320\\275\\320\\276\\321\\201\\321\\202\\321\\214-worktree.md\"",
+        ".task-manager/t-20261230-224246-6.md",
+        "web/src/modules/sessions/components/AiSessionsPanel.tsx",
+        "web/src/modules/sessions/store.ts",
+        "web/src/modules/workspace/components/WorktreeMergeModal.tsx",
+        "web/src/modules/workspace/pages/WorkspacePage.tsx"
+      ],
+      "type": "fix",
+      "scope": "sessions",
+      "breaking": false,
+      "technical": false
+    },
+    {
+      "hash": "9753fc427dc26557e2bf32454f7351052d94f865",
+      "shortHash": "9753fc4",
+      "subject": "chore(task-manager): добавить задачу на 3-way merge-редактор конфликтов",
+      "body": "",
+      "author": "Timofey Goncharov",
+      "date": "2027-01-01T17:51:58+03:00",
+      "paths": [
+        ".task-manager/t-20270101-175100.md"
+      ],
+      "type": "chore",
+      "scope": "task-manager",
+      "breaking": false,
+      "technical": true
+    },
+    {
+      "hash": "dd311086fa6a661f9014bf5ffe363cb6377c5bea",
+      "shortHash": "dd31108",
+      "subject": "docs(release): закрепить правило вычитки релизных заметок и добавить задачу по UX AI-сессий",
+      "body": "",
+      "author": "Timofey Goncharov",
+      "date": "2027-01-01T18:05:42+03:00",
+      "paths": [
+        "\".spec/2-\\320\\260\\321\\200\\321\\205\\320\\270\\321\\202\\320\\265\\320\\272\\321\\202\\321\\203\\321\\200\\320\\260-\\320\\270-\\320\\267\\320\\260\\320\\277\\321\\203\\321\\201\\320\\272/2-1-changelog-\\320\\270-\\321\\200\\320\\265\\320\\273\\320\\270\\320\\267\\320\\275\\321\\213\\320\\265-\\320\\267\\320\\260\\320\\274\\320\\265\\321\\202\\320\\272\\320\\270.md\"",
+        ".task-manager/t-20270101-145746.md",
+        "AGENTS.md"
+      ],
+      "type": "docs",
+      "scope": "release",
+      "breaking": false,
+      "technical": true
+    },
+    {
+      "hash": "12d6d105f92873969b14a69c3c6cba6f0029e97e",
+      "shortHash": "12d6d10",
+      "subject": "chore(dev-brain): task t-20270101-175100 [b1a8dde2]",
+      "body": "",
+      "author": "Timofey Goncharov",
+      "date": "2027-01-01T18:09:11+03:00",
+      "paths": [
+        "\".spec/4-\\321\\200\\320\\260\\320\\261\\320\\276\\321\\207\\320\\260\\321\\217-\\320\\276\\320\\261\\320\\273\\320\\260\\321\\201\\321\\202\\321\\214/4-\\321\\200\\320\\260\\320\\261\\320\\276\\321\\207\\320\\260\\321\\217-\\320\\276\\320\\261\\320\\273\\320\\260\\321\\201\\321\\202\\321\\214.md\"",
+        "\".spec/5-\\321\\200\\320\\265\\320\\264\\320\\260\\320\\272\\321\\202\\320\\276\\321\\200/5-1-\\321\\200\\320\\265\\320\\264\\320\\260\\320\\272\\321\\202\\320\\276\\321\\200-\\320\\272\\320\\276\\320\\264\\320\\260.md\"",
+        "\".spec/8-ai-\\321\\201\\320\\265\\321\\201\\321\\201\\320\\270\\320\\270/8-7-\\320\\274\\320\\275\\320\\276\\320\\263\\320\\276\\320\\267\\320\\260\\320\\264\\320\\260\\321\\207\\320\\275\\320\\276\\321\\201\\321\\202\\321\\214-worktree.md\"",
+        ".task-manager/t-20270101-175100.md",
+        "server/package.json",
+        "server/test/conflict-diff.test.mjs",
+        "web/src/modules/workspace/components/WorktreeConflictPanes.tsx",
+        "web/src/modules/workspace/conflictDiff.ts"
+      ],
+      "type": "chore",
+      "scope": "dev-brain",
+      "breaking": false,
+      "technical": false
+    },
+    {
+      "hash": "91cdac8ab920d6b37044e02cf6db5908ae1f7aca",
+      "shortHash": "91cdac8",
+      "subject": "chore(dev-brain): task t-20261231-052433 [838eec97]",
+      "body": "",
+      "author": "Timofey Goncharov",
+      "date": "2027-01-01T18:14:04+03:00",
+      "paths": [
+        ".opencode/skills/task/SKILL.md",
+        "\".spec/10-\\320\\267\\320\\260\\320\\264\\320\\260\\321\\207\\320\\270-\\320\\270-\\321\\201\\320\\277\\320\\265\\321\\206\\320\\270\\321\\204\\320\\270\\320\\272\\320\\260\\321\\206\\320\\270\\321\\217/10-1-\\321\\202\\320\\260\\321\\201\\320\\272-\\320\\274\\320\\265\\320\\275\\320\\265\\320\\264\\320\\266\\320\\265\\321\\200.md\"",
+        "\".spec/8-ai-\\321\\201\\320\\265\\321\\201\\321\\201\\320\\270\\320\\270/8-6-\\320\\262\\320\\267\\320\\260\\320\\270\\320\\274\\320\\276\\320\\264\\320\\265\\320\\271\\321\\201\\321\\202\\320\\262\\320\\270\\320\\265-\\321\\201-harness.md\"",
+        "\".spec/8-ai-\\321\\201\\320\\265\\321\\201\\321\\201\\320\\270\\320\\270/8-7-\\320\\274\\320\\275\\320\\276\\320\\263\\320\\276\\320\\267\\320\\260\\320\\264\\320\\260\\321\\207\\320\\275\\320\\276\\321\\201\\321\\202\\321\\214-worktree.md\"",
+        ".task-manager/t-20261231-052433.md",
+        "server/src/projects/project-system-files.templates.ts",
+        "server/src/sessions/sessions.gateway.ts"
+      ],
+      "type": "chore",
+      "scope": "dev-brain",
+      "breaking": false,
+      "technical": false
+    },
+    {
+      "hash": "91162d1484611530a26f11fe78621db0b8cf6136",
+      "shortHash": "91162d1",
+      "subject": "feat(task-manager): требовать worktree: true для задач агента",
+      "body": "",
+      "author": "Timofey Goncharov",
+      "date": "2027-01-01T18:16:47+03:00",
+      "paths": [
+        ".opencode/skills/task/SKILL.md",
+        "\".spec/10-\\320\\267\\320\\260\\320\\264\\320\\260\\321\\207\\320\\270-\\320\\270-\\321\\201\\320\\277\\320\\265\\321\\206\\320\\270\\321\\204\\320\\270\\320\\272\\320\\260\\321\\206\\320\\270\\321\\217/10-1-\\321\\202\\320\\260\\321\\201\\320\\272-\\320\\274\\320\\265\\320\\275\\320\\265\\320\\264\\320\\266\\320\\265\\321\\200.md\"",
+        "server/src/projects/project-system-files.templates.ts"
+      ],
+      "type": "feat",
+      "scope": "task-manager",
+      "breaking": false,
+      "technical": false
+    }
+  ]
+}
