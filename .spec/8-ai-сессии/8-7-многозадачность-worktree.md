@@ -423,7 +423,7 @@
     - `DELETE /api/sessions/:id/worktree/conflict` — отмена разрешения (удаляет состояние и черновики, ветку/worktree не трогает);
     - `GET /api/sessions/:id/worktree/merge-status` — дополнен `hasConflict`/`conflictId`/`conflict` для восстановления экрана после перезагрузки/переподключения.
 - Завершение (`complete`) запускает merge-job в режиме `complete` с `conflictId`: проверяет актуальность `expectedHead` основной ветки и головы ветки worktree (`CONFLICT_STALE` при расхождении), собирает дерево через временный индекс `GIT_INDEX_FILE` из автоматического дерева слияния с перезаписью разрешённых конфликтных файлов (контент или удаление; для бинарных — blob выбранной стороны) — для снимков `merge-tree` строится с явной базой `conflictState.mergeBase` (`S`) и `ours = expectedHead`, для рабочей копии — `merge-tree(H, W, C)`; создаёт `commit-tree` с шаблонным сообщением (для `kind: 'working-copy'` коммит результата — уже вычисленный `targetCommit` `C`), затем тем же атомарным путём CAS `update-ref` → материализация дерева результата (для снимков — через временный индекс, индекс на коммите, дерево `W'` в рабочей копии; `working-copy` — дерево разрешения в рабочей копии поверх `C`, правки пользователя остаются незакоммиченными) → `mergedAt`/`path: null`/`mergedCommit`/`session:updated`/очистка worktree/ветки/ссылки снимка; для старых записей без снимка — прежний путь `reset --hard`/stash. Ошибки в прежнем формате `{ code, message, details?, stage?, recoverable, jobId? }`, лог `.dev-brain/logs/worktree-merge.log` пополняется; `recoverProjectJobs`/`recoverInterruptedJob` работают и для complete-job'ов.
-- CLI `dev-brain worktree merge` при конфликте печатает структурированную ошибку `CONFLICT` с путями и `conflictId` в теле/выводе, коды выхода прежние.
+- CLI `dev-brain worktree merge` при конфликте (`CONFLICT`) печатает в stderr сообщение об ошибке с путями конфликта и `conflict <conflictId>` (из `details.conflictId`) и выходит с кодом 1; сам конфликт не разрешается.
 - UI: при `CONFLICT` (и при восстановлении через `GET .../conflict`/`merge-status`) в области контента `WorkspacePage` открывается экран `WorktreeConflictResolver` (чат возвращается после отмены/завершения; бейдж worktree показывает состояние конфликта «Разрешить конфликт»):
   - шапка: `branch → baseBranch`, счётчики конфликтов и разрешённых файлов, кнопки «Принять всё слева/справа (для всех)» с подтверждением, «Завершить слияние» (неактивна при неразрешённых файлах/несохранённых правках) и «Отменить» (подтверждение при наличии правок);
   - список конфликтных файлов с типом и статусом (`не разрешён`/`разрешён`), отдельный список автоматически слитых неконфликтных файлов; выбор файла открывает выровненные панели;
@@ -494,21 +494,63 @@
 
 ### Штатный мерж для harness-агента (CLI)
 
-- В PATH процесса OpenCode добавляется `<DATA_DIR>/opencode/bin` с обёртками
-  `dev-brain` / `dev-brain.cmd`, вызывающими скомпилированный
-  `worktrees/dev-brain-cli.js`. В окружение прогона передаются `DEV_BRAIN_API_URL`
-  (`http://127.0.0.1:<API_PORT>`, можно переопределить env `DEV_BRAIN_API_URL`) и
-  краткоживущий `DEV_BRAIN_TOKEN` (JWT пользователя, 12 ч), а также
-  `DEV_BRAIN_SESSION_ID`.
-- Команда `dev-brain worktree merge [--session <id>] [--branch <name>] [--cwd <dir>]`
-  отправляет `POST /api/worktrees/merge` с выбранным селектором; без явных опций
-  используется текущий каталог (`cwd`). Сервер находит сессию по `sessionId`, по имени
-  ветки (среди сессий владельца) или по вхождению `cwd` в `worktree.path` и вызывает
-  тот же `SessionsService.mergeWorktree`. Ответ печатается в stdout (включая
-  `merge.jobId` при наличии), ошибки — в stderr с ненулевым кодом выхода и указанием
-  структурированных `code`/`jobId` из тела ошибки (если они есть).
-- Fast-команда `merge` в `AGENTS.md` предписывает агенту вызывать этот CLI, а не
-  выполнять ручной `git merge` / `git worktree remove` / `git branch -d`.
+- `OpencodeService.prepareEnvironment` → `ensureCliShim` создаёт в
+  `<DATA_DIR>/opencode/bin` обёртки `dev-brain` (sh-скрипт
+  `exec "<node>" "<path>/worktrees/dev-brain-cli.js" "$@"`) и `dev-brain.cmd`
+  (`@"<node>" "<path>/worktrees/dev-brain-cli.js" %*`) и добавляет каталог в `PATH`
+  процесса OpenCode. В окружение прогона передаются `DEV_BRAIN_TOKEN` (краткоживущий JWT
+  владельца, 12 ч, `cliToken` из gateway), `DEV_BRAIN_API_URL` (`cliApiUrl`: env
+  `DEV_BRAIN_API_URL` или `http://127.0.0.1:<API_PORT>`) и `DEV_BRAIN_SESSION_ID` (id
+  app-сессии); `HarnessRunnerService` кладёт их в env detached-воркера, воркер передаёт в
+  `OpencodeService.run`, который выставляет переменные в окружении OpenCode.
+- Команда `dev-brain worktree merge [опции]` (и короткая форма `dev-brain merge`);
+  опции: `--session <id>`/`-s <id>`, `--branch <name>`/`-b <name>`, `--cwd <dir>`,
+  значения также принимаются в форме `--opt=value`. Без команды/с неизвестной командой
+  CLI печатает usage в stderr и выходит с кодом 2. Если `DEV_BRAIN_TOKEN` пуст — ошибка в
+  stderr и код 1. `DEV_BRAIN_API_URL` по умолчанию `http://127.0.0.1:3001`, хвостовые `/`
+  обрезаются, к адресу добавляется `/api/worktrees/merge`.
+- CLI всегда отправляет в `POST /api/worktrees/merge` вычисленный `cwd`
+  (`path.resolve(--cwd ?? process.cwd())`) и, если переданы, `sessionId`/`branch`
+  (`Authorization: Bearer <DEV_BRAIN_TOKEN>`). Сервер
+  (`WorktreesController.merge` → `SessionsService.mergeWorktreeByLocation`) выбирает сессию
+  по приоритету:
+  - `sessionId` — сессия владельца; нет worktree у сессии — `400 NOT_FOUND`; неизвестная/
+    чужая сессия — `404 NOT_FOUND`;
+  - `branch` — точное совпадение `worktree.branch` среди сессий владельца, при нескольких
+    совпадениях предпочитается невмерженная (`!mergedAt`); нет совпадений —
+    `400 NOT_FOUND` (к `cwd` при заданном `branch` сервер не откатывается);
+  - `cwd` — только среди сессий владельца с активным worktree (`path` задан, `mergedAt`
+    пуст; у потерянных веток `path: null`/`missingAt`, они не подходят): точное совпадение
+    `cwd === worktree.path` или вхождение каталога внутрь `worktree.path`, при нескольких
+    совпадениях — самый длинный путь; нет совпадений — `400 NOT_FOUND`;
+  - ни `branch`, ни `cwd` (и нет `sessionId`) — `400 NOT_FOUND` с текстом «Укажите сессию,
+    ветку worktree или рабочий каталог worktree».
+  Найденная сессия мержится тем же `SessionsService.mergeWorktree`; ответ `{ session, merge }`
+  (с `merge.jobId`), `WorktreesController.merge` рассылает `session:updated` через
+  `notifySessionWorktree`.
+- Вывод CLI: в stdout печатается не JSON, а человекочитаемое сообщение на русском. При
+  успехе: «Ветка <branch> вмержена в основную squash-коммитом, HEAD <12 симв.>[.
+  Незакоммиченные изменения worktree закоммичены.]» (вторая фраза — при
+  `merge.committedChanges`), при `alreadyMerged` — «Ветка <branch> уже вмержена в
+  основную…»; затем строка «Worktree и ветка удалены; статус сессии обновлён.». Ветка
+  берётся из `merge.branch` → `session.worktree.branch` → `--branch`; `merge.jobId` CLI не
+  выводит и не сохраняет; при не-JSON/пустом теле сообщение собирается по доступным полям
+  без падения.
+- Ошибки API печатаются в stderr строкой
+  `Ошибка мержа (<HTTP status>): <message> [<code>, job <jobId>, conflict <conflictId>]`
+  (в квадратных скобках только присутствующие поля; `conflictId` берётся из
+  `details.conflictId`; массив `message` из валидации склеивается через `; `) и выход с
+  кодом 1. Сетевая ошибка — `Ошибка: не удалось обратиться к API Dev Brain (<url>):
+  <message>` и код 1. Конфликт (`CONFLICT`) на выходе даёт `conflict <conflictId>` в stderr и
+  код 1.
+- Fast-команда `merge` в `AGENTS.md` предписывает агенту вызывать `dev-brain worktree
+  merge` (из каталога worktree сессия определяется сама, из основного проекта нужно указать
+  `--branch <ветка>` или `--session <id>`), а не выполнять ручной `git merge` /
+  `git worktree remove` / `git branch -d`. Авто-коммит незакоммиченных изменений worktree,
+  squash-мерж (один коммит на сессию), удаление worktree/ветки и обновление статуса сессии
+  делает сервер; при ошибке CLI (конфликт, активный прогон, не та ветка в основной папке,
+  неоднозначность выбора) агент сообщает её пользователю и не обходит штатный мерж ручным
+  git.
 
 ### Сверка статуса с git
 
@@ -549,8 +591,8 @@
 | `server/src/worktrees/worktree.types.ts` | `SessionWorktree` (`baseCommit`, `baseSnapshot`, `mergedCommit`, `missingAt`, `taskTitle`/`taskType`/`taskScope`/`sessionTitle`), `WorktreeCreateInput`, `WorktreeMergeInput`, `WorktreeMergeResult` (`alreadyMerged`, `jobId`), `WorktreeInspection`, `WorktreeMergeJob` (`baseSnapshot`, `workingTree`, `mode`, `conflictId`)/`WorktreeMergeJobStage`/`WorktreeMergeJobStep`, `MergeProjectLock`, `WorktreeMergeErrorCode`/`WorktreeMergeErrorBody`, `WorktreeMergeStatus`, `WorktreeMergePreview`/`WorktreePreviewCommit`/`WorktreePreviewFileEntry`, `WorktreeDiffSummary`/`WorktreeDiffContents` |
 | `server/src/worktrees/worktree-names.ts` | Транслитерация кириллицы, slug для ветки/scope (`slugifyWorktreePart`), безопасная часть ветки (`safeBranchPart`) |
 | `server/src/worktrees/worktree-commit-message.ts` | Дефолтный шаблон сообщения мержа, подстановки `{{type}}`/`{{scope}}`/`{{taskTitle}}`/`{{taskId}}`/`{{sessionTitle}}`/`{{branch}}` с трансформациями `|lowerFirst`/`|lower`/`|upper`, очистка пустых скобок |
-| `server/src/worktrees/dev-brain-cli.ts` | CLI `dev-brain worktree merge` для harness-агента: разбор аргументов, `POST /api/worktrees/merge`, вывод структурированных `code`/`jobId` в stderr при ошибке |
-| `server/src/worktrees/worktrees.controller.ts`, `dto/merge-worktree.dto.ts` | `POST /api/worktrees/merge` (`MergeWorktreeDto`: `sessionId`/`branch`/`cwd`) + broadcast `session:updated` |
+| `server/src/worktrees/dev-brain-cli.ts` | CLI `dev-brain worktree merge` / `merge` для harness-агента: разбор аргументов (`--session`/`-s`, `--branch`/`-b`, `--cwd`, `--opt=value`), проверка `DEV_BRAIN_TOKEN`, `POST /api/worktrees/merge` с вычисленным `cwd`, человекочитаемый stdout без `merge.jobId`, stderr с `code`/`jobId`/`conflictId`, коды выхода 0/1/2 |
+| `server/src/worktrees/worktrees.controller.ts`, `dto/merge-worktree.dto.ts` | `POST /api/worktrees/merge` (`MergeWorktreeDto`: `sessionId?`/`branch?`/`cwd?`) → `SessionsService.mergeWorktreeByLocation` + broadcast `session:updated` |
 | `server/src/worktrees/worktrees.module.ts` | Модуль `WorktreesModule` (импортирует `HarnessModule`, провайдит/экспортирует `WorktreesService`, `WorktreeMergeJobsService`) |
 | `server/src/entities/session.entity.ts` | Колонка `sessions.worktree` (jsonb `SessionWorktree \| null`) |
 | `server/src/sessions/sessions.gateway.ts` | В `onSend`: ожидание идущей операции с worktree (`waitForWorktreeCreation`), уважение пред-созданного worktree и отказа `worktreeDisabled` (`shouldAutoCreateWorktreeOnSend`), `findReferencedTasks` + гейт статуса задачи (`ready` выполняется, `in-progress` от другой сессии сразу получает ответ `buildTaskInProgressMessage` через `replyWithoutRun` без запуска, `draft` и `done` добавляют в чат сообщение `buildTaskPreparationMessage`, помечают сессию `preparation: true` и получают промпт `buildPreparationPrompt` на каждый прогон независимо от флага worktree), `isTaskReadyForWorktree` (только `worktree: true` + `status === 'ready'`), создание worktree по `origin.tasks`/сохранённому `session.origin.tasks` (в том числе для `draft`/`done` с `worktree: true` в подготовительной сессии), выбор `runProjectPath`, `notifySessionWorktree` (включая `worktreeDisabled`), `notifyTasksChanged` (`tasks:changed` после `createRun` и в `finally`), выпуск `cliToken`/`cliApiUrl` для harness; fallback path в `recoverOrFailRun` |
@@ -917,24 +959,53 @@ worktree без задачи: `type: chore`, `scope` = slug имени прое�
 - `SessionsController.mergeWorktree` (`POST /sessions/:id/worktree/merge`,
   `HttpCode(200)`) вызывает `SessionsService.mergeWorktree` и затем
   `gateway.notifySessionWorktree(user.id, id, session.worktree)`.
-- `WorktreesController.merge` (`POST /worktrees/merge`) вызывает
-  `SessionsService.mergeWorktreeByLocation` (поиск сессии по `sessionId` → `branch` →
-  `cwd` внутри `worktree.path`, приоритет более длинному пути) и тот же `mergeWorktree`,
-  затем рассылает `session:updated`.
-- `SessionsService.mergeWorktree` перед вызовом `WorktreesService.merge` читает
-  `ProjectSettingsService.getEffective(project.path)` (`git.worktreeCommitMessageTemplate`,
-  при ошибке/пустом значении — дефолт
-  `{{type}}({{scope}}): {{taskTitle|lowerFirst}} ({{taskId}})`) и рендерит сообщение
-  `renderWorktreeCommitMessage(buildWorktreeCommitMessageVars(worktree, session, project.name))`:
-  тип/scope/title/id берутся из снимка `SessionWorktree`, `sessionTitle` — из снимка или
-  очищенного `session.title`, ручной worktree получает `taskId` = `sessionId.slice(0, 8)`,
-  `scope` = slug проекта; пустой scope убирает `()`, неизвестные подстановки → пустая строка.
-  Если ручной worktree был включён до первого сообщения и в снимке остался fallback
-  «Изменения сессии»/заголовок-заглушка, снимок `taskTitle`/`sessionTitle` дозаполняется в
-  `onSend` при первом сообщении и в `applyOpencodeTitle` при появлении заголовка OpenCode
-  (`nextManualWorktreeMeta`/`syncManualWorktreeMeta`), а `buildWorktreeCommitMessageVars`
-  дополнительно подставляет актуальный заголовок/текст как fallback. Это же сообщение
-  передаётся как `commitMessage` и для авто-коммита, и для squash-коммита.
+- `WorktreesController.merge` (`POST /worktrees/merge`, тело `MergeWorktreeDto`:
+  `sessionId?`/`branch?`/`cwd?`) вызывает `SessionsService.mergeWorktreeByLocation`:
+  селектор `sessionId` (неизвестная/чужая — `404 NOT_FOUND`, нет worktree —
+  `400 NOT_FOUND`) → `branch` (точное совпадение ветки среди сессий владельца, предпочтение
+  невмерженной; нет — `400 NOT_FOUND`) → `cwd` (вхождение в `worktree.path` активной сессии
+  без `mergedAt`/`missingAt`, при нескольких — самый длинный путь; нет — `400 NOT_FOUND`);
+  без `branch`/`cwd`/`sessionId` — `400 NOT_FOUND` «Укажите сессию, ветку worktree или
+  рабочий каталог worktree». Найденная сессия мержится тем же `SessionsService.mergeWorktree`,
+  после чего контроллер рассылает `session:updated`.
+- `SessionsService.mergeWorktree`:
+  1. `findOwnedForMerge` (неизвестная/чужая сессия → `NOT_FOUND`, 404), нет `worktree` →
+     `400 NOT_FOUND`, `worktree.mergedAt` заполнен → идемпотентный
+     `alreadyMergedResult(branch)` (`{ merged: true, branch, alreadyMerged: true, ... }`) без
+     проверки прогона и без job'а;
+  2. активный прогон (`findActiveRunBySession`) → `ACTIVE_RUN` (в т.ч. агент не может
+     вмержить свою же активную worktree-сессию), проект не найден → `NOT_FOUND`;
+  3. `mergeJobs.recoverProjectJobs(project.path, { waitAlive: false })` +
+     `applyRecoveredMergeJobs` — дозавершает/подчищает прерванные и терминальные
+     `result.merged` job'ы проекта (после рестарта API/падения worker'а) и применяет их к БД;
+     затем сессия перечитывается и `mergedAt` проверяется повторно;
+  4. активный конфликт проекта (`findConflictByProject`): для этой же сессии —
+     `WorktreeMergeException` `CONFLICT` (`details.conflicts`/`unresolved`/`conflictId`, статус
+     `conflictId` как `jobId` в теле), для другой сессии — `409 MERGE_IN_PROGRESS` с
+     `details.conflictId`/`sessionId`/`branch`;
+  5. `getActiveJob(project.path)`: активный job другой сессии → `409 MERGE_IN_PROGRESS` с
+     `jobId`/`sessionId`/`branch` в `details`; job той же сессии — присоединение
+     (single-flight); иначе `buildCommitMessage` читает
+     `ProjectSettingsService.getEffective(project.path)` (`git.worktreeCommitMessageTemplate`,
+     при ошибке/пустом значении — дефолт
+     `{{type}}({{scope}}): {{taskTitle|lowerFirst}} ({{taskId}})`) и рендерит
+     `renderWorktreeCommitMessage(buildWorktreeCommitMessageVars(worktree, session,
+     project.name))`: тип/scope/title/id берутся из снимка `SessionWorktree`, `sessionTitle` —
+     из снимка или очищенного `session.title`, ручной worktree получает
+     `taskId = sessionId.slice(0, 8)`, `scope` = slug проекта; пустой scope убирает `()`,
+     неизвестные подстановки → пустая строка. Это же сообщение передаётся как `commitMessage`
+     и для авто-коммита, и для squash-коммита (fallback-дозаполнение снимка ручного worktree
+     после первого сообщения/заголовка OpenCode — `nextManualWorktreeMeta`/
+     `syncManualWorktreeMeta` в `onSend`/`applyOpencodeTitle`). Далее
+     `mergeJobs.startJob({ sessionId, projectId, projectPath, worktree, commitMessage })`
+     захватывает lock, пишет журнал и спавнит detached `merge-worker.ts`; гонка
+     `MERGE_IN_PROGRESS` из `startJob` для той же сессии — присоединение к появившемуся
+     job'у (`readJob`/`waitForJobFile`), для другой — `409`;
+  6. `waitForJob` (poll журнала каждые 100 мс, при мёртвом worker'е —
+     `recoverInterruptedJob`) → `finalizeMergeJob`.
+- `WorktreesService.merge` — внутренний/тестовый синхронный вход: собирает `direct-*` job с
+  `baseSnapshot` и вызывает `executeMergeJob` напрямую (без lock/журнала/worker'а), HTTP API
+  его не использует.
 - `WorktreeMergeJobsService` управляет журналом/job'ами в
   `<DATA_DIR>/merge-jobs/<projectKey>/`: `startJob` атомарно захватывает `lock.json`
   (`open('wx')`, stale по неживому PID/завершённому job'у/TTL 15 мин), пишет
@@ -942,61 +1013,66 @@ worktree без задачи: `type: chore`, `scope` = slug имени прое�
   журнал, при мёртвом worker'е вызывает `recoverInterruptedJob`; `recoverProjectJobs`
   поднимает все незавершённые job'ы проекта (или ждёт живых при `waitAlive`).
 - `executeMergeJob` (`worktree-merge.engine.ts`) выполняет шаги и после каждого пишет
-  журнал через temp+rename (write-ahead):
-  - проверяет ветку (`BRANCH_NOT_FOUND`), находит корень worktree (если каталога нет —
-    без авто-коммита), авто-коммитит `git add -A` + `git commit -m <commitMessage>` при
-    непустом `git status --porcelain` (`committedChanges`);
-  - определяет `baseBranch`/`compareRef`, проверяет нахождение в `baseBranch` в основной
-    папке (`BRANCH_MISMATCH`), считает `git rev-list --count refs/heads/<branch>
-    ^refs/heads/<baseBranch>`: 0 → `alreadyMerged: true` без изменений;
-  - фиксирует `expectedHead` (HEAD основной ветки) в журнале;
-  - собирает изменённые пути пользователя (`git status --porcelain=v1 -z
-    --untracked-files=all --no-renames`) и пути ветки (`git diff --name-only -z
-    --no-renames` от `merge-base HEAD <branch>` до `<branch>`); пересечение →
-    `BOARD_DIRTY_CONFLICT` без изменений; иначе `git stash push --include-untracked
-    --message "dev-brain: правки основной папки перед squash-мержем <branch>"`,
-    `stashRef`/`stashMessage` сразу пишутся в журнал;
-  - `git merge-tree --write-tree --name-only -z <expectedHead> <branch>`: конфликт →
-    `CONFLICT`, рабочая копия не тронута; если опция не поддерживается git'ом — fallback
-    `git merge --squash` + `write-tree`, затем сброс index/рабочей копии к `expectedHead`
-    (`reset --hard`, `SQUASH_MSG` удаляется), `fallback: 'merge-squash'` в журнале;
-  - если дерево совпадает с `expectedHead^{tree}` — `alreadyMerged: true` (stash
-    возвращается), иначе `git commit-tree <tree> -p <expectedHead> -m <commitMessage>`,
-    `newCommit` пишется в журнал (`stage: squashed`);
-  - `git update-ref refs/heads/<baseBranch> <newCommit> <expectedHead>` (CAS; ошибка при
-    изменившемся HEAD — `GIT_ERROR` без затирания), стадия `committed`;
-  - `git reset --hard <newCommit>`, очистка `SQUASH_MSG`, `git stash pop --index <stash>`
-    (top-stash сверяется по hash; при успехе stash удаляется, при конфликте остаётся),
-    стадия `stash_restored`, затем `done` с `result { merged: true, branch, commitHash,
-    committedChanges, alreadyMerged, jobId }`; ошибки/логи пишутся в
-    `.dev-brain/logs/worktree-merge.log`.
-  - при ошибке до `update-ref` основная папка не меняется (fallback откатывается
-    `reset --hard expectedHead`), stash возвращается, job → `failed` с `result: null`;
-    ошибка возврата stash сохраняет stash и дополняет сообщение инструкцией `git stash
-    pop`; worktree/ветка остаются. Ignored-файлы в stash не попадают и проверкой
-    пересечений не учитываются.
-- `SessionsService.mergeWorktree` проверяет `findActiveRunBySession(sessionId)` — при
-  активном прогоне `ACTIVE_RUN` (в т.ч. агент не может вмержить свою же активную
-  worktree-сессию). Уже вмерженная сессия (`mergedAt`) возвращает успех с
-  `alreadyMerged: true` без проверки прогона и без job'а. Далее сервис поднимает
-  прерванные job'ы проекта, проверяет активный job (та же сессия — single-flight,
-  другая — `409 MERGE_IN_PROGRESS` с `jobId`), создаёт/запускает job, ждёт результат и
-  `finalizeMergeJob`: при `result.merged` обновляет `session.worktree` на
-  `{ ...worktree, path: null, mergedAt: new Date().toISOString(), missingAt: null }`
-  через `sessions.update` и только затем best-effort вызывает `WorktreesService.cleanup`
-  (`git worktree remove --force`/fallback `fs.rm` + `git worktree prune`, `git branch -D`);
-  при ошибке job'а (включая `failed` после уже созданного коммита) бросает
-  `WorktreeMergeException` с телом `{ code, message, details?, stage?, recoverable,
-  jobId? }`.
+  журнал через temp+rename (write-ahead); при `baseSnapshot` уходит в
+  `executeSnapshotMergeJob`:
+  - при `baseSnapshot` (`executeSnapshotMergeJob`): проверка ветки (`BRANCH_NOT_FOUND`),
+    корень worktree и авто-коммит `git add -A` + `git commit -m <commitMessage>` при непустом
+    `git status --porcelain` (`committedChanges`), проверка основной папки на `baseBranch`
+    (`BRANCH_MISMATCH`/`BRANCH_NOT_FOUND`), `H` — актуальный tip `baseBranch` (не обязан
+    совпадать с `baseCommit`); пустая работа (`S..B` пуст или деревья совпадают) →
+    `alreadyMerged: true`; `git merge-tree --write-tree --name-only -z --merge-base=<S> <H>
+    <B>` (fallback — синтетический коммит с деревом `H` и родителем `S`) → `commit-tree -p
+    <H>` → коммит `C` (`stage: 'squashed'`); конфликт с `H` → `CONFLICT` до любых изменений
+    основной папки; снимок `W` рабочей копии от `H` и проверка `merge-tree --write-tree
+    --merge-base=<H> <W> <C>` → `CONFLICT` до `update-ref`; чисто — CAS
+    `update-ref refs/heads/<baseBranch> <C> <H>` (`stage: 'committed'`), `workingTree` (`W'`)
+    в журнал, материализация дерева `W'` через временный индекс
+    (`materializeTreeWithIndex`), реальный индекс остаётся на `C`, `stage: 'done'`,
+    `result { merged: true, branch, commitHash, committedChanges, alreadyMerged, jobId }`;
+  - без `baseSnapshot` (старые записи) — прежний путь: авто-коммит worktree, проверка
+    `baseBranch` и `git rev-list --count refs/heads/<branch> ^refs/heads/<baseBranch>` (0 →
+    `alreadyMerged`), проверка пересечения путей пользователя (`git status --porcelain=v1 -z
+    --untracked-files=all --no-renames`) и ветки (`git diff --name-only -z --no-renames` от
+    merge-base) → `BOARD_DIRTY_CONFLICT` до изменений, `git stash push --include-untracked
+    --message "dev-brain: правки основной папки перед squash-мержем <branch>"` (`stashRef`/
+    `stashMessage` сразу в журнал), `git merge-tree --write-tree --name-only -z <expectedHead>
+    <branch>` (fallback `git merge --squash` + `write-tree` с откатом index/рабочей копии к
+    `expectedHead` и удалением `SQUASH_MSG`, `fallback: 'merge-squash'`), `git commit-tree
+    <tree> -p <expectedHead> -m <commitMessage>` (`stage: 'squashed'`), CAS `update-ref`
+    (`stage: 'committed'`), `git reset --hard <newCommit>`, `git stash pop --index` (top-stash
+    сверяется по hash; при успехе stash удаляется, при конфликте остаётся),
+    `stage: 'stash_restored'` → `done`; при ошибке до `update-ref` основная папка
+    откатывается к `expectedHead`, stash возвращается, job → `failed` с `result: null`;
+    ошибка возврата stash сохраняет stash и дополняет сообщение инструкцией `git stash pop`;
+    worktree/ветка остаются. Ignored-файлы в stash не попадают и в проверке пересечений не
+    учитываются;
+  - в обоих режимах ошибки/логи пишутся в `.dev-brain/logs/worktree-merge.log`, а конфликт
+    сохраняется `ConflictStore` (`<DATA_DIR>/merge-conflicts/<projectKey>/<conflictId>.json`):
+    job получает `failed` с ошибкой `CONFLICT`, `details.conflicts` и `details.conflictId`;
+  - `POST .../worktree/conflict/complete` запускает тот же `startJob` в режиме
+    `mode: 'complete'` с `conflictId`/`expectedHead`; worker вызывает
+    `executeConflictCompletion` (подробности — «Разрешение merge-конфликтов»), затем
+    `finalizeMergeJob` доводит `mergedAt`/cleanup/удаление конфликта.
+- `finalizeMergeJob(projectPath, sessionId, job)`: при `job.result.merged` и ещё не
+  заполненном `mergedAt` обновляет `session.worktree` на `{ ...worktree, path: null,
+  mergedAt: now, missingAt: null, mergedCommit: job.result.commitHash ?? job.newCommit }` через
+  `sessions.update` и только затем best-effort вызывает `WorktreesService.cleanup` (`git
+  worktree remove --force`/fallback `fs.rm` + `git worktree prune`, `git branch -D`, снятие
+  ссылки снимка); затем удаляет конфликт (`removeConflict` по `job.conflictId` или
+  `removeConflictsForSession`); ошибки cleanup/удаления конфликта уже зафиксированный мерж не
+  отменяют. При `stage === 'failed'`/`job.error` бросает `WorktreeMergeException` с телом
+  `{ code, message, details?, stage?, recoverable, jobId }`; без `result` — `GIT_ERROR`;
+  иначе возвращает `{ session, merge: { ...job.result, jobId: job.jobId } }`.
 - Восстановление/старт: `SessionsService.onModuleInit` проходит проекты и вызывает
   `recoverProjectMerges` → `recoverProjectJobs(..., { waitAlive: true })` →
   `applyRecoveredMergeJobs` (фиксирует `mergedAt`/cleanup для `result.merged`, включая
   терминальные job'ы, завершившиеся до падения API). Та же логика срабатывает в
   `reconcileWorktrees` до `WorktreesService.inspect` и в `mergeWorktree` перед запуском
   нового job'а. `recoverInterruptedJob`: если `newCommit` уже на ветке — доделывает
-  `reset --hard`/stash pop/result; если ветка на `expectedHead` — убирает следы
-  fallback/stash и помечает job `failed` с `INTERRUPTED` (`recoverable: true`);
-  отсутствие `stashRef` восстанавливается поиском stash по сообщению.
+  `reset --hard`/stash pop/result (для снимков — материализует сохранённый `workingTree`),
+  если ветка на `expectedHead` — убирает следы fallback/stash и помечает job `failed` с
+  `INTERRUPTED` (`recoverable: true`); отсутствие `stashRef` восстанавливается поиском stash
+  по сообщению.
 - `SessionsService.mergeStatus` (для `GET /sessions/:id/worktree/merge-status`) без
   ожидания живого worker'а подчищает/восстанавливает мёртвые job'ы и возвращает
   `WorktreeMergeStatus` по последнему job'у сессии (или `status: 'idle'`, `jobId: null`).
@@ -1118,25 +1194,33 @@ worktree без задачи: `type: chore`, `scope` = slug имени прое�
   сообщения или сохранённого `session.origin.tasks`, пока worktree ещё не создан.
 - UI настроек для `git.worktreeCommitMessageTemplate` нет — шаблон правится в
   `.dev-brain/settings.json` (эффективное значение читает сервер при мерже).
-- В worktree синхронизируются только `.task-manager/*.md`; остальные
-  незакоммиченные изменения основной папки в worktree не переносятся (worktree создан от
-  `baseBranch`).
+- В worktree через снимок рабочей копии `S` (`baseSnapshot`) переносятся все
+  незакоммиченные/неотслеживаемые (не ignored) файлы основной папки на момент создания —
+  для ручного и пред-созданного worktree одинаково; ignored-файлы (`.env`, `node_modules`,
+  …) в снимок не попадают. Отдельная синхронизация `.task-manager/*.md`
+  (`syncTaskFiles`/`syncTaskFilesIntoWorktree`) остаётся только для старых записей без
+  `baseSnapshot`.
 - Удаление сессии с активным прогоном выполняется только после остановки и завершения
   воркера; если прогон не удалось остановить/дождаться или идёт мерж/разрешение конфликта,
   удаление отклоняется `409`, а сессия, worktree и ветка остаются нетронутыми. После
   успешного удаления каталог worktree и ветка очищаются best-effort — ошибки git не
   отменяют удаление записи чата (повторно очистить можно вручную).
-- Merge не делает `push`, не разрешает конфликты и использует только squash-стратегию
-  (rebase/merge-коммиты не поддерживаются): при конфликте `merge-tree` (или fallback
-  squash) основная папка не меняется/откатывается к `expectedHead`, правки пользователя
-  возвращаются из stash, ветка и worktree сохраняются; пользователь разрешает конфликт
-  вручную (в worktree) и повторяет squash. Состояние конфликта не хранится в БД —
-  возвращается структурированной ошибкой `CONFLICT` (`400`).
-- Автоматическое разрешение пересечения правок пользователя с изменениями ветки не
-  выполняется: если незакоммиченные (staged/unstaged/untracked) изменения основной папки
-  затрагивают те же пути, что и ветка, мерж отклоняется `400` до каких-либо изменений;
-  пользователь сам коммитит/убирает/переименовывает пересекающиеся правки и повторяет
-  мерж. Ignored-файлы не сохраняются в stash и не участвуют в проверке пересечений.
+- Merge не делает `push` и использует только squash-стратегию (rebase/merge-коммиты не
+  поддерживаются). Конфликты реализованы: при `CONFLICT` создаётся сохраняемое состояние
+  разрешения (`conflictId`, файл `<DATA_DIR>/merge-conflicts/<projectKey>/<conflictId>.json`),
+  основная папка и ветка/worktree не меняются, а разрешение идёт через экран
+  `WorktreeConflictResolver` / `POST .../worktree/conflict/complete` (подробно — «Разрешение
+  merge-конфликтов»). Отмена разрешения (`DELETE .../conflict`) удаляет состояние и
+  черновики, ветку/worktree не трогает. Работа без UI (например, из CLI) конфликт
+  автоматически не разрешает — требуется разрешение в резолвере.
+- Для старых записей без `baseSnapshot` (и только для них) незакоммиченные
+  (staged/unstaged/untracked) изменения основной папки, пересекающиеся с путями ветки,
+  по-прежнему отклоняются `400 BOARD_DIRTY_CONFLICT` до каких-либо изменений; пользователь
+  сам коммитит/убирает/переименовывает пересекающиеся правки и повторяет мерж. Для
+  worktree со снимком пересечение с правками пользователя проверяется 3-way
+  (`merge-tree` с снимком рабочей копии `W`) и при конфликте даёт сохраняемое состояние
+  `CONFLICT` с разрешением через конфликт-резолвер. Ignored-файлы не сохраняются в stash и
+  не участвуют в проверках пересечений.
 - Журналы/логи мержа хранятся без ротации: `<DATA_DIR>/merge-jobs/<projectKey>/` и
   `.dev-brain/logs/worktree-merge.log` копят файлы/строки по всем попыткам (очистка
   старых записей не автоматизирована). Если API упал, а worker ещё жив, на
@@ -1155,19 +1239,23 @@ worktree без задачи: `type: chore`, `scope` = slug имени прое�
   правилам `.gitignore` проекта); пустые/неотслеживаемые служебные файлы в worktree не
   исключаются специально.
 - В основной папке в момент squash-мержа допускаются незакоммиченные изменения (staged,
-  unstaged, неотслеживаемые, кроме ignored): сервер сохраняет их в stash, выполняет squash
-  и возвращает поверх нового HEAD без потери раздельного состояния индекса; в squash-коммит
-  они не попадают. Требуется, чтобы основная папка была на той же ветке `baseBranch`, от
-  которой создавался worktree. Если правки пользователя затрагивают те же пути, что и
-  ветка, сервер возвращает `400` до изменений в основной папке; при неожиданном конфликте
-  `stash pop` stash сохраняется, а ошибка содержит инструкцию по ручному возврату.
+  unstaged, неотслеживаемые, кроме ignored). Для снимков `baseSnapshot` stash не
+  используется: снимок `W` рабочей копии от `H` сливается 3-way с коммитом `C`, дерево `W'`
+  материализуется в рабочую копию поверх нового коммита (реальный индекс остаётся на `C`,
+  правки пользователя — незакоммиченными); конфликт ветки с `W` даёт `CONFLICT` до
+  `update-ref`. В squash-коммит правки пользователя не попадают. Для старых записей без
+  снимка правки сохраняются через `git stash push --include-untracked` и возвращаются
+  `git stash pop --index` поверх нового HEAD без потери раздельного состояния индекса;
+  при неожиданном конфликте `stash pop` stash сохраняется, а ошибка содержит инструкцию по
+  ручному возврату. Требуется, чтобы основная папка была на той же ветке `baseBranch`, от
+  которой создавался worktree.
 - До отправки первого сообщения пред-созданный worktree (ручной или по задаче) можно
   отменить тумблером «Ветка» или удалением worktree-чипа из черновика; после отправки
   созданная ветка/каталог живут до squash-мержа (отменить/переключить ветку из UI нельзя),
   удалять/переключать ветки, выбирать базовую ветку или имя ветки UI не умеет; Git-панель
   по-прежнему не управляет ветками (см. 7-1). Включение вручную в сессии с уже открытыми
-  сообщениями не переносит незакоммиченные изменения из основной папки — дальнейшие прогоны
-  просто идут в новом чистом worktree от текущей ветки.
+  сообщениями тоже создаёт снимок текущей рабочей копии (включая незакоммиченные/
+  неотслеживаемые файлы) — дальнейшие прогоны идут в новом worktree от текущей ветки.
 - При недоступном Git или отсутствии коммитов/ветки/DATA_DIR создание worktree
   завершается ошибкой, сессия остаётся в основном проекте без отдельной ветки.
 - Если OpenCode-сессию не удалось перенести в каталог worktree (ошибка `/api/session/:id/move`
@@ -1186,7 +1274,8 @@ worktree без задачи: `type: chore`, `scope` = slug имени прое�
 - Создание/вмерживание worktree: `server/src/worktrees/worktrees.service.ts`
   (`createForSession`, `syncTaskFiles`, `inspect`, `merge`, `cleanup`),
   `server/src/worktrees/worktree-merge.engine.ts` (`executeMergeJob`,
-  `recoverInterruptedJob`, `appendWorktreeMergeLog`),
+  `executeConflictCompletion`, `recoverInterruptedJob`, `appendWorktreeMergeLog`),
+  `server/src/worktrees/worktree-conflict.ts`, `worktree-preview.ts`, `worktree-diff.ts`,
   `server/src/worktrees/worktree-merge-jobs.service.ts`, `server/src/worktrees/merge-worker.ts`,
   `server/src/worktrees/worktree-merge.exception.ts`,
   `server/src/worktrees/worktree.types.ts`, `server/src/worktrees/worktree-names.ts`,

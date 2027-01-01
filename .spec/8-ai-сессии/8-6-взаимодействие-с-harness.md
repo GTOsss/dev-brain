@@ -133,7 +133,8 @@
 - Если сообщение сессии (первое или сохранённое `session.origin.tasks`) ссылается на
   задачу с флагом `worktree: true` в статусе `ready` («Готово к работе»), harness запускается
   в отдельной git-ветке/worktree этой сессии (`job.projectPath` = каталог проекта внутри
-  worktree, `.task-manager` синхронизируется из основной папки), а в списке сессий показывается
+  worktree; рабочая копия основной папки переносится снимком `S`, для старых записей без
+  снимка — синхронизация `.task-manager/*.md`, см. 8-7), а в списке сессий показывается
   статус ветки до её вмерживания. Задачи не в статусе `ready` harness не выполняет: `draft`
   (черновик) и `done` (уже выполнено) добавляют в чат сообщение-предупреждение
   `buildTaskPreparationMessage` с первой строкой «Задача не готова к выполнению, будет
@@ -275,7 +276,7 @@
 | `DELETE /sessions/:id/worktree` | Отменить пред-созданный worktree до отправки (`{ disableAuto? }`, флаг отказа `worktreeDisabled`; подробно 8-7) |
 | `POST /sessions/:id/worktree/merge` | Вмержить сессионную ветку worktree в основную через detached worker; ответ `{ session, merge }` с `merge.jobId`; ошибки структурированные `{ code, message, details?, stage?, recoverable, jobId? }` (см. 8-7) |
 | `GET /sessions/:id/worktree/merge-status` | Статус текущего/последнего merge-job'а сессии (см. 8-7) |
-| `POST /worktrees/merge` | Тот же мерж для CLI harness-агента (`dev-brain worktree merge`): выбор сессии по `sessionId`/`branch`/`cwd` (см. 8-7) |
+| `POST /worktrees/merge` | Тот же мерж для CLI harness-агента (`dev-brain worktree merge`/`merge`): выбор сессии по `sessionId`/`branch`/`cwd`; селектор, вывод CLI и ошибки — в 8-7 |
 
 ### Socket.IO (`auth.token` — JWT; комната `session:<uuid>`)
 
@@ -454,9 +455,10 @@ reasoning → actions → content.
   используется как есть. Ветка
   вмерживается через `POST /sessions/:id/worktree/merge`: git-мерж выполняет detached
   `merge-worker.ts` с атомарным `merge-tree`/`commit-tree`/`update-ref`, журналом job'а и
-  восстановлением после перезапуска API; `POST /worktrees/merge` для CLI возвращает тот же
-  ответ с `merge.jobId`, а CLI печатает `code`/`jobId` из структурированной ошибки;
-  детали контрактов, алгоритма, кодов ошибок и UI — в
+  восстановлением после перезапуска API; `POST /worktrees/merge` — та же операция для CLI
+  harness-агента (`dev-brain worktree merge`) по селектору `sessionId`/`branch`/`cwd`.
+  Формат вывода CLI (человекочитаемый stdout без `merge.jobId`, stderr с `code`/`jobId`/
+  `conflictId`, коды выхода), селекторы и контракты — в
   `.spec/8-ai-сессии/8-7-многозадачность-worktree.md`.
 
 ### Контекстное окно
