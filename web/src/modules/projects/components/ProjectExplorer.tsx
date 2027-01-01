@@ -24,6 +24,7 @@ import {
   RefreshCw,
   Search,
   Trash2,
+  Undo2,
   X,
 } from 'lucide-react';
 import type { Project, ProjectEntry } from '@/shared/types';
@@ -31,7 +32,10 @@ import {
   getListPageStep,
   getPageTargetIndex,
 } from '@/shared/ui/listKeyboard';
-import { isStageToIndexShortcut } from '@/shared/ui/shortcuts';
+import {
+  GIT_ROLLBACK_SHORTCUT,
+  isStageToIndexShortcut,
+} from '@/shared/ui/shortcuts';
 import { useProjectsStore } from '@/modules/projects/store';
 import {
   ROOT_PATH,
@@ -50,6 +54,8 @@ import { FolderPickerDialog } from '@/modules/projects/components/FolderPickerDi
 import { useEditorStore } from '@/modules/editor/store';
 import { documentService } from '@/modules/editor/documents/documentService';
 import { useGitCommitStore } from '@/modules/git/store';
+import { useGitRollbackStore } from '@/modules/git/rollbackStore';
+import { collectRollbackPaths } from '@/modules/git/rollbackTargets';
 
 interface EntryTreeRow {
   kind: 'entry';
@@ -448,6 +454,13 @@ export function ProjectExplorer() {
 
   const gitLookup = useMemo(() => buildGitTreeLookup(gitEntries), [gitEntries]);
   const deletedTree = useMemo(() => buildDeletedVirtualTree(gitEntries), [gitEntries]);
+  const contextMenuRollbackPaths = useMemo(() => {
+    if (!contextMenu) return [];
+    return collectRollbackPaths(gitEntries, {
+      path: contextMenu.entry.path,
+      kind: contextMenu.entry.type === 'file' ? 'file' : 'directory',
+    });
+  }, [contextMenu, gitEntries]);
 
   const treeRows = useMemo(
     () =>
@@ -860,6 +873,7 @@ export function ProjectExplorer() {
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
       if (!isStageToIndexShortcut(event)) return;
+      if (document.querySelector('[aria-modal="true"], [role="dialog"]')) return;
       if (
         createDialog ||
         renameDialog ||
@@ -1873,6 +1887,32 @@ export function ProjectExplorer() {
               {expanded[contextMenu.entry.path] ? 'Свернуть' : 'Развернуть'}
             </button>
           )}
+
+          <div className="my-1 h-px bg-slate-700/70" />
+
+          <button
+            type="button"
+            role="menuitem"
+            disabled={contextMenuRollbackPaths.length === 0}
+            title={
+              contextMenuRollbackPaths.length === 0
+                ? 'Нет локальных изменений для отката'
+                : `Откатить локальные изменения выбранного файла/папки (${GIT_ROLLBACK_SHORTCUT})`
+            }
+            className={`${menuItemClass} disabled:cursor-default disabled:opacity-40 disabled:hover:bg-transparent disabled:hover:text-slate-300`}
+            onClick={() => {
+              if (!activeProject || contextMenuRollbackPaths.length === 0) return;
+              setContextMenu(null);
+              useGitRollbackStore.getState().requestRollback({
+                projectId: activeProject.id,
+                paths: contextMenuRollbackPaths,
+                source: 'explorer-tree',
+              });
+            }}
+          >
+            <Undo2 size={13} />
+            Откатить изменения… ({GIT_ROLLBACK_SHORTCUT})
+          </button>
 
           <div className="my-1 h-px bg-slate-700/70" />
 

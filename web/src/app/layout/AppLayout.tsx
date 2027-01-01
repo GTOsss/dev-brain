@@ -24,8 +24,11 @@ import { requestSessionContentFocus } from '@/modules/sessions/sessionFocus';
 import {
   CommitChangesPanel,
   GitHistoryPanel,
+  GitRollbackConfirmDialog,
+  resolveRollbackTarget,
   useGitCommitStore,
   useGitHistoryStore,
+  useGitRollbackStore,
 } from '@/modules/git';
 import { SpecViewSwitcher, TasksPanel, useTasksStore } from '@/modules/tasks';
 import { useSpecStore } from '@/modules/spec';
@@ -58,6 +61,7 @@ import {
   getTaskStatusFilterShortcut,
   isCloseEditorTabShortcut,
   isCopyRelativePathShortcut,
+  isGitRollbackShortcut,
   isTasksCreateMenuShortcut,
   isTasksSortShortcut,
   TASKS_CREATE_MENU_OPEN_EVENT,
@@ -379,6 +383,29 @@ export function AppLayout() {
       // На время блокирующего оверлея применения/отката релиза глобальные
       // хоткеи недоступны.
       if (isRuntimeApplyInProgress(useRuntimeStore.getState())) return;
+      // Открыто модальное подтверждение отката: глобальные хоткеи не должны
+      // работать под ним, клавиатуру обрабатывает сам диалог.
+      if (useGitRollbackStore.getState().request) return;
+
+      // Ctrl/Cmd+Alt+Z (как Rollback в WebStorm): откат локальных изменений
+      // выбранного файла/папки или активного файла в текущем разделе.
+      if (isGitRollbackShortcut(event)) {
+        const blocked =
+          f1PendingRef.current ||
+          Boolean(
+            document.querySelector(
+              '[aria-modal="true"], [role="dialog"], [role="menu"], [data-tasks-context-menu="true"], [data-session-context-menu="true"], [data-help-menu="true"], [data-f1-menu="true"], [data-tasks-sort-list="true"], [data-tasks-create-menu="true"]',
+            ),
+          );
+        if (blocked) return;
+        const target = resolveRollbackTarget();
+        if (!target) return;
+        event.preventDefault();
+        event.stopPropagation();
+        if (event.repeat) return;
+        useGitRollbackStore.getState().requestRollback(target);
+        return;
+      }
 
       const isMod = event.ctrlKey || event.metaKey;
 
@@ -874,6 +901,7 @@ export function AppLayout() {
       <RuntimeApplyOverlay />
       <RuntimeErrorNotice />
       <RunNotificationToastHost />
+      <GitRollbackConfirmDialog />
       <nav className="flex w-12 shrink-0 flex-col items-center gap-1 border-r border-black/40 bg-[#2b2d30] py-2">
         <button
           type="button"

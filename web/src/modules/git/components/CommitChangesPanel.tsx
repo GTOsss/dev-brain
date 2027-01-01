@@ -648,6 +648,7 @@ export function CommitChangesPanel() {
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
       if (!isStageToIndexShortcut(event)) return;
+      if (document.querySelector('[aria-modal="true"], [role="dialog"]')) return;
       if (!status?.isGitRepository) return;
       event.preventDefault();
       event.stopPropagation();
@@ -1414,6 +1415,7 @@ export function CommitChangesPanel() {
               <span>Enter / двойной клик — открыть файл</span>
               <span>Набор текста — поиск, Tab — к сообщению коммита</span>
               <span>Ctrl+A — все, Ctrl+Alt+A — в индекс</span>
+              <span>Ctrl+Alt+Z — откатить отмеченные файлы</span>
               <span>Ctrl+Alt+P — список / дерево</span>
             </div>
           )}

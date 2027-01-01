@@ -361,6 +361,17 @@ export function TasksPanel() {
   }, [treeMode, cursorKey, rows, setSpecPathHint]);
 
   const currentRow = cursorKey ? rows.find((row) => row.key === cursorKey) ?? null : null;
+  const cursorRollbackAttrs: Record<string, string> = {};
+  if (currentRow?.kind === 'task') {
+    cursorRollbackAttrs['data-tasks-cursor-path'] = currentRow.task.path;
+    cursorRollbackAttrs['data-tasks-cursor-kind'] = 'file';
+  } else if (currentRow?.kind === 'file') {
+    cursorRollbackAttrs['data-tasks-cursor-path'] = `.spec/${currentRow.file.relativePath}`;
+    cursorRollbackAttrs['data-tasks-cursor-kind'] = 'file';
+  } else if (currentRow?.kind === 'section') {
+    cursorRollbackAttrs['data-tasks-cursor-path'] = `.spec/${currentRow.section.name}`;
+    cursorRollbackAttrs['data-tasks-cursor-kind'] = 'directory';
+  }
 
   const collapseAllTree = () => {
     setCollapsed(
@@ -1021,7 +1032,7 @@ export function TasksPanel() {
           setSpecPathHint(null);
         }}
         onKeyDown={handleListKeyDown}
-        listDataProps={{ 'data-tasks-list': 'true' }}
+        listDataProps={{ 'data-tasks-list': 'true', ...cursorRollbackAttrs }}
         ariaLabel="Список задач"
         loading={
           sidebarView === 'spec'
@@ -1075,7 +1086,7 @@ export function TasksPanel() {
       )}
 
       <div
-        title="Alt+Insert — меню создания (директория/спека/задача), Space — статус, Enter — открыть в редакторе, ←/→ — свернуть/развернуть, Esc — вернуться в редактор, Delete — удалить, F5 — обновить, Ctrl± — раскрыть/свернуть всё, Alt+D/E/P/N — переключить статусы фильтра, Alt+T — сортировка (режим «Задачи»)"
+        title="Alt+Insert — меню создания (директория/спека/задача), Space — статус, Enter — открыть в редакторе, ←/→ — свернуть/развернуть, Esc — вернуться в редактор, Delete — удалить, F5 — обновить, Ctrl± — раскрыть/свернуть всё, Ctrl+Alt+Z — откатить изменения выбранного узла/файла, Alt+D/E/P/N — переключить статусы фильтра, Alt+T — сортировка (режим «Задачи»)"
         className="shrink-0 truncate border-t border-black/20 px-2.5 py-1 text-[10px] text-slate-500"
       >
         Alt+Insert — создать… · Enter — открыть · ←/→ — свернуть · Esc — в редактор

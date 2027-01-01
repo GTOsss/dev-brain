@@ -966,6 +966,108 @@ class DocumentService {
     }
   }
 
+  /* ------------------------- синхронизация после rollback ------------------------- */
+
+  private isRollbackPathAffected(relativePath: string, paths: string[]): boolean {
+    return paths.some(
+      (target) =>
+        Boolean(target) &&
+        (relativePath === target || relativePath.startsWith(`${target}/`)),
+    );
+  }
+
+  /**
+   * Перед откатом: отменяет таймеры автосохранения и дожидается уже идущих
+   * сохранений затронутых файлов, чтобы запись из редактора не перезаписала
+   * результат отката. Черновики не удаляются — при ошибке правки не теряются.
+   */
+  async prepareForRollback(projectId: string, paths: string[]): Promise<void> {
+    for (const meta of editorModelService.listMetas()) {
+      if (meta.projectId !== projectId) continue;
+      if (!this.isRollbackPathAffected(meta.relativePath, paths)) continue;
+      const uri = meta.uri;
+      this.clearAutoSaveTimers(uri);
+      this.clearDraftTimer(uri);
+      await this.waitForPendingSave(uri);
+      if (editorModelService.getMeta(uri) && editorModelService.isDirty(uri)) {
+        this.persistDraftSync(uri);
+      }
+    }
+  }
+
+  /** Если откат не удался — возобновляет автосохранение и черновики затронутых буферов. */
+  restoreAutoSaveAfterFailedRollback(projectId: string, paths: string[]): void {
+    for (const meta of editorModelService.listMetas()) {
+      if (meta.projectId !== projectId) continue;
+      if (!this.isRollbackPathAffected(meta.relativePath, paths)) continue;
+      if (!editorModelService.isDirty(meta.uri)) continue;
+      writeFileDraft(
+        meta.projectId,
+        meta.relativePath,
+        editorModelService.getModel(meta.uri)?.getValue() ?? '',
+        meta.mtimeMs,
+      );
+      if (!useEditorStore.getState().conflicts[meta.uri]) {
+        this.scheduleAutoSave(meta.uri);
+      }
+    }
+  }
+
+  /**
+   * После успешного отката: перечитывает открытые модели из рабочей копии
+   * (сохраняя позицию/undo), а для удалённых с диска новых файлов закрывает
+   * вкладки и освобождает модели. Никогда не бросает наружу.
+   */
+  async syncAfterRollback(
+    projectId: string,
+    paths: string[],
+    rolledBackPaths: string[] = [],
+  ): Promise<void> {
+    const targetPaths = [...paths, ...rolledBackPaths];
+    let closedAnyTab = false;
+    for (const meta of editorModelService.listMetas()) {
+      if (meta.projectId !== projectId) continue;
+      if (!this.isRollbackPathAffected(meta.relativePath, targetPaths)) continue;
+      const uri = meta.uri;
+      const model = editorModelService.getModel(uri);
+      if (!model) continue;
+      const tab =
+        useEditorStore.getState().tabs.find((item) => item.uri === uri) ?? null;
+      this.clearAutoSaveTimers(uri);
+      this.clearDraftTimer(uri);
+      this.lastDraftWriteAt.delete(uri);
+      removeFileDraft(projectId, meta.relativePath);
+      try {
+        const data = await this.fetchFile(projectId, meta.relativePath);
+        if (data.binary || meta.binary || meta.truncated) {
+          editorModelService.updateMeta(uri, { mtimeMs: data.mtimeMs, size: data.size });
+          editorModelService.markSaved(uri, data.mtimeMs, data.size);
+        } else {
+          this.applyReload(uri, meta.relativePath, data, true);
+        }
+        useEditorStore.getState().clearConflict(uri);
+        useEditorStore.getState().setError(uri, null);
+      } catch {
+        // Новый/неотслеживаемый файл удалён с диска при откате.
+        if (tab) {
+          useEditorStore.getState().closeTab(uri);
+          closedAnyTab = true;
+        }
+        editorModelService.disposeModel(uri);
+        editorViewStates.delete(uri);
+        useProblemsStore.getState().clearUri(uri);
+        useEditorStore.getState().clearConflict(uri);
+        useEditorStore.getState().setError(uri, null);
+      }
+    }
+    if (!closedAnyTab) return;
+    if (useEditorStore.getState().currentProjectId !== projectId) return;
+    const editor = useEditorStore.getState();
+    const activeTab = editor.tabs.find((tab) => tab.uri === editor.activeUri);
+    if (activeTab) useFileTreeStore.getState().openFile(activeTab.relativePath);
+    else useFileTreeStore.getState().closeFile();
+  }
+
   /** Сбрасывает модели и вкладки при смене проекта (перед началом нового проекта). */
   resetForProject(projectId: string | null) {
     const state = useEditorStore.getState();

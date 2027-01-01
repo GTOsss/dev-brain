@@ -32,6 +32,22 @@ export function isCopyRelativePathShortcut(event: KeyboardEvent): boolean {
   return key === 'c' || key === 'с';
 }
 
+export const GIT_ROLLBACK_SHORTCUT = 'Ctrl+Alt+Z';
+
+/**
+ * Ctrl/Cmd+Alt+Z (как в WebStorm) — откатить локальные изменения выбранных
+ * файлов/папки или активного файла. Основной критерий — физический code
+ * (`KeyZ`), чтобы сочетание работало на русской раскладке; `AltGraph`
+ * (Ctrl+Alt на некоторых раскладках) не должен срабатывать как хоткей.
+ */
+export function isGitRollbackShortcut(event: KeyboardEvent): boolean {
+  if (event.getModifierState('AltGraph')) return false;
+  if (!(event.ctrlKey || event.metaKey) || !event.altKey || event.shiftKey) return false;
+  if (event.code === 'KeyZ') return true;
+  const key = event.key.toLowerCase();
+  return key === 'z' || key === 'я';
+}
+
 export const COMMIT_MESSAGE_GENERATE_SHORTCUT = 'Ctrl+Alt+G';
 
 /**

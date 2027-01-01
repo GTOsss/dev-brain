@@ -18,10 +18,11 @@ import { useGitCommitStore } from '@/modules/git/store';
 import { CommitDiffViewer } from '@/modules/git/components/CommitDiffViewer';
 import {
   COMMIT_MESSAGE_GENERATE_SHORTCUT,
+  GIT_ROLLBACK_SHORTCUT,
   isGenerateCommitMessageShortcut,
 } from '@/shared/ui/shortcuts';
+import { useGitRollbackStore } from '@/modules/git/rollbackStore';
 
-const ROLLBACK_PREVIEW_LIMIT = 8;
 const EMPTY_ENTRIES: ProjectGitChangeEntry[] = [];
 
 export function CommitMainView() {
@@ -45,7 +46,6 @@ export function CommitMainView() {
     setAmend,
     generateMessage,
     commit,
-    rollback,
     initRepository,
     clearNotice,
     clearActionError,
@@ -53,8 +53,8 @@ export function CommitMainView() {
 
   const activeProjectId = useProjectsStore((s) => s.activeProjectId);
   const closeCommitPanel = useWorkspaceStore((s) => s.closeCommitPanel);
+  const requestRollback = useGitRollbackStore((s) => s.requestRollback);
 
-  const [confirmRollback, setConfirmRollback] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [commitMenuOpen, setCommitMenuOpen] = useState(false);
 
@@ -138,7 +138,8 @@ export function CommitMainView() {
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
       if (isGenerateCommitMessageShortcut(event)) {
-        if (confirmRollback || historyOpen || commitMenuOpen) return;
+        if (useGitRollbackStore.getState().request) return;
+        if (historyOpen || commitMenuOpen) return;
         event.preventDefault();
         if (event.repeat) return;
         const current = useGitCommitStore.getState();
@@ -155,11 +156,7 @@ export function CommitMainView() {
       }
 
       if (event.key === 'Escape') {
-        if (confirmRollback) {
-          event.preventDefault();
-          setConfirmRollback(false);
-          return;
-        }
+        if (useGitRollbackStore.getState().request) return;
         if (historyOpen) {
           event.preventDefault();
           setHistoryOpen(false);
@@ -186,7 +183,8 @@ export function CommitMainView() {
         return;
       }
 
-      if (event.key === 'F5' && !confirmRollback) {
+      if (event.key === 'F5') {
+        if (useGitRollbackStore.getState().request) return;
         event.preventDefault();
         const current = useGitCommitStore.getState();
         if (!current.committing && !current.rollingBack && !current.generatingMessage) {
@@ -201,8 +199,8 @@ export function CommitMainView() {
         !event.altKey &&
         !event.shiftKey
       ) {
+        if (useGitRollbackStore.getState().request) return;
         event.preventDefault();
-        if (confirmRollback) return;
         const current = useGitCommitStore.getState();
         if (current.committing || current.rollingBack || current.generatingMessage) return;
         void current.commit({ push: false });
@@ -211,12 +209,7 @@ export function CommitMainView() {
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [confirmRollback, historyOpen, commitMenuOpen, closeCommitPanel]);
-
-  const rollbackPreview = useMemo(
-    () => selectedPaths.slice(0, ROLLBACK_PREVIEW_LIMIT),
-    [selectedPaths],
-  );
+  }, [historyOpen, commitMenuOpen, closeCommitPanel]);
 
   if (statusLoading && !status) {
     return (
@@ -439,18 +432,23 @@ export function CommitMainView() {
             </label>
 
             <span className="hidden text-[11px] text-slate-500 lg:inline">
-              Ctrl+Enter — закоммитить, Esc — к списку файлов
+              Ctrl+Enter — закоммитить, Esc — к списку файлов, {GIT_ROLLBACK_SHORTCUT} — откатить
             </span>
 
             <div className="ml-auto flex items-center gap-2">
               <button
                 type="button"
+                data-commit-rollback-button="true"
                 disabled={!canRollback}
-                title="Откатить выбранные изменения (Rollback)"
+                title={`Откатить выбранные изменения (${GIT_ROLLBACK_SHORTCUT})`}
                 onClick={() => {
-                  if (!canRollback) return;
+                  if (!canRollback || !projectId) return;
                   setCommitMenuOpen(false);
-                  setConfirmRollback(true);
+                  requestRollback({
+                    projectId,
+                    paths: selectedPaths,
+                    source: 'commit',
+                  });
                 }}
                 className="inline-flex h-8 items-center gap-1.5 rounded-md border border-slate-700 bg-[#1e1f22] px-3 text-xs font-medium text-slate-300 transition hover:border-red-500/50 hover:bg-red-950/30 hover:text-red-200 disabled:cursor-default disabled:opacity-40 disabled:hover:border-slate-700 disabled:hover:bg-[#1e1f22] disabled:hover:text-slate-300"
               >
@@ -525,62 +523,6 @@ export function CommitMainView() {
         </div>
       </div>
 
-      {confirmRollback && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
-          onClick={(event) => {
-            if (event.target === event.currentTarget) setConfirmRollback(false);
-          }}
-        >
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-label="Откат изменений"
-            className="w-full max-w-md rounded-xl border border-slate-700 bg-[#2b2d30] p-4 shadow-2xl"
-          >
-            <div className="flex items-center gap-2 text-sm font-semibold text-slate-100">
-              <AlertCircle size={16} className="shrink-0 text-red-400" />
-              Откатить выбранные изменения?
-            </div>
-            <p className="mt-2 text-xs leading-relaxed text-slate-400">
-              Локальные изменения в выбранных файлах будут потеряны без возможности
-              восстановления. Новые (неотслеживаемые) файлы будут удалены с диска.
-            </p>
-            <ul className="mt-3 max-h-40 overflow-y-auto rounded-md border border-slate-700/70 bg-[#1e1f22] p-1.5 font-mono text-[11px] text-slate-300">
-              {rollbackPreview.map((path) => (
-                <li key={path} className="truncate px-1 py-0.5" title={path}>
-                  {path}
-                </li>
-              ))}
-              {selectedPaths.length > rollbackPreview.length && (
-                <li className="px-1 py-0.5 text-slate-500">
-                  …и ещё {selectedPaths.length - rollbackPreview.length}
-                </li>
-              )}
-            </ul>
-            <div className="mt-4 flex justify-end gap-2">
-              <button
-                type="button"
-                autoFocus
-                onClick={() => setConfirmRollback(false)}
-                className="rounded-md border border-slate-700 px-3 py-1.5 text-xs text-slate-300 transition hover:bg-white/5"
-              >
-                Отмена
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setConfirmRollback(false);
-                  void rollback();
-                }}
-                className="rounded-md bg-red-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-red-500"
-              >
-                Откатить ({selectedPaths.length})
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
     </>
   );
 }

@@ -24,6 +24,9 @@ hover-превью и навигация по изменениям. Работа
   `.spec/4-рабочая-область/4-рабочая-область.md`); `↑/↓` работают всегда.
 - В статус-баре `EditorArea` и в шапке `SpecMainView` — строка «Git: N изм.» или
   «нет изменений».
+- `Ctrl/Cmd+Alt+Z` при фокусе в редакторе откатывает локальные изменения активного файла
+  (общая модалка подтверждения и механизм — `.spec/7-git/7-1-режим-коммита.md`); подсказка
+  про хоткей есть в `title` индикатора Git.
 - В дереве спецификации и задач (`SpecTaskTree`) изменённые файлы дополнительно подсвечиваются
   Git-статусами, как в дереве проекта (`Alt+1`).
 - Если файл не в Git-репозитории/нет в `HEAD` — изменений нет (новый файл показывается как
@@ -43,9 +46,10 @@ hover-превью и навигация по изменениям. Работа
 | `web/src/modules/spec/components/SpecSourceEditor.tsx` | Исходник файла спецификации: `glyphMargin`/`overviewRulerLanes`, навигация по `dev-brain:git-change` через `navigateGitChange` из `useGitDecorations` (декорации уже навешены на модель) |
 | `web/src/modules/editor/components/MonacoDiffViewer.tsx` | Read-only Monaco diff для `CommitDiffViewer` |
 | `web/src/styles.css` | CSS-стили gutter-маркеров (`git-diff-added/modified/deleted-gutter`) |
-| `web/src/app/layout/AppLayout.tsx` | Глобальный хоткей `Ctrl+Shift+Alt+стрелки`: `↑/↓` и `←/→` в редакторе → событие `dev-brain:git-change`, `←/→` вне редактора → ширина панелей |
+| `web/src/app/layout/AppLayout.tsx` | Глобальный хоткей `Ctrl+Shift+Alt+стрелки`: `↑/↓` и `←/→` в редакторе → событие `dev-brain:git-change`, `←/→` вне редактора → ширина панелей; `Ctrl+Alt+Z` в редакторе → откат активного файла (`resolveRollbackTarget`/`GitRollbackConfirmDialog`) |
 | `server/src/projects/project-git.service.ts` | `getHeadFileContent`: `git show HEAD:<path>`, бинарность/отсутствие в HEAD |
 | `server/src/projects/projects.controller.ts` | `GET /projects/:id/git-head-content?path=` |
+| `web/src/modules/editor/documents/documentService.ts` | `prepareForRollback`/`syncAfterRollback` — отмена автосохранения, перечитывание открытых моделей и закрытие вкладок удалённых файлов после отката |
 
 ## Как реализовано
 

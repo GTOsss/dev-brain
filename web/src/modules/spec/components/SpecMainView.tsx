@@ -353,7 +353,7 @@ export function SpecMainView() {
             className={`shrink-0 text-[10px] ${
               gitChanges.length > 0 ? 'text-[#6ca4e8]' : 'text-slate-500'
             }`}
-            title="Изменения Git в файле. В исходнике: Ctrl+Shift+Alt+↑/↓ — переход между изменениями, наведение на маркер — превью"
+            title="Изменения Git в файле. В исходнике: Ctrl+Shift+Alt+↑/↓ — переход между изменениями, Ctrl+Alt+Z — откатить изменения файла, наведение на маркер — превью"
           >
             Git: {gitChanges.length > 0 ? `${gitChanges.length} изм.` : 'нет изменений'}
           </span>

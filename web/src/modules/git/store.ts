@@ -96,7 +96,8 @@ interface GitCommitState {
   generateMessage: () => Promise<void>;
   refresh: () => Promise<void>;
   commit: (options?: CommitOptions) => Promise<boolean>;
-  rollback: () => Promise<boolean>;
+  setRollbackBusy: (projectId: string, busy: boolean) => void;
+  syncAfterRollback: (projectId: string, result: GitRollbackResult) => void;
   stageForProject: (projectId: string, paths: string[]) => Promise<StageOutcome>;
   initRepository: () => Promise<void>;
   clearNotice: () => void;
@@ -584,78 +585,46 @@ export const useGitCommitStore = create<GitCommitState>((set, get) => ({
     }
   },
 
-  rollback: async () => {
+  setRollbackBusy: (projectId, busy) => {
+    if (get().projectId !== projectId) return;
+    set({ rollingBack: busy });
+  },
+
+  syncAfterRollback: (projectId, result) => {
     const state = get();
-    const projectId = state.projectId;
-    if (
-      !projectId ||
-      state.committing ||
-      state.rollingBack ||
-      state.staging ||
-      state.generatingMessage ||
-      !state.status
-    ) {
-      return false;
+    if (state.projectId !== projectId) return;
+    if (!state.status) {
+      set({ rollingBack: false });
+      return;
     }
 
-    const selected = state.status.entries
-      .filter((entry) => state.checked[entry.path])
-      .map((entry) => entry.path);
-    if (selected.length === 0) {
-      set({ actionError: 'Выберите файлы для отката' });
-      return false;
-    }
-
-    set({ rollingBack: true, actionError: null, notice: null });
-    try {
-      const result = await api<GitRollbackResult>(
-        `/projects/${projectId}/git-rollback`,
-        {
-          method: 'POST',
-          body: JSON.stringify({ files: selected }),
-        },
-      );
-      if (get().projectId !== projectId) return false;
-
-      const nextStatus = result.status;
-      const checked: Record<string, boolean> = {};
-      for (const entry of nextStatus.entries) checked[entry.path] = true;
-      const activePath =
-        state.activePath &&
-        nextStatus.entries.some((entry) => entry.path === state.activePath)
-          ? state.activePath
-          : nextStatus.entries[0]?.path ?? null;
-
-      set({
-        status: nextStatus,
-        checked,
-        activePath,
-        rollingBack: false,
-        actionError: null,
-        diff: null,
-        diffError: null,
-        notice: {
-          type: 'success',
+    const nextStatus = result.status;
+    const checked = buildCheckedState(nextStatus, state.checked);
+    const activePath = resolveActivePath(nextStatus, state.activePath);
+    const notice = state.open
+      ? {
+          type: 'success' as const,
           text: `Изменения откачены: ${result.rolledBack.length} файл(ов)`,
-        },
-      });
+        }
+      : state.notice;
 
-      if (activePath) {
-        await get().loadDiff();
-      } else {
-        diffRequestSeq += 1;
-        set({ diff: null, diffLoading: false, diffError: null });
-      }
-      void useFileTreeStore.getState().refresh({ silent: true });
-      return true;
-    } catch (error) {
-      if (get().projectId !== projectId) return false;
-      set({
-        rollingBack: false,
-        actionError:
-          error instanceof Error ? error.message : 'Не удалось откатить изменения',
-      });
-      return false;
+    set({
+      status: nextStatus,
+      checked,
+      activePath,
+      rollingBack: false,
+      actionError: null,
+      diff: activePath && activePath === state.activePath ? state.diff : null,
+      diffError: null,
+      notice,
+    });
+
+    if (!state.open) return;
+    if (activePath) {
+      void get().loadDiff({ silent: true });
+    } else {
+      diffRequestSeq += 1;
+      set({ diff: null, diffLoading: false, diffError: null });
     }
   },
 
