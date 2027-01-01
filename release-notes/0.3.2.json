@@ -1,0 +1,62 @@
+{
+  "version": "0.3.2",
+  "date": "2027-01-01",
+  "tag": "v0.3.2",
+  "repositoryUrl": "https://github.com/GTOsss/dev-brain",
+  "previousVersion": "0.3.1",
+  "range": {
+    "from": "39637c05b9579eef1136e8dffa189600c225f847",
+    "to": "4649dc6b1e1f1c7beae0c6f684e928fb65a0a327"
+  },
+  "commits": [
+    {
+      "hash": "dea7be8f73921a1c7a53ad6eddfb957a010b927f",
+      "shortHash": "dea7be8",
+      "subject": "chore(release): подготовить релиз 0.3.1",
+      "body": "",
+      "author": "Timofey Goncharov",
+      "date": "2027-01-01T16:22:55+03:00",
+      "paths": [
+        "CHANGELOG.md",
+        "package.json",
+        "release-notes/0.3.1.json",
+        "release-notes/0.3.1.md"
+      ],
+      "type": "chore",
+      "scope": "release",
+      "breaking": false,
+      "technical": true
+    },
+    {
+      "hash": "59ab22ba31e6a196d6afa0cb45e6926ca559937f",
+      "shortHash": "59ab22b",
+      "subject": "fix(opencode): считать таймаут completeText от общего дедлайна",
+      "body": "Запрос к generate/text больше не обрывается по окну прогрева модели (readyDeadline), а ждёт до timeoutMs; TimeoutError/AbortError преобразуются в понятное сообщение об ошибке. Актуализирована спека 8-3.",
+      "author": "Timofey Goncharov",
+      "date": "2027-01-01T16:30:04+03:00",
+      "paths": [
+        "\".spec/8-ai-\\321\\201\\320\\265\\321\\201\\321\\201\\320\\270\\320\\270/8-3-\\320\\272\\320\\276\\320\\274\\320\\274\\320\\265\\320\\275\\321\\202\\320\\260\\321\\200\\320\\270\\320\\270-\\320\\272-\\320\\264\\320\\265\\320\\271\\321\\201\\321\\202\\320\\262\\320\\270\\321\\217\\320\\274.md\"",
+        "server/src/opencode/opencode.service.ts"
+      ],
+      "type": "fix",
+      "scope": "opencode",
+      "breaking": false,
+      "technical": false
+    },
+    {
+      "hash": "4649dc6b1e1f1c7beae0c6f684e928fb65a0a327",
+      "shortHash": "4649dc6",
+      "subject": "chore(task): уточнить задачу о снимке рабочей копии в worktree [t-20270101-124423]",
+      "body": "",
+      "author": "Timofey Goncharov",
+      "date": "2027-01-01T16:30:07+03:00",
+      "paths": [
+        ".task-manager/t-20270101-124423.md"
+      ],
+      "type": "chore",
+      "scope": "task",
+      "breaking": false,
+      "technical": true
+    }
+  ]
+}

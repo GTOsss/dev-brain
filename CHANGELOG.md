@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.2] - 2027-01-01
+
+- [`dea7be8`](https://github.com/GTOsss/dev-brain/commit/dea7be8f73921a1c7a53ad6eddfb957a010b927f) — chore(release): подготовить релиз 0.3.1
+- [`59ab22b`](https://github.com/GTOsss/dev-brain/commit/59ab22ba31e6a196d6afa0cb45e6926ca559937f) — fix(opencode): считать таймаут completeText от общего дедлайна
+  Запрос к generate/text больше не обрывается по окну прогрева модели (readyDeadline), а ждёт до timeoutMs; TimeoutError/AbortError преобразуются в понятное сообщение об ошибке. Актуализирована спека 8-3.
+- [`4649dc6`](https://github.com/GTOsss/dev-brain/commit/4649dc6b1e1f1c7beae0c6f684e928fb65a0a327) — chore(task): уточнить задачу о снимке рабочей копии в worktree [t-20270101-124423]
+
 ## [0.3.1] - 2027-01-01
 
 - [`a89bd38`](https://github.com/GTOsss/dev-brain/commit/a89bd385fcb9845faeebcf5043ad35d3cac9da73) — fix(worktree): доработать разрешение конфликтов и сохранение удалённого черновика

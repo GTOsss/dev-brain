@@ -1,6 +1,6 @@
 {
   "name": "dev-brain",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "private": true,
   "description": "Dev Brain — среда разработки с AI-сессиями на базе OpenCode harness (NestJS + React)",
   "workspaces": [
