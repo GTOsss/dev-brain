@@ -1,6 +1,7 @@
 import {
   useEffect,
   useMemo,
+  useRef,
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
   type MutableRefObject,
@@ -180,9 +181,26 @@ export function SpecTaskTree({
     return { counts, primaryKeys };
   }, [rows, cursorKey]);
 
+  // Показываем строку курсора в видимой области только при смене курсора (или
+  // когда строка нового курсора появилась в DOM после смены ключа), а не на
+  // каждое пересоздание массива `rows` фоновым обновлением задач: иначе
+  // позиция скролла, которую пользователь увёл колесом/скролбаром от строки
+  // курсора, сбрасывалась бы к нему при каждом polling.
+  const revealedCursorKeyRef = useRef<string | null>(null);
   useEffect(() => {
-    if (!cursorKey) return;
-    rowRefs.current.get(cursorKey)?.scrollIntoView({ block: 'nearest' });
+    if (!cursorKey) {
+      revealedCursorKeyRef.current = null;
+      return;
+    }
+    const node = rowRefs.current.get(cursorKey);
+    if (!node) {
+      // Строка курсора ещё не отрисована — прокрутим, когда `rows` пересоберутся.
+      revealedCursorKeyRef.current = null;
+      return;
+    }
+    if (revealedCursorKeyRef.current === cursorKey) return;
+    revealedCursorKeyRef.current = cursorKey;
+    node.scrollIntoView({ block: 'nearest' });
   }, [cursorKey, rows, rowRefs]);
 
   const registerRow = (key: string, node: HTMLDivElement | null) => {
