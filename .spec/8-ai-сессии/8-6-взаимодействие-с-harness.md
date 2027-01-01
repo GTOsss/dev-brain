@@ -69,7 +69,8 @@ UI панели и списка AI-сессий — в `.spec/8-ai-сессии/
   `[]`. Конфиг лежит в `<DATA_DIR>/opencode/_system`, временные TMP/cache/state — в `_temp`,
   а постоянное хранилище OpenCode (`opencode.db` с сессиями/сообщениями, auth) — в
   `<DATA_DIR>/opencode/_data` (старый `_temp/data` однократно мигрируется в `_data`). Для
-  моделей `opencode-go/*` выполняется одноразовый импорт глобальной авторизации.
+  моделей `opencode-go/*` выполняется синхронизация глобальной авторизации (см. «Авторизация
+  OpenCode (opencode-go)»).
 - Общие инструкции harness Dev Brain: `prepareEnvironment` пишет
   `<DATA_DIR>/opencode/_system/harness-instructions.md` (`harness-instructions.ts`) и
   подключает его через поле `instructions` сгенерированного `opencode.json`
@@ -596,8 +597,28 @@ reasoning → actions → content.
 - `normalizeForm` в `opencode.service.ts` нормализует поля; `buildFormAnswers` и
   `flushPendingFormAnswer` — в gateway.
 
+### Авторизация OpenCode (opencode-go)
+
+- Для моделей `opencode-go/*` и `opencode/*` перед запуском OpenCode (`run`, `completeText`,
+  `streamText`) вызывается `OpencodeService.ensureGlobalAuth` в
+  `server/src/opencode/opencode.service.ts`: CLI `opencode --standalone auth export opencode` в
+  глобальном окружении (`process.env`) выгружает credentials, затем `auth import` импортирует
+  их в изолированное окружение (`XDG_DATA_HOME = <DATA_DIR>/opencode/_data`), а
+  `auth switch opencode <activeId>` активирует тот же credential, что активен в глобальном
+  профиле (`findActiveCredentialId`). Успешная синхронизация кэшируется в `authSynced`
+  (Promise), ошибка сбрасывает кэш; `resetAuthSyncOnError` сбрасывает кэш при ошибках
+  OpenCode об истёкшей/отозванной авторизации или недоступной облачной модели.
+- В Dev Brain нет API/UI входа, статуса или выхода из аккаунта OpenCode: вход выполняется
+  извне (например, `opencode auth login` или другой клиент OpenCode), а Dev Brain только
+  подтягивает существующий глобальный credential. `GET /api/harness/presets` возвращает
+  список пресетов без статуса авторизации.
+
 ## Ограничения и не реализовано
 
+- Авторизация OpenCode ограничена импортом уже существующего глобального credential: в Dev
+  Brain нет входа через браузер, статуса авторизации и выхода; без глобального входа
+  облачные модели `opencode-go/*`/`opencode/*` недоступны (вход через браузер запланирован в
+  `t-20261230-132414`).
 - Stop прерывает прогон: продолжение с очереди/steer после interrupt не поддерживается
   (`resume=true` не используется); после остановки пользователь отправляет новый запрос вручную.
 - Контекстный API OpenCode помечен экспериментальным; при недоступности endpoint или
@@ -671,4 +692,9 @@ reasoning → actions → content.
   `buildFormAnswers`/`flushPendingFormAnswer` в `sessions.gateway.ts`.
 - Пресеты/модели: `server/src/harness/harness-presets.service.ts`
   (`<DATA_DIR>/harness-presets.json`), меню пресета в `WorkspacePage.tsx` (подробно — 8-8).
+- Авторизация OpenCode (`opencode-go`): `ensureGlobalAuth`, `findActiveCredentialId`,
+  `resetAuthSyncOnError`, `authSynced` и вызовы в `run`/`completeText`/`streamText` в
+  `server/src/opencode/opencode.service.ts`; `GET /api/harness/presets` —
+  `server/src/harness/harness.controller.ts`; меню пресета — `WorkspacePage.tsx`, меню Help —
+  `web/src/app/layout/HelpMenu.tsx`.
 - Сессионный worktree: см. `.spec/8-ai-сессии/8-7-многозадачность-worktree.md`.
