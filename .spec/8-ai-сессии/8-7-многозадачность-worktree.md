@@ -650,10 +650,11 @@
   кодом 1. Сетевая ошибка — `Ошибка: не удалось обратиться к API Dev Brain (<url>):
   <message>` и код 1. Конфликт (`CONFLICT`) на выходе даёт `conflict <conflictId>` в stderr и
   код 1.
-- Fast-команда `merge` в `AGENTS.md` предписывает агенту вызывать `dev-brain worktree
-  merge` для одной сессии (из каталога worktree сессия определяется сама, из основного
-  проекта нужно указать `--branch <ветка>` или `--session <id>`) или `dev-brain worktree
-  merge-all --json` для всех активных worktree-сессий проекта, а не выполнять ручной
+- Fast-команда `merge` в `AGENTS.md` (и в шаблоне `AGENTS.md` системных файлов проекта —
+  `server/src/projects/project-system-files.templates.ts`) предписывает агенту вызывать
+  `dev-brain worktree merge` для одной сессии (из каталога worktree сессия определяется сама,
+  из основного проекта нужно указать `--branch <ветка>` или `--session <id>`) или
+  `dev-brain worktree merge-all --json` для всех активных worktree-сессий проекта, а не выполнять ручной
   `git merge` / `git worktree remove` / `git branch -d`. Авто-коммит незакоммиченных
   изменений worktree, squash-мерж (один коммит на сессию), удаление worktree/ветки,
   синхронизация статусов и пакетный batch с автопродолжением после `conflict/complete`
