@@ -209,7 +209,7 @@ export function AboutDialog({ open, onClose }: AboutDialogProps) {
         aria-modal="true"
         aria-labelledby="about-dialog-title"
         data-about-dialog="true"
-        className="flex max-h-[86vh] w-[min(620px,94vw)] flex-col overflow-hidden rounded-xl border border-slate-700 bg-[#2b2d30] shadow-2xl"
+        className="flex h-[min(86vh,840px)] w-[min(1100px,94vw)] flex-col overflow-hidden rounded-xl border border-slate-700 bg-[#2b2d30] shadow-2xl"
         onMouseDown={(event) => event.stopPropagation()}
       >
         <div className="flex h-11 shrink-0 items-center gap-2 border-b border-black/40 px-4">
@@ -230,11 +230,12 @@ export function AboutDialog({ open, onClose }: AboutDialogProps) {
           </button>
         </div>
 
-        <div className="min-h-0 flex-1 space-y-5 overflow-y-auto p-4 text-xs">
-          <section data-about-section="current">
-            <h3 className="mb-2 text-xs font-semibold uppercase tracking-wider text-slate-400">
-              Текущий релиз
-            </h3>
+        <div className="flex min-h-0 flex-1 flex-col">
+          <div className="grid h-[208px] shrink-0 grid-cols-1 gap-3 overflow-y-auto border-b border-black/30 p-3 text-xs md:grid-cols-2">
+            <section data-about-section="current" className="min-w-0">
+              <h3 className="mb-2 text-xs font-semibold uppercase tracking-wider text-slate-400">
+                Текущий релиз
+              </h3>
             {!enabled ? (
               <div
                 data-about-runtime-disabled="true"
@@ -252,7 +253,7 @@ export function AboutDialog({ open, onClose }: AboutDialogProps) {
             )}
           </section>
 
-          <section data-about-section="updates">
+          <section data-about-section="updates" className="min-w-0">
             <h3 className="mb-2 text-xs font-semibold uppercase tracking-wider text-slate-400">
               Обновления
             </h3>
@@ -362,44 +363,54 @@ export function AboutDialog({ open, onClose }: AboutDialogProps) {
               </div>
             )}
           </section>
+          </div>
 
-          <section data-about-section="changelog">
-            <h3 className="mb-2 text-xs font-semibold uppercase tracking-wider text-slate-400">
-              Changelog
-            </h3>
+          <section data-about-section="changelog" className="flex min-h-0 flex-1 flex-col">
+            <h3 className="sr-only">Changelog</h3>
             {!enabled ? (
-              <div
-                data-about-changelog-disabled="true"
-                className="rounded-lg border border-slate-700/60 bg-[#1e1f22] p-3 leading-relaxed text-slate-400"
-              >
-                Changelog и история релизов доступны только в runtime-режиме.
+              <div className="flex min-h-0 flex-1 p-3 text-xs">
+                <div
+                  data-about-changelog-disabled="true"
+                  className="min-h-0 flex-1 overflow-y-auto rounded-lg border border-slate-700/60 bg-[#1e1f22] p-3 leading-relaxed text-slate-400"
+                >
+                  Changelog и история релизов доступны только в runtime-режиме.
+                </div>
               </div>
             ) : historyLoading && historyReleases.length === 0 ? (
-              <div
-                data-about-changelog-loading="true"
-                className="flex items-center gap-2 rounded-lg border border-slate-700/60 bg-[#1e1f22] p-3 text-slate-400"
-              >
-                <Loader2 size={13} className="animate-spin" />
-                Загрузка истории релизов…
+              <div className="flex min-h-0 flex-1 p-3 text-xs">
+                <div
+                  data-about-changelog-loading="true"
+                  className="flex min-h-0 flex-1 items-start gap-2 rounded-lg border border-slate-700/60 bg-[#1e1f22] p-3 text-slate-400"
+                >
+                  <Loader2 size={13} className="animate-spin" />
+                  Загрузка истории релизов…
+                </div>
               </div>
             ) : historyReleases.length > 0 ? (
-              <ReleaseHistory releases={historyReleases} preferredVersions={preferredVersions} />
+              <ReleaseHistory
+                releases={historyReleases}
+                preferredVersions={preferredVersions}
+                activeVersion={active?.version}
+                availableUpdateVersion={availableUpdate?.version}
+              />
             ) : (
-              <div
-                data-about-changelog-empty="true"
-                className="rounded-lg border border-slate-700/60 bg-[#1e1f22] p-3 leading-relaxed text-slate-400"
-              >
-                <div>
-                  {historyFailed
-                    ? 'Не удалось загрузить историю релизов.'
-                    : 'История релизов пока пуста.'}
-                </div>
-                {active && (
-                  <div className="mt-1 break-all font-mono text-[11px] text-slate-500">
-                    {active.id} · {shortCommit(active.commit)} ·{' '}
-                    {formatBuiltAt(active.builtAt)} · ветка {active.branch || '—'}
+              <div className="flex min-h-0 flex-1 p-3 text-xs">
+                <div
+                  data-about-changelog-empty="true"
+                  className="min-h-0 flex-1 overflow-y-auto rounded-lg border border-slate-700/60 bg-[#1e1f22] p-3 leading-relaxed text-slate-400"
+                >
+                  <div>
+                    {historyFailed
+                      ? 'Не удалось загрузить историю релизов.'
+                      : 'История релизов пока пуста.'}
                   </div>
-                )}
+                  {active && (
+                    <div className="mt-1 break-all font-mono text-[11px] text-slate-500">
+                      {active.id} · {shortCommit(active.commit)} ·{' '}
+                      {formatBuiltAt(active.builtAt)} · ветка {active.branch || '—'}
+                    </div>
+                  )}
+                </div>
               </div>
             )}
           </section>

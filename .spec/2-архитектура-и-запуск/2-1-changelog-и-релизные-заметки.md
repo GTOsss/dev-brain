@@ -26,9 +26,11 @@
   закреплено в `AGENTS.md`, блок `release`.
 - Машиночитаемый срез `release-notes/<version>.json` — версия, диапазон коммитов, все коммиты
   с путями и признаками `type`/`scope`/`breaking`/`technical`.
-- История релизов `GET /runtime/releases` и просмотр в `Help → About → Changelog`: один релиз за
-  раз, навигация стрелками, ссылки на коммиты GitHub, копирование id коммита; поддержка
-  markdown, отредактированного вручную, и совместимость со старыми релизами без `version`.
+- История релизов `GET /runtime/releases` и просмотр в `Help → About → Changelog`: окно
+  фиксированного размера; слева вертикальный сайдбар со списком релизов (версия/тег, дата,
+  отметки активного релиза и доступного обновления), справа шапка выбранного релиза и
+  прокручиваемый markdown-список изменений; ссылки на коммиты GitHub, копирование id коммита;
+  поддержка markdown, отредактированного вручную, и совместимость со старыми релизами без `version`.
 - Внешняя доставка/публикация тегов и GitHub Release не реализована (см. ограничения).
 
 ## Карта кода
@@ -45,10 +47,10 @@
 | `scripts/runtime.mjs` | `readReleaseNoteMarkdown`, `readReleaseNotesHistory`, `GET /runtime/releases`; приоритет свежего `release-notes/<version>.md` в `inspectRelease` |
 | `web/src/modules/runtime/types.ts` | `RuntimeReleaseNote`, `RuntimeReleasesResponse`, необязательные `version`/`changelog` в `RuntimeRelease` |
 | `web/src/modules/runtime/api.ts` | `requestRuntimeReleases`, `parseReleaseNote`, `parseRuntimeStatus`/`parseRelease` (необязательные `version`/`changelog`) |
-| `web/src/modules/runtime/releaseNotes.ts` | Сортировка версий, выбор релиза по умолчанию, `parseReleaseMarkdown` (записи `commit`/`text`) |
+| `web/src/modules/runtime/releaseNotes.ts` | Сортировка версий, выбор релиза по умолчанию, `parseReleaseMarkdown` (записи `commit`/`text`, markdown-заголовки и сохранение вложенности продолжений) |
 | `web/src/modules/runtime/index.ts` | Реэкспорт типов и помощников истории |
-| `web/src/app/layout/AboutDialog.tsx` | Загрузка истории при открытии/проверке обновлений, fallback на `manifest.changelog`, секция Changelog |
-| `web/src/app/layout/ReleaseHistory.tsx` | UI истории: `v<version>`, дата, «Релиз i из N», стрелки, ссылки на коммиты, копирование sha |
+| `web/src/app/layout/AboutDialog.tsx` | Фиксированное окно About, компактная верхняя полоса «Текущий релиз»/«Обновления», загрузка истории при открытии/проверке обновлений, fallback на `manifest.changelog`, секция Changelog на оставшуюся высоту |
+| `web/src/app/layout/ReleaseHistory.tsx` | UI истории: сайдбар релизов (версия/тег, дата, отметки active/update), шапка выбранного релиза, markdown-рендер записей, ссылки на коммиты, копирование sha |
 
 ## Как реализовано
 
@@ -184,6 +186,13 @@
     `version` и строка `markdown`, `tag`/`repositoryUrl` сохраняются только непустыми строками.
     Любая ошибка/невалидный ответ → `null`.
 - `AboutDialog.tsx`:
+  - модалка имеет фиксированные габариты в пределах вьюпорта
+    (`h-[min(86vh,840px)] w-[min(1100px,94vw)]`): заголовок `h-11`, верхняя полоса
+    `data-about-section="current"`/`"updates"` фиксированной высоты `h-[208px]` с собственным
+    скроллом (на узком экране секции складываются в колонку), секция
+    `data-about-section="changelog"` занимает оставшуюся высоту (`flex-1 min-h-0`);
+    переключение релизов, загрузка/ошибка истории и блоки обновления не меняют внешние габариты
+    окна; состояния-заглушки заполняют ту же область Changelog;
   - запрашивает историю при открытии, только если `enabled === true` (runtime-режим); вне
     runtime показывает заглушку `data-about-changelog-disabled` и запросов не шлёт;
   - состояние истории сбрасывается при открытии/закрытии; во время загрузки — индикатор
@@ -196,7 +205,8 @@
     `version` — `version` или `id` без ведущего `v`, `date` — `builtAt.slice(0, 10)`,
     `tag` — `v<version>` только при наличии `version`;
   - приоритет выбора релиза в `ReleaseHistory`: доступное обновление (по `version`), иначе
-    активный релиз, иначе самый новый из истории; без истории — заглушка
+    активный релиз, иначе самый новый из истории; в `ReleaseHistory` передаются версии активного
+    релиза и доступного обновления для отметок в сайдбаре/шапке; без истории — заглушка
     `data-about-changelog-empty` («История релизов пока пуста» / «Не удалось загрузить историю
     релизов») с данными активного релиза;
   - `version`/`changelog` в публичных релизах показываются, только если присутствуют (старые
@@ -204,26 +214,45 @@
 - `parseReleaseMarkdown` (`web/src/modules/runtime/releaseNotes.ts`) разбирает markdown, в том
     числе отредактированный вручную:
   - пропускает вводный заголовок `# ...`, если в нём есть semver или дата `YYYY-MM-DD`;
+  - строки внутри fenced code-блоков (```` ``` ````/`~~~`) не считаются пунктами списка и
+    сохраняются в `text`-записях как есть;
   - пункты списка (`-`, `*`, `+` в начале строки) с продолжением на строках с отступом:
-    пункт со ссылкой `http(s)://.../commit/<7–40 hex>` становится записью `commit` с заголовком
-    (текст до/после ссылки без разделителей и обёрток, иначе sha), `descriptionMarkdown`
-    (текст после ссылки и продолжение), `commitSha`, `shortSha` (первые 7), `commitUrl`;
-    пункт без такой ссылки и остальные блоки становятся записями `text` с исходным markdown
-    (префикс `-` сохраняется).
+    общий базовый отступ продолжения снимается с сохранением относительной вложенности
+    (вложенные списки/блоки не ломаются); пункт со ссылкой `http(s)://.../commit/<7–40 hex>`
+    становится записью `commit` с заголовком (текст до/после ссылки без разделителей и внешних
+    обёрток, иначе sha; внутренняя inline-разметка сохраняется для markdown-рендера),
+    `descriptionMarkdown` (текст после ссылки и продолжение с сохранёнными отступами),
+    `commitSha`, `shortSha` (первые 7), `commitUrl`; пункт без такой ссылки и остальные блоки
+    становятся записями `text` с исходным markdown (префикс `-` и относительные отступы
+    продолжения сохраняются).
 - `ReleaseHistory.tsx`:
-  - показывает один выбранный релиз: `v<version>` (или `tag`), дату, «Релиз i из N»;
-  - навигация кнопками `data-about-release-prev`/`next` и клавишами `ArrowLeft`/`ArrowRight` на
-    контейнере блока (на краях — `disabled`/no-op);
+  - layout — две колонки: слева вертикальный сайдбар со списком всех релизов (`w-56`,
+    собственный вертикальный скролл), справа шапка выбранного релиза и прокручиваемая область
+    изменений (`min-h-0 flex-1 overflow-y-auto`); горизонтальная пагинация стрелками
+    (`data-about-release-prev`/`next`, `ArrowLeft`/`ArrowRight`) удалена;
+  - пункт сайдбара — кнопка с `v<version>` (или `tag`), датой и отметками «Активный» /
+    «Обновление» для соответствующих версий; выбранный пункт визуально выделен и получает
+    `aria-current="true"`; `ArrowUp`/`ArrowDown`/`Home`/`End` переводят выбор и фокус на соседний
+    пункт (выбранный пункт прокручивается в видимую область), `Enter`/`Space` активируют
+    кнопку нативно;
+  - шапка выбранного релиза показывает `v<version>` (`data-about-release-version`), дату
+    (`data-about-release-date`), при необходимости статус
+    (`data-about-release-status="active|update"`) и «Релиз i из N»;
   - записи `commit`: заголовок — ссылка на `commitUrl` в новой вкладке
-    (`target="_blank" rel="noopener noreferrer"`), короткий sha, кнопка «Копировать id коммита»
-    (`navigator.clipboard.writeText` копирует sha из ссылки — в сгенерированных заметках это
-    полный хеш; обратная связь «Скопировано»/ошибка буфера, сброс через 2 с, `aria-live`);
-    описание рендерится `MarkdownContent`;
+    (`target="_blank" rel="noopener noreferrer"`), внутри ссылки заголовок рендерится
+    `MarkdownContent` в инлайн-режиме (`inline`: без блочной обёртки, вложенные ссылки —
+    текстом); короткий sha, кнопка «Копировать id коммита» (`navigator.clipboard.writeText`
+    копирует sha из ссылки — в сгенерированных заметках это полный хеш; обратная связь
+    «Скопировано»/ошибка буфера, сброс через 2 с, `aria-live`); описание рендерится
+    `MarkdownContent`;
   - записи `text` рендерятся `MarkdownContent`; при пустом списке записей —
     «Нет изменений, видимых пользователю.»;
   - ключевые data-атрибуты: `data-about-changelog`, `data-about-release-current`,
-    `data-about-release-index`, `data-about-release-count`, `data-about-release-entry="commit|text"`,
-    `data-commit-sha`, `data-about-commit-link`, `data-about-copy-commit`.
+    `data-about-release-index`, `data-about-release-count`,
+    `data-about-release-item="<version>"`, `data-about-release-item-index`,
+    `data-about-release-selected="true|false"`, `data-about-release-active`,
+    `data-about-release-update`, `data-about-release-entry="commit|text"`, `data-commit-sha`,
+    `data-about-commit-link`, `data-about-copy-commit`.
 - UI-интеграция About и runtime-обновления в целом —
     `.spec/2-архитектура-и-запуск/2-2-runtime-и-обновление-версии.md`.
 

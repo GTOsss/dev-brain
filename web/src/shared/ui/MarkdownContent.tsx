@@ -228,11 +228,27 @@ const components: Components = {
 
 const remarkPlugins = [remarkGfm, remarkBreaks];
 
+const inlineComponents: Components = {
+  p: ({ children }) => <>{children}</>,
+  a: ({ children }) => (
+    <span className="underline decoration-dotted underline-offset-2">{children}</span>
+  ),
+  strong: ({ children }) => <strong className="font-semibold">{children}</strong>,
+  em: ({ children }) => <em className="italic">{children}</em>,
+  del: ({ children }) => <del className="line-through">{children}</del>,
+  br: () => <br />,
+};
+
 interface MarkdownContentProps {
   content: string;
   className?: string;
   /** Крупная типографика для обзорщика спецификации (объединённый раздел `Alt+3`); дефолт не меняется. */
   size?: 'default' | 'large';
+  /**
+   * Инлайн-режим для заголовков/подписей внутри ссылок: без блочной обёртки и
+   * типографики по умолчанию, вложенные markdown-ссылки рендерятся как текст.
+   */
+  inline?: boolean;
 }
 
 const LARGE_TYPOGRAPHY_CLASSES =
@@ -242,7 +258,17 @@ export const MarkdownContent = memo(function MarkdownContent({
   content,
   className = '',
   size = 'default',
+  inline = false,
 }: MarkdownContentProps) {
+  if (inline) {
+    return (
+      <span className={`markdown-body min-w-0 break-words ${className}`}>
+        <ReactMarkdown remarkPlugins={remarkPlugins} components={inlineComponents}>
+          {content}
+        </ReactMarkdown>
+      </span>
+    );
+  }
   return (
     <div
       className={`markdown-body min-w-0 break-words text-sm leading-relaxed text-slate-200 ${

@@ -293,6 +293,14 @@
     `start()`), сбрасывает локальное состояние истории при каждом открытии и закрывается по Esc
     (capture-обработчик подтверждения останавливает Esc, пока открыт `RuntimeConfirmDialog`),
     крестику `data-about-close` и клику вне диалога;
+  - окно About имеет фиксированные габариты в пределах вьюпорта
+    (`h-[min(86vh,840px)] w-[min(1100px,94vw)]`): заголовок `h-11`, нижняя часть —
+    `flex-1 min-h-0`; секции «Текущий релиз» (`data-about-section="current"`) и «Обновления»
+    (`data-about-section="updates"`) встроены в компактную верхнюю полосу фиксированной высоты
+    (`h-[208px]`, собственный скролл; на широком экране две колонки, на узком — одна), поэтому
+    появление ошибок/блоков update не меняет габариты и не сдвигает layout; секция Changelog
+    (`data-about-section="changelog"`, `flex-1 min-h-0`) занимает оставшуюся высоту, а её
+    заглушки (`data-about-changelog-disabled`/`loading`/`empty`) заполняют ту же область;
   - секция «Текущий релиз» показывает активный релиз (при наличии `version`, id, короткий и
     полный commit, ветка, время сборки в локали `ru-RU`) или пометку об отсутствии runtime/релиза;
   - секция «Обновления»: если `selectAvailableUpdate(active, available)` вернул релиз — карточка
@@ -307,7 +315,8 @@
     `lastApply.ok === false` или `phase === "failed"`) выводится в `data-about-error` с кнопкой
     закрытия (`data-about-error-dismiss`, `dismissError()`), после чего действие можно повторить;
     та же ошибка дублируется глобальным `RuntimeErrorNotice`;
-  - секция Changelog (`data-about-section="changelog"`) и её поведение — в
+  - секция Changelog (`data-about-section="changelog"`): сайдбар релизов, шапка выбранного
+    релиза, markdown-рендер и data-атрибуты — в
     `.spec/2-архитектура-и-запуск/2-1-changelog-и-релизные-заметки.md`.
 - `RuntimeConfirmDialog` (глобально в `AppLayout`, `z-[190]`): открыт при
   `confirmRelease !== null` и отсутствии overlay-фазы; показывает id релиза, короткий commit,

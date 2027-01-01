@@ -108,18 +108,48 @@ function findCommitLink(head: string): { index: number; length: number; url: str
   return null;
 }
 
+function leadingIndentWidth(value: string): number {
+  const match = /^[ \t]*/.exec(value);
+  return match ? match[0].length : 0;
+}
+
+/** Убирает общий базовый отступ продолжения пункта, сохраняя относительную вложенность. */
+function dedentContinuation(lines: readonly string[]): string[] {
+  let minIndent = Number.POSITIVE_INFINITY;
+  for (const line of lines) {
+    if (line.trim() !== '') minIndent = Math.min(minIndent, leadingIndentWidth(line));
+  }
+  if (!Number.isFinite(minIndent) || minIndent === 0) {
+    return lines.map((line) => (line.trim() === '' ? '' : line));
+  }
+  return lines.map((line) =>
+    line.trim() === '' ? '' : line.slice(Math.min(minIndent, leadingIndentWidth(line))),
+  );
+}
+
+function matchFenceLine(
+  line: string,
+): { char: string; length: number; rest: string } | null {
+  const match = /^\s{0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+  if (!match) return null;
+  const marker = match[1];
+  const rest = match[2];
+  if (marker[0] === '`' && rest.includes('`')) return null;
+  return { char: marker[0], length: marker.length, rest };
+}
+
 function buildEntryFromBullet(
   head: string,
   continuation: string[],
   index: number,
 ): ReleaseNoteEntry {
   const link = findCommitLink(head);
-  const continuationMarkdown = continuation
+  const continuationLines = dedentContinuation(continuation);
+  const continuationMarkdown = continuationLines
     .join('\n')
-    .replace(/^\n+|\n+$/g, '')
-    .trim();
+    .replace(/^\n+|\n+$/g, '');
   if (!link) {
-    const lines = [`- ${head}`, ...continuation.map((line) => (line ? `  ${line}` : ''))];
+    const lines = [`- ${head}`, ...continuationLines.map((line) => (line ? `  ${line}` : ''))];
     return {
       kind: 'text',
       id: `entry-${index}`,
@@ -140,7 +170,7 @@ function buildEntryFromBullet(
     kind: 'commit',
     id: `entry-${index}`,
     title,
-    descriptionMarkdown: descriptionParts.join('\n\n').trim(),
+    descriptionMarkdown: descriptionParts.join('\n\n').replace(/^\n+|\n+$/g, ''),
     commitSha: link.sha,
     shortSha: link.sha.slice(0, 7),
     commitUrl: link.url,
@@ -185,8 +215,29 @@ export function parseReleaseMarkdown(markdown: string): ReleaseNoteEntry[] {
   };
 
   let i = start;
+  let openFence: { char: string; length: number } | null = null;
   while (i < lines.length) {
     const line = lines[i];
+    const fence = matchFenceLine(line);
+    if (openFence) {
+      textBuffer.push(line);
+      if (
+        fence &&
+        fence.char === openFence.char &&
+        fence.length >= openFence.length &&
+        fence.rest.trim() === ''
+      ) {
+        openFence = null;
+      }
+      i += 1;
+      continue;
+    }
+    if (fence) {
+      openFence = { char: fence.char, length: fence.length };
+      textBuffer.push(line);
+      i += 1;
+      continue;
+    }
     if (line === line.trimStart() && /^[-*+]\s+/.test(line)) {
       flushText();
       const head = line.replace(/^[-*+]\s+/, '');
@@ -205,7 +256,7 @@ export function parseReleaseMarkdown(markdown: string): ReleaseNoteEntry[] {
           break;
         }
         if (/^\s+\S/.test(next)) {
-          continuation.push(next.trim());
+          continuation.push(next);
           j += 1;
           continue;
         }
