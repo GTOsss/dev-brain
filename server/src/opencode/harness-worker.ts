@@ -238,6 +238,7 @@ const main = async () => {
       cliToken: process.env.DEV_BRAIN_TOKEN ?? null,
       model: parsed.model ?? null,
       safeMode: parsed.safeMode === true,
+      roMode: parsed.roMode === true,
       onEvent: (event) => writeEvent(event),
       onSessionId: (sessionId) => {
         opencodeSessionId = sessionId;

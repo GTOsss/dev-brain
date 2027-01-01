@@ -1,5 +1,5 @@
 import { FormEvent, useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
-import { GitBranch, Loader2, Send, ShieldCheck } from 'lucide-react';
+import { Eye, GitBranch, Loader2, Send, ShieldCheck } from 'lucide-react';
 import type { OpencodeContextUsage, SessionWorktree } from '@/shared/types';
 import {
   extractSpecRelativePaths,
@@ -32,6 +32,9 @@ interface SessionComposerProps {
   disabled?: boolean;
   safeMode?: boolean;
   onToggleSafeMode?: () => void;
+  /** Режим только чтения (RO): harness только читает и ищет в проекте. */
+  roMode?: boolean;
+  onToggleRoMode?: () => void;
   /** Сессионный worktree: если ещё не создан, тумблер включает отдельную ветку вручную. */
   worktree?: SessionWorktree | null;
   /** Пользователь явно выключил автоветку для задачи в черновике (до отправки). */
@@ -65,6 +68,8 @@ export function SessionComposer({
   disabled = false,
   safeMode = false,
   onToggleSafeMode,
+  roMode = false,
+  onToggleRoMode,
   worktree = null,
   worktreeDisabled = false,
   sessionStarted = false,
@@ -316,6 +321,38 @@ export function SessionComposer({
             >
               {SESSION_SAFE_MODE_SHORTCUT}
             </kbd>
+          </button>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={roMode}
+            aria-label="Режим только чтения (RO)"
+            data-session-ro-mode-toggle={roMode ? 'true' : 'false'}
+            title={
+              roMode
+                ? 'Режим только чтения (RO) включён: harness только читает и ищет в проекте, не изменяет файлы и не запускает команды. Применяется со следующего прогона.'
+                : 'Включить режим только чтения (RO): harness будет только читать и искать в проекте, не изменяя файлы и не запуская команды. Применяется со следующего прогона.'
+            }
+            onClick={onToggleRoMode}
+            disabled={!onToggleRoMode}
+            className={`relative mb-0.5 flex h-10 shrink-0 items-center gap-2 rounded-xl border px-2.5 transition disabled:cursor-default disabled:opacity-60 ${
+              roMode
+                ? 'border-sky-500/50 bg-sky-600/20 text-sky-200'
+                : 'border-slate-700 bg-[#1e1f22] text-slate-400 hover:border-sky-500/50 hover:text-sky-200'
+            }`}
+          >
+            <Eye size={15} className="shrink-0" />
+            <span
+              className={`relative inline-flex h-3.5 w-6 shrink-0 items-center rounded-full transition-colors ${
+                roMode ? 'bg-sky-500' : 'bg-slate-600'
+              }`}
+            >
+              <span
+                className={`absolute h-2.5 w-2.5 rounded-full bg-white shadow transition-transform ${
+                  roMode ? 'translate-x-[13px]' : 'translate-x-[3px]'
+                }`}
+              />
+            </span>
           </button>
           <button
             type="button"

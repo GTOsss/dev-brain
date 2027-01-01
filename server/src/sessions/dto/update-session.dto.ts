@@ -14,6 +14,10 @@ export class UpdateSessionDto {
   @IsOptional()
   safeMode?: boolean;
 
+  @IsBoolean()
+  @IsOptional()
+  roMode?: boolean;
+
   @IsString()
   @IsOptional()
   harnessPresetId?: string | null;

@@ -1547,6 +1547,9 @@ export class SessionsService implements OnModuleInit {
     if (dto.safeMode !== undefined) {
       session.safeMode = dto.safeMode;
     }
+    if (dto.roMode !== undefined) {
+      session.roMode = dto.roMode;
+    }
     if (dto.harnessPresetId !== undefined) {
       const presetId =
         dto.harnessPresetId === null

@@ -1000,6 +1000,7 @@ export class SessionsGateway implements OnGatewayConnection, OnGatewayDisconnect
       return;
     }
 
+    const roMode = session.roMode === true;
     const room = `session:${sessionId}`;
     const live = createLiveState();
     this.markSessionActive(sessionId, user.id, live);
@@ -1073,8 +1074,10 @@ export class SessionsGateway implements OnGatewayConnection, OnGatewayDisconnect
         // Проверка статуса задачи действует до первого запуска harness: повторные
         // сообщения в уже идущей сессии продолжают диалог. Пред-созданный из
         // черновика worktree (activeWorktree без opencodeSessionId) гейт не отключает.
+        // В RO-сессии задачи/спеки — только контекст обычного чата: гейт статусов
+        // и подготовительная логика (draft/done) не применяются.
         const gateTaskStatus = !session.opencodeSessionId;
-        if (gateTaskStatus && referencedTasks.length > 0) {
+        if (!roMode && gateTaskStatus && referencedTasks.length > 0) {
           // Задача в статусе «В работе» выполняется другой AI-сессией — не даём
           // запустить её повторно. Активная сессия-исполнитель продолжает работу.
           const busyOther = referencedTasks.find(
@@ -1154,6 +1157,7 @@ export class SessionsGateway implements OnGatewayConnection, OnGatewayDisconnect
           }
           runProjectPath = activeWorktree.path;
         } else if (
+          !roMode &&
           shouldAutoCreateWorktreeOnSend({
             worktree: session.worktree,
             worktreeDisabled: session.worktreeDisabled,
@@ -1202,7 +1206,7 @@ export class SessionsGateway implements OnGatewayConnection, OnGatewayDisconnect
             opencodePrompt = `Контекст предыдущей переписки:\n${transcript}\n\nТекущий запрос:\n${content}`;
           }
         }
-        if (session.preparation) {
+        if (session.preparation && !roMode) {
           opencodePrompt = buildPreparationPrompt(referencedTasks, opencodePrompt);
         }
 
@@ -1236,6 +1240,7 @@ export class SessionsGateway implements OnGatewayConnection, OnGatewayDisconnect
           opencodeSessionId: session.opencodeSessionId,
           model: model ?? null,
           safeMode: session.safeMode === true,
+          roMode,
           cliToken,
           cliApiUrl,
         });

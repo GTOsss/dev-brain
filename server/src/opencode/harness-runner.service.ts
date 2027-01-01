@@ -90,6 +90,7 @@ export class HarnessRunnerService {
     opencodeSessionId: string | null;
     model: string | null;
     safeMode?: boolean;
+    roMode?: boolean;
     /** JWT пользователя для CLI `dev-brain` внутри harness-агента. */
     cliToken?: string | null;
     /** Базовый URL API для CLI `dev-brain`. */
@@ -110,6 +111,7 @@ export class HarnessRunnerService {
       opencodeSessionId: input.opencodeSessionId,
       model: input.model,
       safeMode: input.safeMode === true,
+      roMode: input.roMode === true,
       config: this.buildConfig(),
       createdAt: Date.now(),
     };

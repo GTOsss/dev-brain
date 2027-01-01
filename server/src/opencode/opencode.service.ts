@@ -8,6 +8,11 @@ import { tmpdir } from 'os';
 import * as path from 'path';
 import { HarnessPresetsService } from '../harness/harness-presets.service';
 import { buildTitleAgentConfig } from '../harness/session-title-config';
+import {
+  RO_AGENT_ID,
+  buildRoAgentConfig,
+  buildRoSessionPermissions,
+} from '../harness/ro-agent-config';
 import { stripNullChars } from '../common/sanitize';
 import { HARNESS_INSTRUCTIONS, HARNESS_INSTRUCTIONS_FILE_NAME } from './harness-instructions';
 import {
@@ -405,8 +410,13 @@ export class OpencodeService {
     if (model) config.model = model;
     // Название сессии OpenCode генерирует сам в фоне скрытым агентом `title`;
     // кастомизируем только его промпт/модель, без отдельного вызова LLM.
+    // Рядом всегда объявлен primary-агент RO (`dev-brain-ro`) для сессий
+    // только чтения.
     const titleAgent = buildTitleAgentConfig(this.harnessPresets.getDataDir());
-    if (titleAgent) config.agents = titleAgent;
+    config.agents = {
+      ...(titleAgent ?? {}),
+      ...buildRoAgentConfig(),
+    };
     return config;
   }
 
@@ -1638,7 +1648,18 @@ export class OpencodeService {
     }
 
     const bin = this.resolveBinary();
-    const agent = this.config.get<string>('OPENCODE_AGENT')?.trim();
+    const configuredAgent = this.config.get<string>('OPENCODE_AGENT')?.trim();
+    const safeMode = options.safeMode === true;
+    const roMode = options.roMode === true;
+    // Агент прогона: в RO — собственный RO-агент, иначе `OPENCODE_AGENT` или
+    // встроенный `build`. Передаём всегда, чтобы выключение RO на уже
+    // существующей сессии OpenCode возвращало её к не-RO агенту.
+    const agent = roMode ? RO_AGENT_ID : configuredAgent || 'build';
+    const sessionPermissions = roMode
+      ? buildRoSessionPermissions(safeMode)
+      : safeMode
+        ? SAFE_MODE_PERMISSIONS
+        : [];
 
     let beforeManifest: ProjectFileManifest | null = null;
     try {
@@ -2787,7 +2808,7 @@ export class OpencodeService {
           const sessionBody: Record<string, unknown> = { location: { directory: cwd } };
           if (reusableSessionId) sessionBody.id = reusableSessionId;
           if (modelRef) sessionBody.model = modelRef;
-          if (agent) sessionBody.agent = agent;
+          sessionBody.agent = agent;
           const created = (await apiRequest('/api/session', 'POST', sessionBody)) as Record<
             string,
             any
@@ -2814,13 +2835,11 @@ export class OpencodeService {
           if (modelRef) {
             await apiRequest(`${sessionPath}/model`, 'POST', { model: modelRef });
           }
-          if (agent) {
-            await apiRequest(`${sessionPath}/agent`, 'POST', { agent });
-          }
-          // Правила безопасного режима применяются к сессии на каждый прогон:
-          // так переключатель работает и для уже созданных сессий OpenCode.
+          await apiRequest(`${sessionPath}/agent`, 'POST', { agent });
+          // Правила безопасного/RO режима применяются к сессии на каждый прогон:
+          // так переключатели работают и для уже созданных сессий OpenCode.
           await apiRequest(sessionPath, 'PATCH', {
-            permissions: options.safeMode ? SAFE_MODE_PERMISSIONS : [],
+            permissions: sessionPermissions,
           });
 
           options.onReady?.({ replyForm, cancelForm, interrupt });

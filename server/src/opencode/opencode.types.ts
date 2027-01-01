@@ -273,6 +273,8 @@ export interface OpencodeRunOptions {
   model?: string | null;
   /** Безопасный режим: каждое действие harness требует подтверждения пользователя. */
   safeMode?: boolean;
+  /** Режим только чтения (RO): прогон идёт с RO-агентом и запретами мутаций. */
+  roMode?: boolean;
   onEvent: (event: OpencodeEvent) => void;
   onSessionId?: (sessionId: string) => void;
   /** Вызывается, когда становится доступно управление формами запущенной сессии. */

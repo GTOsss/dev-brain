@@ -24,6 +24,8 @@ export interface HarnessJob {
   model: string | null;
   /** Безопасный режим: действия harness выполняются только после апрува пользователя. */
   safeMode?: boolean;
+  /** Режим только чтения (RO): harness не может менять файлы и запускать команды. */
+  roMode?: boolean;
   config: HarnessRunConfig;
   createdAt: number;
 }

@@ -106,6 +106,32 @@ test('предупреждения по задачам черновика: ready
   assert.deepEqual(buildComposerTaskWarnings(tasks, [], 's-own'), []);
 });
 
+test('режим RO: задачи черновика — только контекст, без предупреждений и автопред-создания worktree', () => {
+  const tasks = [
+    task({ id: 'draft', status: 'draft', title: 'Черновик', worktree: true }),
+    task({ id: 'done', status: 'done', title: 'Сделанная' }),
+  ];
+  const paths = ['.task-manager/draft.md', '.task-manager/done.md'];
+  assert.deepEqual(
+    buildComposerTaskWarnings(tasks, paths, 's-ro', { roMode: true }),
+    [],
+  );
+  assert.equal(
+    planAutoDraftWorktree({
+      sessionId: 's-ro',
+      worktree: null,
+      worktreeDisabled: false,
+      sessionStarted: false,
+      busy: false,
+      draftTaskIds: ['draft', 'done'],
+      draftWorktreeTasks: tasks.filter((item) => item.worktree),
+      attemptedKeys: new Set(),
+      roMode: true,
+    }),
+    null,
+  );
+});
+
 test('предупреждение worktree-done для задачи, отмеченной done в worktree активной сессии', () => {
   const taskDoneInWorktree = task({
     id: 'wt-done',

@@ -153,6 +153,7 @@ export function WorkspacePage() {
     cancelWorktree,
     setHarnessPreset,
     setSafeMode,
+    setRoMode,
   } = useSessionsStore();
   const setPanel = useWorkspaceStore((s) => s.setPanel);
   const activePanel = useWorkspaceStore((s) => s.activePanel);
@@ -334,12 +335,14 @@ export function WorkspacePage() {
     () => draftTasks.filter((task) => task.worktree === true),
     [draftTasks],
   );
+  const activeSessionRoMode = activeSession?.roMode === true;
   const composerTaskWarnings = useMemo<ComposerTaskWarning[]>(
     () =>
       buildComposerTaskWarnings(tasks, activeComposerTaskPaths, activeSession?.id ?? null, {
         tasksLoading,
+        roMode: activeSessionRoMode,
       }),
-    [tasks, activeComposerTaskPaths, activeSession?.id, tasksLoading],
+    [tasks, activeComposerTaskPaths, activeSession?.id, tasksLoading, activeSessionRoMode],
   );
 
   // Автоматическое пред-создание worktree по задаче из черновика и его отмена
@@ -381,6 +384,7 @@ export function WorkspacePage() {
       draftTaskIds,
       draftWorktreeTasks,
       attemptedKeys: precreateAttemptsRef.current,
+      roMode: activeSessionRoMode,
     });
     if (!plan) return;
     precreateAttemptsRef.current.add(plan.key);
@@ -391,6 +395,7 @@ export function WorkspacePage() {
     }
   }, [
     activeSession,
+    activeSessionRoMode,
     sessionStarted,
     worktreeBusy,
     draftTaskIds,
@@ -1197,6 +1202,8 @@ export function WorkspacePage() {
             disabled={pending || !connected}
             safeMode={Boolean(activeSession.safeMode)}
             onToggleSafeMode={() => void setSafeMode(!activeSession.safeMode)}
+            roMode={Boolean(activeSession.roMode)}
+            onToggleRoMode={() => void setRoMode(!activeSession.roMode)}
             worktree={activeSession.worktree ?? null}
             worktreeDisabled={activeSession.worktreeDisabled === true}
             sessionStarted={sessionStarted}

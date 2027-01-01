@@ -533,6 +533,8 @@ export interface Session {
   harnessEnabled: boolean;
   harnessPresetId?: string | null;
   safeMode?: boolean;
+  /** Режим только чтения (RO): harness только читает и ищет в проекте. */
+  roMode?: boolean;
   opencodeSessionId?: string | null;
   /** Происхождение сессии: текст первого запроса и ссылки на задачи/спеки. */
   origin?: SessionOrigin | null;

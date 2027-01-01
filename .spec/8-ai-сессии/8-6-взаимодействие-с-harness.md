@@ -5,8 +5,8 @@
 контекстное окно, восстановление состояния и список созданных/изменённых файлов.
 
 Список AI-сессий (создание, выбор, заголовки, статусы занятости, пресеты) — в
-`.spec/8-ai-сессии/8-1-список-ai-сессий.md`. Безопасный режим — в
-`.spec/8-ai-сессии/8-2-безопасный-режим.md`; LLM-комментарии к действиям — в
+`.spec/8-ai-сессии/8-1-список-ai-сессий.md`. Безопасный режим и его связка с режимом только
+чтения (RO) — в `.spec/8-ai-сессии/8-2-безопасный-режим.md`; LLM-комментарии к действиям — в
 `.spec/8-ai-сессии/8-3-комментарии-к-действиям.md`; обзорщик спецификации в пустом чате — в
 `.spec/8-ai-сессии/8-4-обзорщик-спецификации.md`; композер, его клавиатура и инлайн-чипы
 `/.spec/...` — в `.spec/8-ai-сессии/8-5-композер-и-чипы-спецификации.md`; многозадачность
@@ -27,25 +27,45 @@
   основном каталоге вместо создаваемой ветки, см. 8-7); сохраняется сообщение пользователя, создаётся запись
   `session_runs` (`id`, `assistantMessageId`, `opencodeSessionId`, `status`), запускается
   detached-воркер с `cwd = projectPath` (`project.path` или worktree-каталог сессии, см. 8-7),
-  `PWD`/`INIT_CWD = projectPath`, моделью пресета, `safeMode`, `opencodeSessionId` и
-  необязательным агентом из `OPENCODE_AGENT` (прокидывается в `job.config.opencodeAgent`
-  и далее в переменные воркера).
+  `PWD`/`INIT_CWD = projectPath`, моделью пресета, `safeMode`, `roMode`, `opencodeSessionId` и
+  `OPENCODE_AGENT` (прокидывается в `job.config.opencodeAgent` и далее в переменные воркера).
+- Режим RO (`session.roMode`, см. 8-1/8-2/8-5): `roMode` прокидывается из `onSend` в
+  `HarnessJob.roMode` и `OpencodeRunOptions.roMode`. В RO-сессии ссылки на задачи/спеки — только
+  контекст обычного чата: подготовительная логика по `draft`/`done` не запускается (не
+  выставляется `session.preparation`, не добавляется предупреждение, не подмешивается
+  `buildPreparationPrompt`, даже если флаг был выставлен ранее), автопред-создание/автосоздание
+  worktree по задачам не выполняется. Если worktree у сессии уже создан, прогон идёт в его
+  каталоге и остаётся read-only.
 - Если у сессии ещё нет `opencodeSessionId`, в промпт подмешивается контекст последних 10
   сообщений (каждое обрезается до 2000 символов).
 - OpenCode запускается как локальный сервер `opencode serve --hostname 127.0.0.1 --port 0` с
   `cwd = projectPath`, `OPENCODE_WORKDIR`/`PWD`/`INIT_CWD = projectPath`, basic-auth паролем из
-  stdout. Если задан `OPENCODE_AGENT`, агент передаётся в `POST /api/session` (`agent`) и
-  дополнительно фиксируется в сессии OpenCode через `POST /api/session/:id/agent`. Конфиг
-  лежит в `<DATA_DIR>/opencode/_system`, временные TMP/cache/state — в `_temp`,
+  stdout. Агент прогона передаётся в `POST /api/session` (`agent`) и дополнительно фиксируется
+  в сессии OpenCode через `POST /api/session/:id/agent`: при `roMode` — собственный
+  RO-агент `dev-brain-ro`, иначе `OPENCODE_AGENT` (если задан) или встроенный `build`. Агент
+  передаётся всегда, поэтому после выключения RO следующий прогон уже существующей сессии
+  OpenCode возвращает её к не-RO агенту. Permissions сессии патчатся на каждый прогон
+  (`PATCH /api/session/:id`): `SAFE_MODE_PERMISSIONS` (`*/* ask`, `question allow`) при
+  `safeMode`, правила RO (`deny` на мутации + разрешённые чтения) при `roMode`, а при
+  `safeMode + roMode` — подтверждение разрешённых чтений (`ask`), `question allow` и `deny`
+  на запрещённые RO действия (RO-запрет идёт после `ask` и приоритетнее его); вне режимов —
+  `[]`. Конфиг лежит в `<DATA_DIR>/opencode/_system`, временные TMP/cache/state — в `_temp`,
   а постоянное хранилище OpenCode (`opencode.db` с сессиями/сообщениями, auth) — в
   `<DATA_DIR>/opencode/_data` (старый `_temp/data` однократно мигрируется в `_data`). Для
   моделей `opencode-go/*` выполняется одноразовый импорт глобальной авторизации.
 - Общие инструкции harness Dev Brain: `prepareEnvironment` пишет
   `<DATA_DIR>/opencode/_system/harness-instructions.md` (`harness-instructions.ts`) и
   подключает его через поле `instructions` сгенерированного `opencode.json`
-  (`OpencodeService.buildOpencodeConfig`; в секцию `agents` этого конфига сейчас попадает
-  только переопределение скрытого агента `title` из `buildTitleAgentConfig`, собственные
-  primary-агенты не задаются). Файл содержит правило про `glob` OpenCode:
+  (`OpencodeService.buildOpencodeConfig`). В секцию `agents` этого конфига попадает
+  переопределение скрытого агента `title` из `buildTitleAgentConfig` и собственный
+  primary-агент RO `dev-brain-ro` из `server/src/harness/ro-agent-config.ts`: `mode: 'primary'`,
+  системный промпт помощника только чтения (отвечает, объясняет, ищет и читает файлы,
+  предлагает изменения текстом/патчем в ответе, не меняет файлы и не обходит запреты) и
+  упорядоченные `permissions` (последнее совпавшее правило побеждает): общий `deny`, явные
+  `allow` для `read`, `glob`, `grep`, `question`, `skill`, `webfetch`, `websearch` и `deny` для
+  `edit` (покрывает `edit`/`write`/`patch`), `shell`, `subagent`, `execute`, `opencode_api`,
+  `external_directory`, `generate_image`; запись plan-файлов запрещена. Файл содержит правило
+  про `glob` OpenCode:
   по умолчанию он пропускает скрытые каталоги (`.spec`, `.task-manager`, `.opencode`),
   поэтому нужно передавать `hidden: true` и каталог в `path` (например,
   `{ "pattern": "**/*.md", "path": ".spec", "hidden": true }`) либо использовать
@@ -126,8 +146,8 @@
   grep/glob/read/write/edit/webfetch и shell; правила синхронизированы с серверным
   `resolveCliAction`.
 - Композер (`SessionComposer`): черновик на сессию, `Enter` — отправить, `Shift+Enter` —
-  перенос, `Esc` — фокус в ленту, тумблер безопасного режима (`Alt+S`), disabled при
-  `pending || !connected`. Поле ввода — `contenteditable`-редактор с инлайн-чипами
+  перенос, `Esc` — фокус в ленту, тумблеры безопасного режима (`Alt+S`), RO (`roMode`) и
+  отдельной ветки, disabled при `pending || !connected`. Поле ввода — `contenteditable`-редактор с инлайн-чипами
   `/.spec/...`, ghost-курсором и внешней вставкой/удалением через `insertRequest`; набор
   чипов синхронизируется с отмеченными пунктами `SpecPicker`. Подробно — 8-5.
 - Вопросы harness (`SessionFormPanel`): поля `string / number / integer / boolean / multiselect /
@@ -148,7 +168,10 @@
   id, путь к файлу, статус и его подпись, причина подготовки, что агент делает и чего не делает,
   где идёт работа — в отдельной ветке/worktree или в основной папке с учётом
   `worktreeDisabled`) и переводят всю сессию в режим «Подготовка к работе»
-  (`session.preparation = true`); код проекта не меняется. Для `draft` актуализируются
+  (`session.preparation = true`); код проекта не меняется. В RO-сессии (`session.roMode`)
+  этот блок и автопред-создание/автосоздание worktree не выполняются: задачи/спеки остаются
+  контекстом обычного чата только чтения, а уже созданный ранее worktree используется как
+  каталог прогона. Для `draft` актуализируются
   файл(ы) задачи в `.task-manager/` (при необходимости спецификация) и задача переводится в
   `ready`; для `done` агент помогает изучить/перепроверить результат или ответить на вопрос по
   задаче (может актуализировать файл задачи/спецификацию), оставляя задачу в `done`. При
@@ -251,13 +274,14 @@
 | `server/src/sessions/sessions.gateway.ts` | Socket.IO: send/form/permission, live-состояние, трансляция событий, фиксация результатов/ошибок, восстановление потерянных прогонов (`recoverOrFailRun`), broadcast комментариев, `notifyTasksChanged` (`tasks:changed`), гейт `in-progress` задач (`buildTaskInProgressMessage`); заголовок сессии и busy-статусы — в 8-1 |
 | `server/src/sessions/sessions.service.ts` | Сообщения/`session_runs`, `setActionComment` под pessimistic-блокировкой, `findSessionContext`, `updateMessage`/`upsertAssistantMessage` |
 | `server/src/sessions/sessions.controller.ts` | Endpoint комментария к действию (см. 8-3) |
-| `server/src/opencode/opencode.service.ts` | Запуск OpenCode-сервера в проекте, обработка SSE, сборка результата (text/reasoning/timeline/usage/files/contextUsage/title/interrupted), `session.renamed` и чтение `title` из `GET /api/session/:id`, `interrupt` через `/api/session/:id/interrupt`, чтение `/context/usage` и лимита модели, `recoverSessionAnswer` (экспорт сессии OpenCode), `deleteSession` (`opencode session delete <id> --standalone` в подготовленном окружении), проверка/перенос `location.directory` сессии (`/api/session/:id/move`), диагностика cwd (`diagnostic`), `completeText`, `streamText`, окружение (`_data`/`_temp`/`_system`, `PWD`/`INIT_CWD`/`OPENCODE_WORKDIR`)/авторизация |
+| `server/src/opencode/opencode.service.ts` | Запуск OpenCode-сервера в проекте, обработка SSE, сборка результата (text/reasoning/timeline/usage/files/contextUsage/title/interrupted), `session.renamed` и чтение `title` из `GET /api/session/:id`, `interrupt` через `/api/session/:id/interrupt`, выбор агента прогона (`dev-brain-ro` при `roMode`, иначе `OPENCODE_AGENT`/`build`) и permissions сессии (`SAFE_MODE_PERMISSIONS`, RO-правила, связка safe+RO), `buildOpencodeConfig` с `agents.title` и `agents['dev-brain-ro']`, чтение `/context/usage` и лимита модели, `recoverSessionAnswer` (экспорт сессии OpenCode), `deleteSession` (`opencode session delete <id> --standalone` в подготовленном окружении), проверка/перенос `location.directory` сессии (`/api/session/:id/move`), диагностика cwd (`diagnostic`), `completeText`, `streamText`, окружение (`_data`/`_temp`/`_system`, `PWD`/`INIT_CWD`/`OPENCODE_WORKDIR`)/авторизация |
 | `server/src/opencode/opencode-session-location.ts` | Нормализация/сравнение каталогов прогона и извлечение `location.directory` из ответа OpenCode (`normalizeSessionDirectory`, `isSameSessionDirectory`, `extractOpencodeSessionDirectory`) |
 | `server/src/opencode/harness-instructions.ts` | Текст общих инструкций harness (`HARNESS_INSTRUCTIONS`, `HARNESS_INSTRUCTIONS_FILE_NAME`): правило про `glob`/`hidden: true` и `path` для скрытых каталогов `.spec`/`.task-manager`/`.opencode` |
 | `server/src/opencode/opencode.types.ts` | Контракт `OpencodeEvent/Action/Form/Permission/Result/ContextUsage/ActionComment/Assessment/RecoveredAnswer`, события `title`/`diagnostic`, `OpencodeResult.title`, `MessageMeta` (`contextUsage`, `interrupted`, `recoveredFrom`, `lost`, `error`) |
 | `server/src/opencode/harness-runner.service.ts` | Управление detached-прогонами на диске (`_runs/<sessionId>`), архивирование прогонов в `_history`, `followRun`, control-очередь (`stopRun`), `deleteSessionArtifacts` (best-effort удаление `_runs`/`_history` сессии при удалении чата), спавн воркера с `cwd = projectPath` и `PWD`/`INIT_CWD = projectPath` |
 | `server/src/opencode/harness-worker.ts` | Detached-воркер одного прогона: `events.jsonl` (включая `diagnostic` с cwd/env), `state.json`, `result.json`, `worker.pid`, опрос `control/*.json` (`stop`, `form-*`, `permission-reply`) |
-| `server/src/opencode/harness-launcher.ts`, `harness-runner.types.ts`, `opencode.module.ts` | Запуск воркера-сироты, типы, модуль |
+| `server/src/opencode/harness-launcher.ts`, `harness-runner.types.ts`, `opencode.module.ts` | Запуск воркера-сироты, типы (`HarnessJob.safeMode`/`roMode`), модуль |
+| `server/src/harness/ro-agent-config.ts` | RO-агент OpenCode `dev-brain-ro`: системный промпт, `permissions` (чтение/поиск `allow`, мутации `deny`), `RO_AGENT_PERMISSIONS` и `buildRoSessionPermissions(safeMode)` для связки с safe mode |
 | `server/src/harness/harness-presets.service.ts` | Модель пресета для запуска прогона (пресеты и `opencode.json` — см. 8-1) |
 | `server/src/entities/session.entity.ts`, `message.entity.ts`, `session-run.entity.ts` | Сущности БД |
 
@@ -441,6 +465,9 @@ reasoning → actions → content.
   наличие правила в шаблоне `AGENTS.md`, а также что `prepareEnvironment` генерирует
   `opencode.json` с `instructions: [<DATA_DIR>/opencode/_system/harness-instructions.md]` и
   пишет сам файл инструкций.
+- RO-режим: `server/test/ro-mode.test.ts` (в `test:language`) проверяет конфиг RO-агента
+  `dev-brain-ro` (правила `allow`/`deny` чтения и мутаций, `buildRoSessionPermissions` для
+  RO и `safeMode + roMode`) и наличие агента в сгенерированном `opencode.json` рядом с `title`.
 
 ### Detached-прогон (`harness-runner.service.ts` / `harness-worker.ts`)
 

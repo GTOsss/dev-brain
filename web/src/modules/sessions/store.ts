@@ -618,6 +618,7 @@ interface SessionsState {
   setHarness: (enabled: boolean) => Promise<void>;
   setHarnessPreset: (presetId: string) => Promise<void>;
   setSafeMode: (enabled: boolean) => Promise<void>;
+  setRoMode: (enabled: boolean) => Promise<void>;
   reset: () => void;
 }
 
@@ -2215,6 +2216,31 @@ export const useSessionsStore = create<SessionsState>((set, get) => ({
         actionError: buildActionError(
           error,
           'Не удалось переключить безопасный режим',
+          'session',
+          sessionId,
+        ),
+      });
+    }
+  },
+
+  setRoMode: async (enabled) => {
+    const sessionId = get().activeSessionId;
+    if (!sessionId) return;
+    try {
+      const updated = await api<Session>(`/sessions/${sessionId}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ roMode: enabled }),
+      });
+      set((state) => ({
+        sessions: state.sessions.map((session) =>
+          session.id === sessionId ? { ...session, ...updated } : session,
+        ),
+      }));
+    } catch (error) {
+      set({
+        actionError: buildActionError(
+          error,
+          'Не удалось переключить режим только чтения (RO)',
           'session',
           sessionId,
         ),

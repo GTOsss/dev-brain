@@ -49,6 +49,10 @@ export class Session {
   @Column({ name: 'safe_mode', default: false })
   safeMode: boolean;
 
+  /** Режим только чтения (RO): harness может читать/искать, но не менять файлы и не запускать команды. */
+  @Column({ name: 'ro_mode', default: false })
+  roMode: boolean;
+
   @Column({ name: 'opencode_session_id', type: 'varchar', nullable: true })
   opencodeSessionId: string | null;
 

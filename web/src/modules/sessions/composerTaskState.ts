@@ -74,8 +74,11 @@ export function buildComposerTaskWarnings(
   tasks: ProjectTask[],
   taskPaths: string[],
   activeSessionId: string | null,
-  options?: { tasksLoading?: boolean },
+  options?: { tasksLoading?: boolean; roMode?: boolean },
 ): ComposerTaskWarning[] {
+  // В RO-сессии задачи/спеки — только контекст обычного чата, предупреждений о
+  // подготовке/блокировке/автоветке нет.
+  if (options?.roMode) return [];
   const byId = new Map(tasks.map((task) => [task.id, task] as const));
   const warnings: ComposerTaskWarning[] = [];
   for (const taskId of extractComposerTaskIds(taskPaths)) {
@@ -146,6 +149,7 @@ export interface AutoDraftWorktreeInput {
   draftTaskIds: string[];
   draftWorktreeTasks: ProjectTask[];
   attemptedKeys: Set<string>;
+  roMode?: boolean;
 }
 
 export type AutoDraftWorktreePlan =
@@ -162,6 +166,9 @@ export type AutoDraftWorktreePlan =
  * ветку; явный отказ (`worktreeDisabled`) блокирует автосоздание.
  */
 export function planAutoDraftWorktree(input: AutoDraftWorktreeInput): AutoDraftWorktreePlan {
+  // RO-сессия — обычный чат только чтения: автопред-создание/отмена worktree по
+  // задачам черновика не выполняются.
+  if (input.roMode) return null;
   if (input.busy || input.sessionStarted) return null;
   const worktree = input.worktree ?? null;
   const active = Boolean(worktree && !worktree.mergedAt && !worktree.missingAt);
