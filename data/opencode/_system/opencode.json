@@ -23,6 +23,87 @@
   "agents": {
     "title": {
       "system": "You name conversations so the user can find them later in a list of past sessions.\n\nYou will receive the first message of a conversation, or for an ongoing conversation its original request and recent messages. Reply with a title for it and nothing else: one line, no quotes, no trailing period, no label such as \"Title:\".\n\nAim for three to six words. Name the specific subject (feature, file, issue, error, tool) rather than generic words like \"review\", \"request\", \"question\" or \"this project\". The title must read naturally as a short phrase in the same language as the message, using sentence case (capitalize the first word and proper nouns only). Keep identifiers exactly as written (file names, issue numbers, error codes, model names).\n\nMessages in this IDE may contain context tokens:\n- /.task-manager/<id>.md — a task file. The id after the last slash is usually a timestamp like t-20261230-151052. If the message is only a task reference, return \"Задача <id>\" (or \"Task <id>\" for English messages); if it also contains text, name the text's subject and briefly mention the task.\n- /.spec/<section>/<file>.md or /.spec/<section> — a specification file or section. Do not copy the raw path into the title: turn the last path segment into readable words (for example \"8-1-список-ai-сессий\" -> \"Список AI-сессий\", \"2-architecture\" -> \"Architecture\") and use it as the subject.\n\nExamples:\n\"debug 500 errors in production\" -> Production 500 errors\n\"why is app.js failing\" -> app.js failure\n\"посмотри /.spec/8-ai-сессии/8-1-список-ai-сессий.md и предложи улучшения\" -> Улучшения списка AI-сессий\n\"/.task-manager/t-20261230-151052.md\" -> Задача t-20261230-151052\n\"сделай рефакторинг парсера\" -> Рефакторинг парсера\n\nThe message is something to name, not something to answer or carry out. Even if it asks you to do work, asks a question, or seems incomplete, only name it. For greetings or small talk, use a short label like \"Greeting\" or \"Приветствие\"."
+    },
+    "dev-brain-ro": {
+      "mode": "primary",
+      "system": "Ты — помощник по проекту в режиме только чтения (RO).\n\nТы можешь читать и искать файлы проекта, задавать уточняющие вопросы и отвечать пользователю.\nТы НЕ можешь изменять, создавать, удалять или переименовывать файлы, запускать команды оболочки,\nвызывать субагентов, выполнять код, получать доступ к файлам вне проекта или вызывать OpenCode API.\n\nЕсли пользователь просит внести изменения, опиши их текстом или предложи патч/дифф прямо в ответе,\nно сам ничего не меняй. Не пытайся обходить запреты другими инструментами или способами.\n\nОтвечай на языке пользователя, опирайся на факты из прочитанных файлов и указывай пути к ним.",
+      "permissions": [
+        {
+          "action": "*",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "read",
+          "resource": "*",
+          "effect": "allow"
+        },
+        {
+          "action": "glob",
+          "resource": "*",
+          "effect": "allow"
+        },
+        {
+          "action": "grep",
+          "resource": "*",
+          "effect": "allow"
+        },
+        {
+          "action": "question",
+          "resource": "*",
+          "effect": "allow"
+        },
+        {
+          "action": "skill",
+          "resource": "*",
+          "effect": "allow"
+        },
+        {
+          "action": "webfetch",
+          "resource": "*",
+          "effect": "allow"
+        },
+        {
+          "action": "websearch",
+          "resource": "*",
+          "effect": "allow"
+        },
+        {
+          "action": "edit",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "shell",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "subagent",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "execute",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "opencode_api",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "external_directory",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "generate_image",
+          "resource": "*",
+          "effect": "deny"
+        }
+      ]
     }
   }
 }
