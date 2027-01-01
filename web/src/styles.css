@@ -348,3 +348,16 @@
   background-color: rgba(56, 189, 248, 0.1);
   border-radius: 0.5rem;
 }
+
+/* Визуальное приглушение неактивной области рабочей области по фокусу.
+   Только opacity с коротким переходом: не влияет на раскладку и интерактивность. */
+
+[data-workspace-sidebar="true"],
+[data-workspace-main="true"] {
+  transition: opacity 140ms ease;
+}
+
+[data-focus-zone="sidebar"] [data-workspace-main="true"],
+[data-focus-zone="main"] [data-workspace-sidebar="true"] {
+  opacity: 0.55;
+}

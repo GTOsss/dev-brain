@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
 import { Outlet, useNavigate } from 'react-router-dom';
 import {
   FolderTree,
@@ -68,6 +68,118 @@ import {
   TASKS_SORT_OPEN_EVENT,
 } from '@/shared/ui/shortcuts';
 
+/**
+ * Визуальное приглушение неактивной области рабочей области по фокусу.
+ * Слушает focusin/focusout/blur на уровне документа и выставляет на корневом
+ * контейнере `data-focus-zone="sidebar" | "main"` (атрибут меняется напрямую
+ * в DOM, без ререндеров React-дерева). Фокус вне пары «сайдбар ↔ основная
+ * область» (activity bar, меню, диалоги, потеря фокуса окном) даёт
+ * нейтральное состояние без приглушения.
+ */
+const FOCUS_OVERLAY_SELECTOR = [
+  '[aria-modal="true"]',
+  '[role="dialog"]',
+  '[role="menu"]',
+  '[data-tasks-context-menu="true"]',
+  '[data-session-context-menu="true"]',
+  '[data-help-menu="true"]',
+  '[data-f1-menu="true"]',
+  '[data-tasks-sort-list="true"]',
+  '[data-tasks-create-menu="true"]',
+].join(', ');
+
+function useFocusZoneDimming(rootRef: RefObject<HTMLDivElement | null>) {
+  useEffect(() => {
+    const root = rootRef.current;
+    if (!root) return;
+
+    const setZone = (zone: 'sidebar' | 'main' | null) => {
+      if (zone) {
+        if (root.getAttribute('data-focus-zone') !== zone) {
+          root.setAttribute('data-focus-zone', zone);
+        }
+      } else if (root.hasAttribute('data-focus-zone')) {
+        root.removeAttribute('data-focus-zone');
+      }
+    };
+
+    const resolveZone = (target: Element | null): 'sidebar' | 'main' | null => {
+      if (!target || !root.contains(target)) return null;
+      if (target.closest(FOCUS_OVERLAY_SELECTOR)) return null;
+      if (document.querySelector(FOCUS_OVERLAY_SELECTOR)) return null;
+      if (target.closest('[data-workspace-sidebar="true"]')) return 'sidebar';
+      if (target.closest('[data-workspace-main="true"]')) return 'main';
+      return null;
+    };
+
+    let windowFocused = document.hasFocus();
+
+    const recompute = () => {
+      if (!windowFocused) {
+        setZone(null);
+        return;
+      }
+      setZone(resolveZone(document.activeElement));
+    };
+
+    const handleFocusIn = (event: FocusEvent) => {
+      windowFocused = true;
+      setZone(resolveZone(event.target as Element | null));
+    };
+
+    const handleFocusOut = (event: FocusEvent) => {
+      const next = event.relatedTarget as Element | null;
+      if (next) {
+        setZone(resolveZone(next));
+        return;
+      }
+      // Фокус ушёл в никуда (body/окно) — пересчитываем после завершения события.
+      window.requestAnimationFrame(recompute);
+    };
+
+    const handleWindowBlur = () => {
+      windowFocused = false;
+      setZone(null);
+    };
+    const handleWindowFocus = () => {
+      windowFocused = true;
+      recompute();
+    };
+
+    // Меню/диалог может открыться без переноса фокуса (например, по правому клику) —
+    // пересчитываем зону после пользовательского действия, когда DOM уже обновлён.
+    let scheduled = false;
+    const scheduleRecompute = () => {
+      if (scheduled) return;
+      scheduled = true;
+      window.requestAnimationFrame(() => {
+        scheduled = false;
+        recompute();
+      });
+    };
+
+    document.addEventListener('focusin', handleFocusIn);
+    document.addEventListener('focusout', handleFocusOut);
+    document.addEventListener('click', scheduleRecompute, true);
+    document.addEventListener('contextmenu', scheduleRecompute, true);
+    document.addEventListener('keydown', scheduleRecompute, true);
+    window.addEventListener('blur', handleWindowBlur);
+    window.addEventListener('focus', handleWindowFocus);
+    recompute();
+
+    return () => {
+      document.removeEventListener('focusin', handleFocusIn);
+      document.removeEventListener('focusout', handleFocusOut);
+      document.removeEventListener('click', scheduleRecompute, true);
+      document.removeEventListener('contextmenu', scheduleRecompute, true);
+      document.removeEventListener('keydown', scheduleRecompute, true);
+      window.removeEventListener('blur', handleWindowBlur);
+      window.removeEventListener('focus', handleWindowFocus);
+      setZone(null);
+    };
+  }, [rootRef]);
+}
+
 export function AppLayout() {
   const user = useAuthStore((s) => s.user);
   const logout = useAuthStore((s) => s.logout);
@@ -110,6 +222,8 @@ export function AppLayout() {
   const f1PendingRef = useRef(false);
   const f1TimerRef = useRef<number | null>(null);
   const noticeTimerRef = useRef<number | null>(null);
+  const workspaceRootRef = useRef<HTMLDivElement | null>(null);
+  useFocusZoneDimming(workspaceRootRef);
 
   const showNotice = useCallback((text: string) => {
     setF1Notice(text);
@@ -892,7 +1006,11 @@ export function AppLayout() {
     }`;
 
   return (
-    <div className="flex h-full overflow-hidden bg-[#1e1f22] text-slate-200">
+    <div
+      ref={workspaceRootRef}
+      data-workspace-root="true"
+      className="flex h-full overflow-hidden bg-[#1e1f22] text-slate-200"
+    >
       <EditorWorkspaceBridge />
       <CloseUnsavedConfirmDialog />
       <LanguageSettingsDialog />
@@ -1076,6 +1194,7 @@ export function AppLayout() {
 
       {sidebarVisible && (
         <aside
+          data-workspace-sidebar="true"
           style={{ width: sidebarWidths[activePanel] }}
           className="flex shrink-0 flex-col border-r border-black/40 bg-[#2b2d30]"
         >
@@ -1112,7 +1231,7 @@ export function AppLayout() {
         </aside>
       )}
 
-      <main className="min-w-0 flex-1 overflow-hidden">
+      <main data-workspace-main="true" className="min-w-0 flex-1 overflow-hidden">
         <Outlet />
       </main>
 
