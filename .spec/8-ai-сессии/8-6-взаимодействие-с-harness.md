@@ -4,8 +4,9 @@
 сообщений/рассуждений/действий/форм/подтверждений через Socket.IO, остановка генерации,
 контекстное окно, восстановление состояния и список созданных/изменённых файлов.
 
-Список AI-сессий (создание, выбор, заголовки, статусы занятости, пресеты) — в
-`.spec/8-ai-сессии/8-1-список-ai-сессий.md`. Безопасный режим и его связка с режимом только
+UI панели и списка AI-сессий — в `.spec/8-ai-сессии/8-1-список-ai-сессий.md`; модель и
+контракты сессий (создание, выбор, заголовки, статусы занятости, пресеты, REST/Socket.IO) — в
+`.spec/8-ai-сессии/8-8-модель-и-контракты-сессий.md`. Безопасный режим и его связка с режимом только
 чтения (RO) — в `.spec/8-ai-сессии/8-2-безопасный-режим.md`; LLM-комментарии к действиям — в
 `.spec/8-ai-сессии/8-3-комментарии-к-действиям.md`; обзорщик спецификации в пустом чате — в
 `.spec/8-ai-сессии/8-4-обзорщик-спецификации.md`; композер, его клавиатура и инлайн-чипы
@@ -38,7 +39,7 @@
   вложениями (`files: [{ uri: <абсолютный file:-URL>, name }]` из `DATA_DIR` — не смешиваются с
   текстом и применяются в том числе в сессии с worktree) и необязательным агентом из
   `OPENCODE_AGENT` (прокидывается в `job.config.opencodeAgent` и далее в переменные воркера).
-- Режим RO (`session.roMode`, см. 8-1/8-2/8-5): `roMode` прокидывается из `onSend` в
+- Режим RO (`session.roMode`, см. 8-8/8-2/8-5): `roMode` прокидывается из `onSend` в
   `HarnessJob.roMode` и `OpencodeRunOptions.roMode`. В RO-сессии ссылки на задачи/спеки — только
   контекст обычного чата: подготовительная логика по `draft`/`done` не запускается (не
   выставляется `session.preparation`, не добавляется предупреждение, не подмешивается
@@ -194,16 +195,10 @@
   `worktree: true` задачи (черновика или уже выполненной) отдельная ветка создаётся сразу и
   подготовка идёт в её worktree, без флага — в основной папке. Промпт подготовительной сессии
   `buildPreparationPrompt` по-прежнему начинается с короткой фразы предупреждения.
-- Удаление чата и связанные данные harness: при `DELETE /api/sessions/:id` сервер, если у
-  сессии есть активный прогон, просит воркер остановиться (`HarnessRunnerService.stopRun`) и
-  ограниченно ждёт завершения (иначе `409` без удаления данных); затем best-effort удаляет
-  связанные сессии OpenCode (`opencodeSessionId` из `sessions` и всех `session_runs`) командой
-  `opencode session delete <id> --standalone` (`OpencodeService.deleteSession`), артефакты
-  прогонов `<DATA_DIR>/opencode/_runs/<sessionId>` и `_history/<sessionId>`
-  (`HarnessRunnerService.deleteSessionArtifacts`, без архивирования) и каталог вложений
-  `<DATA_DIR>/session-attachments/<sessionId>` (`SessionAttachmentsService.removeSessionAttachments`).
-  Ошибки OpenCode/FS не
-  блокируют удаление записи сессии; детали UI-подтверждения и очистки worktree — в 8-1/8-7.
+- Удаление чата и связанные данные harness (остановка активного прогона, удаление
+  OpenCode-сессий, артефактов `_runs`/`_history` и вложений) — в
+  `.spec/8-ai-сессии/8-8-модель-и-контракты-сессий.md` («Как реализовано: Удаление сессии
+  (сервер)»). UI-подтверждение — в 8-1, очистка worktree — в 8-7.
 - Связь с задачами в статусе «В работе»: пока у сессии есть активный прогон (`session_runs`
   `starting`/`running`), задачи из `session.origin.tasks` (`/.task-manager/<id>.md`) и
   `session.worktree.taskId` получают на сервере эффективный статус `in-progress` с
@@ -223,15 +218,11 @@
   после рестарта сервера `onModuleInit` подхватывает активные `session_runs` и незавершённые
   прогоны на диске (`_runs/<sessionId>/job.json`). Черновики композера удаляются при удалении
   сессии.
-- Непрочитанность при завершении прогона: после сохранения ответа/ошибки gateway вызывает
-  `applyRunCompletionUnread(sessionId)` — сессия становится непрочитанной (`sessions.unread =
-  true`, `session:updated { sessionId, unread: true }` владельцу), если открытый чат этой
-  сессии сейчас не виден ни одному сокету владельца (`session:visibility` из 8-1); видимый
-  чат остаётся/становится прочитанным. Правило действует для `consumeRun` (успех и ошибка
-  сохранения), `failRun`, `recoverOrFailRun` (восстановленный ответ) и `replyWithoutRun`.
-  Успешный/восстановленный ответ по-прежнему транслируется в комнату `session:<uuid>`
-  событием `message:done`; видимость чата на клиенте считается по активной панели `ai`,
-  видимому сайдбару и активным окну/вкладке.
+- Непрочитанность при завершении прогона (`applyRunCompletionUnread`, `session:visibility`,
+  `sessions.unread` и точки вызова `consumeRun`/`failRun`/`recoverOrFailRun`/`replyWithoutRun`)
+  — в `.spec/8-ai-сессии/8-8-модель-и-контракты-сессий.md` («Непрочитанные сессии (сервер и
+  стор)»). Успешный/восстановленный ответ по-прежнему транслируется в комнату `session:<uuid>`
+  событием `message:done`.
 - Уведомления о завершении прогона: gateway (`notifyRunFinished` → `emitRunFinished`) шлёт
   владельцу в комнату `user:<ownerId>` событие `session:run-finished { sessionId, projectId,
   title, outcome: 'completed' | 'failed' | 'interrupted', error? }` — один раз на прогон
@@ -289,7 +280,7 @@
 
 | Файл | Роль |
 | --- | --- |
-| `server/src/sessions/sessions.gateway.ts` | Socket.IO: send/form/permission, live-состояние, трансляция событий, фиксация результатов/ошибок, восстановление потерянных прогонов (`recoverOrFailRun`), broadcast комментариев, `notifyTasksChanged` (`tasks:changed`), гейт `in-progress` задач (`buildTaskInProgressMessage`); заголовок сессии и busy-статусы — в 8-1 |
+| `server/src/sessions/sessions.gateway.ts` | Socket.IO: send/form/permission, live-состояние, трансляция событий, фиксация результатов/ошибок, восстановление потерянных прогонов (`recoverOrFailRun`), broadcast комментариев, `notifyTasksChanged` (`tasks:changed`), гейт `in-progress` задач (`buildTaskInProgressMessage`); заголовок сессии и busy-статусы — в 8-8 |
 | `server/src/sessions/sessions.service.ts` | Сообщения/`session_runs`, `setActionComment` под pessimistic-блокировкой, `findSessionContext`, `updateMessage`/`upsertAssistantMessage` |
 | `server/src/sessions/sessions.controller.ts` | Endpoint комментария к действию (см. 8-3), REST вложений сессии (`POST/GET/DELETE /api/sessions/:id/attachments...`) с проверкой владельца через `findOwned` |
 | `server/src/sessions/session-attachments.service.ts` | Хранилище вложений в `<DATA_DIR>/session-attachments/<sessionId>/<attachmentId>/` (`content` + `meta.json`): загрузка base64, список, чтение, удаление, удаление вложений сессии, `resolveForSend` (метаданные + `file:` URL для OpenCode), `markSent`, TTL-очистка неотправленных старше 24 ч |
@@ -303,7 +294,7 @@
 | `server/src/opencode/harness-worker.ts` | Detached-воркер одного прогона: `events.jsonl` (включая `diagnostic` с cwd/env), `state.json`, `result.json`, `worker.pid`, опрос `control/*.json` (`stop`, `form-*`, `permission-reply`), проброс `job.files`/`job.roMode` в `OpencodeService.run` |
 | `server/src/opencode/harness-launcher.ts`, `harness-runner.types.ts`, `opencode.module.ts` | Запуск воркера-сироты, типы (`HarnessJob.safeMode`/`roMode`/`files`), модуль |
 | `server/src/harness/ro-agent-config.ts` | RO-агент OpenCode `dev-brain-ro`: системный промпт, `permissions` (чтение/поиск `allow`, мутации `deny`), `RO_AGENT_PERMISSIONS` и `buildRoSessionPermissions(safeMode)` для связки с safe mode |
-| `server/src/harness/harness-presets.service.ts` | Модель пресета для запуска прогона (пресеты и `opencode.json` — см. 8-1) |
+| `server/src/harness/harness-presets.service.ts` | Модель пресета для запуска прогона (пресеты и `opencode.json` — см. 8-8) |
 | `server/src/entities/session.entity.ts`, `message.entity.ts`, `session-run.entity.ts` | Сущности БД |
 
 ### Клиент
@@ -341,7 +332,7 @@
 ### REST (`/api`, JWT)
 
 Полная таблица REST сессий/сообщений/пресетов — в
-`.spec/8-ai-сессии/8-1-список-ai-сессий.md`. Для harness:
+`.spec/8-ai-сессии/8-8-модель-и-контракты-сессий.md`. Для harness:
 
 | Метод и путь | Назначение |
 | --- | --- |
@@ -362,7 +353,7 @@
 Общие события соединения (`session:join`/`session:leave`/`session:state`, `session:updated`,
 `session:error`, `sessions:subscribe`, `sessions:busy`, `session:busy`,
 `session:visibility` и `session:updated { unread }`) — в
-`.spec/8-ai-сессии/8-1-список-ai-сессий.md`. Ниже — harness-события.
+`.spec/8-ai-сессии/8-8-модель-и-контракты-сессий.md`. Ниже — harness-события.
 
 Клиент → сервер:
 
@@ -388,7 +379,7 @@
 - `tool:event { sessionId, type: 'tool' | 'error', content, action? }`. На клиенте
   `session:error` и `tool:event` с `type: 'error'` пишутся в `actionError` со
   `scope: 'session'`/`sessionId` (лента чата и адресная ошибка панели), а не в общий
-  connection-`error`; обрыв соединения их не затирает (см. 8-1).
+  connection-`error`; обрыв соединения их не затирает (см. 8-8).
 - `context:usage { sessionId, contextUsage: { contextWindow, usedTokens, percent, model?,
   updatedAt } }` — live-обновление заполненности контекста во время прогона.
 - `form:created { sessionId, form }`, `form:settled { sessionId, formId, status: 'answered' |
@@ -634,8 +625,6 @@ reasoning → actions → content.
   обновляется в БД, но внутренняя история OpenCode-диалога в неё не переносится (история
   сообщений остаётся в чате Dev Brain; контекст последних сообщений подмешивается только при
   штатном создании сессии в `onSend`, когда у app-сессии ещё нет `opencodeSessionId`).
-- Уведомлений о завершении прогона harness (всплывающее в приложении и системное при
-  скрытом окне) нет — запланировано в `t-20261231-002757`.
 - Ограничения сессионного worktree (один worktree на сессию, отсутствие push и т.п.) — в 8-7.
 
 ## Где менять
@@ -656,7 +645,8 @@ reasoning → actions → content.
   (`run`, `handleEvent`, `collectProjectManifest`, `completeText`, `streamText`,
   `recoverSessionAnswer`, `deleteSession`, `prepareEnvironment`/`migrateLegacyDataDir`).
 - Удаление чата и артефактов прогонов: `SessionsService.remove`/`performRemove`,
-  `deleteSessionArtifacts` в `harness-runner.service.ts`, UI-подтверждение — в 8-1/8-7.
+  `deleteSessionArtifacts` в `harness-runner.service.ts`, UI-подтверждение — в 8-1, контракт
+  удаления — в 8-8, работа с worktree — в 8-7.
 - Каталог сессии/cwd прогона: `server/src/opencode/opencode-session-location.ts`,
   проверка и перенос `location.directory` в `OpencodeService.run`
   (`GET /api/session/:id`, `POST /api/session/:id/move`), `PWD`/`INIT_CWD` в
@@ -680,5 +670,5 @@ reasoning → actions → content.
 - Формы вопросов: `SessionFormPanel.tsx`, `normalizeForm` в `opencode.service.ts`,
   `buildFormAnswers`/`flushPendingFormAnswer` в `sessions.gateway.ts`.
 - Пресеты/модели: `server/src/harness/harness-presets.service.ts`
-  (`<DATA_DIR>/harness-presets.json`), меню пресета в `WorkspacePage.tsx` (подробно — 8-1).
+  (`<DATA_DIR>/harness-presets.json`), меню пресета в `WorkspacePage.tsx` (подробно — 8-8).
 - Сессионный worktree: см. `.spec/8-ai-сессии/8-7-многозадачность-worktree.md`.
