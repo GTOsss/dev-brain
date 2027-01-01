@@ -504,6 +504,47 @@ class DocumentService {
   }
 
   /**
+   * Закрывает модель файла, открытого без вкладки редактора (например, исходник
+   * спецификации в разделе `Alt+3`). Несохранённые правки не теряются: сначала
+   * пробуем сохранить файл (как `closeTab`); если сохранить не удалось или есть
+   * конфликт, черновик остаётся, а модель не удаляется — повторное открытие
+   * восстановит правки и конфликт.
+   */
+  async closeSpecDocument(
+    projectId: string,
+    projectPath: string,
+    relativePath: string,
+  ): Promise<void> {
+    const { uri } = uriFor(projectPath, relativePath);
+    if (!editorModelService.has(uri)) return;
+    // Файл той же моделью может быть открыт обычной вкладкой общего редактора —
+    // тогда закрытие вкладки в разделе спецификации модель не освобождает.
+    if (useEditorStore.getState().tabs.some((tab) => tab.uri === uri)) return;
+    const meta = editorModelService.getMeta(uri);
+    if (!meta) return;
+    if (editorModelService.isDirty(uri)) {
+      this.clearAutoSaveTimers(uri);
+      this.clearDraftTimer(uri);
+      this.persistDraftSync(uri);
+      if (!useEditorStore.getState().conflicts[uri]) {
+        await this.waitForPendingSave(uri);
+        await this.saveUri(meta.projectId || projectId, uri);
+      }
+      if (editorModelService.isDirty(uri)) return;
+    }
+    this.clearAutoSaveTimers(uri);
+    this.clearDraftTimer(uri);
+    removeFileDraft(meta.projectId, meta.relativePath);
+    if (useEditorStore.getState().conflicts[uri]) {
+      useEditorStore.getState().clearConflict(uri);
+    }
+    useEditorStore.getState().setError(uri, null);
+    editorViewStates.delete(uri);
+    editorModelService.disposeModel(uri);
+    useProblemsStore.getState().clearUri(uri);
+  }
+
+  /**
    * Обновляет открытые вкладки, модели и черновики после переименования файла или папки.
    * Вызывается после успешной операции rename на сервере и до обновления состояния дерева.
    */

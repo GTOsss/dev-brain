@@ -36,7 +36,7 @@ import { useAltHeld } from '@/shared/ui/useAltHeld';
 import { useProjectsStore } from '@/modules/projects/store';
 import { useFileTreeStore } from '@/modules/projects/fileTreeStore';
 import { useEditorStore } from '@/modules/editor/store';
-import { useSpecStore } from '@/modules/spec';
+import { SPEC_REVEAL_EVENT, useSpecStore } from '@/modules/spec';
 import { useWorkspaceStore } from '@/modules/workspace/store';
 import { openSessionById } from '@/modules/sessions/openSession';
 import { useTasksStore } from '../store';
@@ -317,6 +317,33 @@ export function TasksPanel() {
     if (row) setCursorKey(row.key);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedTaskId]);
+
+  // Переход к файлу спецификации (чип карточки задачи, Alt+F1 → задачи и спецификация):
+  // раскрываем его раздел в дереве и ставим курсор на строку файла.
+  useEffect(() => {
+    const handleReveal = (event: Event) => {
+      const detail = (event as CustomEvent<{ relativePath?: string }>).detail;
+      const relativePath = detail?.relativePath;
+      if (!relativePath) return;
+      const key = fileRowKey(relativePath);
+      if (!fullRowByKey.has(key)) return;
+      const ancestors = collectSpecTreeAncestorKeys(fullRows, key);
+      setCollapsed((previous) => {
+        let changed = false;
+        const next = { ...previous };
+        for (const ancestor of ancestors) {
+          if (next[ancestor]) {
+            delete next[ancestor];
+            changed = true;
+          }
+        }
+        return changed ? next : previous;
+      });
+      setCursorKey(key);
+    };
+    window.addEventListener(SPEC_REVEAL_EVENT, handleReveal);
+    return () => window.removeEventListener(SPEC_REVEAL_EVENT, handleReveal);
+  }, [fullRows, fullRowByKey]);
 
   useEffect(() => {
     if (!treeMode) {

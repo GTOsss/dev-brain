@@ -4,6 +4,7 @@ import {
   useRef,
   useState,
   type PointerEvent as ReactPointerEvent,
+  type ReactNode,
 } from 'react';
 import {
   AlertTriangle,
@@ -14,6 +15,7 @@ import {
   FileText,
   Loader2,
   RefreshCw,
+  X,
 } from 'lucide-react';
 import type { MarkdownPreviewMode } from '@/modules/editor/store';
 import { useEditorStore } from '@/modules/editor/store';
@@ -41,6 +43,7 @@ export function SpecMainView() {
   );
   const sections = useSpecStore((state) => state.sections);
   const loading = useSpecStore((state) => state.loading);
+  const openFiles = useSpecStore((state) => state.openFiles);
   const selectedPath = useSpecStore((state) => state.selectedPath);
   const content = useSpecStore((state) => state.content);
   const contentLoading = useSpecStore((state) => state.contentLoading);
@@ -48,6 +51,7 @@ export function SpecMainView() {
   const viewMode = useSpecStore((state) => state.viewMode);
   const setViewMode = useSpecStore((state) => state.setViewMode);
   const selectFile = useSpecStore((state) => state.selectFile);
+  const closeFile = useSpecStore((state) => state.closeFile);
   const editorFocusRequestId = useSpecStore((state) => state.editorFocusRequestId);
   const consumeEditorFocusRequest = useSpecStore(
     (state) => state.consumeEditorFocusRequest,
@@ -62,6 +66,65 @@ export function SpecMainView() {
   const activeFile =
     sections.flatMap((section) => section.files).find((file) => file.relativePath === selectedPath) ??
     null;
+  const specFilesByPath = useMemo(
+    () => new Map(sections.flatMap((section) => section.files).map((file) => [file.relativePath, file])),
+    [sections],
+  );
+  const openFilesBar =
+    openFiles.length > 0 ? (
+      <div
+        data-spec-open-files="true"
+        role="tablist"
+        aria-label="Открытые файлы спецификации"
+        className="flex h-9 shrink-0 items-stretch overflow-x-auto border-b border-black/40 bg-[#2c2c3b]"
+      >
+        {openFiles.map((relativePath) => {
+          const file = specFilesByPath.get(relativePath) ?? null;
+          const title = file?.title || formatSpecPath(relativePath);
+          const active = relativePath === selectedPath;
+          return (
+            <div
+              key={relativePath}
+              role="tab"
+              aria-selected={active}
+              data-spec-open-file={relativePath}
+              data-spec-open-file-active={active ? 'true' : 'false'}
+              title={relativePath}
+              onClick={() => {
+                if (!active) void selectFile(relativePath);
+              }}
+              onAuxClick={(event) => {
+                if (event.button === 1) void closeFile(relativePath);
+              }}
+              className={`group flex min-w-[120px] max-w-[240px] shrink-0 cursor-pointer items-center gap-1.5 border-r border-black/30 px-2.5 text-xs transition ${
+                active
+                  ? 'bg-[#343445] text-[#d0d0d9]'
+                  : 'bg-[#2c2c3b] text-slate-400 hover:bg-[#3a384d] hover:text-[#d0d0d9]'
+              }`}
+            >
+              <FileText
+                size={13}
+                className={`shrink-0 ${active ? 'text-blue-400' : 'text-slate-500'}`}
+              />
+              <span className="min-w-0 flex-1 truncate">{title}</span>
+              <button
+                type="button"
+                data-spec-open-file-close={relativePath}
+                title="Закрыть файл спецификации (Ctrl+F4)"
+                aria-label={`Закрыть ${title}`}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  void closeFile(relativePath);
+                }}
+                className="rounded p-0.5 text-slate-500 opacity-70 transition hover:bg-white/10 hover:text-white group-hover:opacity-100"
+              >
+                <X size={12} />
+              </button>
+            </div>
+          );
+        })}
+      </div>
+    ) : null;
 
   // Git-изменения считаются для открытой модели (в том числе в режиме «Превью»),
   // чтобы счётчик в шапке и декорации исходника были готовы при переключении режима.
@@ -196,36 +259,34 @@ export function SpecMainView() {
   };
 
   if (!activeFile) {
-    if (loading || contentLoading) {
-      return (
-        <div
-          data-spec-viewer="true"
-          className="flex h-full items-center justify-center bg-[#1e1f22] p-6 text-sm text-slate-500"
-        >
-          <span className="inline-flex items-center gap-2">
-            <Loader2 size={14} className="animate-spin" /> Загрузка…
-          </span>
+    const emptyState = (contentNode: ReactNode) => (
+      <div
+        ref={viewerRef}
+        data-spec-viewer="true"
+        tabIndex={-1}
+        className="flex h-full min-h-0 min-w-0 flex-col bg-[#1e1f22] outline-none"
+      >
+        {openFilesBar}
+        <div className="flex flex-1 items-center justify-center p-6 text-center text-sm text-slate-500">
+          {contentNode}
         </div>
+      </div>
+    );
+    if (loading || contentLoading) {
+      return emptyState(
+        <span className="inline-flex items-center gap-2">
+          <Loader2 size={14} className="animate-spin" /> Загрузка…
+        </span>,
       );
     }
     if (sections.length === 0) {
-      return (
-        <div
-          data-spec-viewer="true"
-          className="flex h-full items-center justify-center bg-[#1e1f22] p-6 text-sm text-slate-500"
-        >
+      return emptyState(
+        <>
           Спецификация проекта не найдена — папка <span className="mx-1 font-mono">.spec</span> отсутствует или пуста.
-        </div>
+        </>,
       );
     }
-    return (
-      <div
-        data-spec-viewer="true"
-        className="flex h-full items-center justify-center bg-[#1e1f22] p-6 text-sm text-slate-500"
-      >
-        Выберите файл в дереве спецификации слева, чтобы открыть его.
-      </div>
-    );
+    return emptyState('Выберите файл в дереве спецификации слева, чтобы открыть его.');
   }
 
   const displayContent = modelUri ? liveContent : content;
@@ -275,6 +336,7 @@ export function SpecMainView() {
       tabIndex={-1}
       className="flex h-full min-h-0 min-w-0 flex-col bg-[#1e1f22] outline-none"
     >
+      {openFilesBar}
       <div className="flex min-h-11 shrink-0 flex-wrap items-center gap-2 border-b border-black/40 bg-[#2b2d30] px-4 py-1.5">
         <FileText size={15} className="shrink-0 text-blue-400" />
         <span className="min-w-0 truncate text-sm font-medium text-slate-100">

@@ -8,9 +8,25 @@ import type {
   ProjectSpecTree,
 } from '@/shared/types';
 import type { MarkdownPreviewMode } from '@/modules/editor/store';
+import { documentService } from '@/modules/editor/documents/documentService';
+import { useProjectsStore } from '@/modules/projects/store';
 import { findFirstSpecFile, normalizeSpecRelativePath, resolveSpecLink } from './links';
 
 const SPEC_VIEWER_MODE_KEY = 'dev-brain:spec-viewer-mode';
+
+/** Событие просьбы раскрыть файл `.spec/` в дереве `TasksPanel` (после `openPath`). */
+export const SPEC_REVEAL_EVENT = 'dev-brain:spec-reveal';
+
+function emitSpecReveal(relativePath: string) {
+  if (typeof window === 'undefined') return;
+  window.dispatchEvent(new CustomEvent(SPEC_REVEAL_EVENT, { detail: { relativePath } }));
+}
+
+function releaseSpecDocument(projectId: string, relativePath: string) {
+  const project = useProjectsStore.getState().projects.find((item) => item.id === projectId);
+  if (!project) return;
+  void documentService.closeSpecDocument(project.id, project.path, `.spec/${relativePath}`);
+}
 
 function readViewMode(): MarkdownPreviewMode {
   try {
@@ -42,6 +58,9 @@ interface SpecState {
   loading: boolean;
   error: string | null;
   expanded: Record<string, boolean>;
+  /** Открытые файлы спецификации (пути внутри `.spec/`, без дублей; порядок открытия). */
+  openFiles: string[];
+  /** Активный (показываемый в `SpecMainView`) файл из `openFiles`. */
   selectedPath: string | null;
   content: string;
   contentLoading: boolean;
@@ -55,6 +74,10 @@ interface SpecState {
   selectFile: (relativePath: string) => Promise<void>;
   clearSelection: () => void;
   openPath: (rawPath: string) => Promise<boolean>;
+  /** Закрыть файл из `openFiles`; активный закрывается с переходом к соседнему файлу. */
+  closeFile: (rawPath: string) => Promise<void>;
+  /** Переключить активный открытый файл спецификации по кругу. */
+  switchFile: (direction: 'prev' | 'next') => Promise<boolean>;
   toggleSection: (sectionName: string) => void;
   setSectionExpanded: (sectionName: string, expanded: boolean) => void;
   expandAll: () => void;
@@ -76,6 +99,7 @@ export const useSpecStore = create<SpecState>((set, get) => ({
   loading: false,
   error: null,
   expanded: {},
+  openFiles: [],
   selectedPath: null,
   content: '',
   contentLoading: false,
@@ -94,6 +118,7 @@ export const useSpecStore = create<SpecState>((set, get) => ({
         loading: false,
         error: null,
         expanded: {},
+        openFiles: [],
         selectedPath: null,
         content: '',
         contentLoading: false,
@@ -117,6 +142,7 @@ export const useSpecStore = create<SpecState>((set, get) => ({
         ? {
             sections: [],
             expanded: {},
+            openFiles: [],
             selectedPath: null,
             content: '',
             contentLoading: false,
@@ -134,9 +160,22 @@ export const useSpecStore = create<SpecState>((set, get) => ({
         error: null,
         loadedProjectId: projectId,
       });
-      const selected = get().selectedPath;
+      const current = get();
+      const validOpenFiles = current.openFiles.filter((path) => hasFile(tree.sections, path));
+      if (validOpenFiles.length !== current.openFiles.length) {
+        set({ openFiles: validOpenFiles });
+      }
+      const selected = current.selectedPath;
       if (selected && hasFile(tree.sections, selected)) {
+        if (!validOpenFiles.includes(selected)) {
+          set({ openFiles: [...validOpenFiles, selected] });
+        }
         if (options.force) await get().selectFile(selected);
+        return;
+      }
+      const restore = validOpenFiles[0] ?? null;
+      if (restore) {
+        void get().selectFile(restore);
         return;
       }
       const first = findFirstSpecFile(tree.sections);
@@ -178,6 +217,7 @@ export const useSpecStore = create<SpecState>((set, get) => ({
     const target = resolved?.kind === 'file' ? resolved.relativePath : relativePath;
     set((state) => ({
       selectedPath: target,
+      openFiles: state.openFiles.includes(target) ? state.openFiles : [...state.openFiles, target],
       contentLoading: true,
       contentError: null,
       expanded:
@@ -209,13 +249,8 @@ export const useSpecStore = create<SpecState>((set, get) => ({
   },
 
   clearSelection: () => {
-    contentSeq += 1;
-    set({
-      selectedPath: null,
-      content: '',
-      contentLoading: false,
-      contentError: null,
-    });
+    // Выбор задачи / переход на карточку не закрывает вкладки спецификации:
+    // список открытых файлов и активный файл сохраняются для возврата в раздел.
   },
 
   openPath: async (rawPath) => {
@@ -235,6 +270,7 @@ export const useSpecStore = create<SpecState>((set, get) => ({
     if (!resolved) return false;
     if (resolved.kind === 'file') {
       await state.selectFile(resolved.relativePath);
+      emitSpecReveal(resolved.relativePath);
       return true;
     }
     set((current) => ({
@@ -243,10 +279,67 @@ export const useSpecStore = create<SpecState>((set, get) => ({
     const first = resolved.section.files[0];
     if (first) {
       await get().selectFile(first.relativePath);
+      emitSpecReveal(first.relativePath);
     } else {
       contentSeq += 1;
       set({ selectedPath: null, content: '', contentLoading: false, contentError: null });
     }
+    return true;
+  },
+
+  closeFile: async (rawPath) => {
+    const projectId = get().projectId;
+    const relativePath = normalizeSpecRelativePath(rawPath);
+    if (!projectId || !relativePath) return;
+    const state = get();
+    const index = state.openFiles.indexOf(relativePath);
+    if (index === -1) return;
+    const nextOpenFiles = state.openFiles.filter((path) => path !== relativePath);
+    const wasActive = state.selectedPath === relativePath;
+    if (!wasActive) {
+      set({ openFiles: nextOpenFiles });
+      releaseSpecDocument(projectId, relativePath);
+      return;
+    }
+    if (nextOpenFiles.length === 0) {
+      contentSeq += 1;
+      set({
+        openFiles: [],
+        selectedPath: null,
+        content: '',
+        contentLoading: false,
+        contentError: null,
+      });
+      releaseSpecDocument(projectId, relativePath);
+      return;
+    }
+    const nextPath = nextOpenFiles[Math.min(index, nextOpenFiles.length - 1)];
+    if (!nextPath) {
+      set({ openFiles: nextOpenFiles, selectedPath: null, content: '', contentLoading: false, contentError: null });
+      releaseSpecDocument(projectId, relativePath);
+      return;
+    }
+    set({ openFiles: nextOpenFiles });
+    await get().selectFile(nextPath);
+    releaseSpecDocument(projectId, relativePath);
+    get().requestEditorFocus();
+  },
+
+  switchFile: async (direction) => {
+    const state = get();
+    const { openFiles, selectedPath } = state;
+    if (openFiles.length === 0) return false;
+    const step = direction === 'next' ? 1 : -1;
+    const currentIndex = selectedPath ? openFiles.indexOf(selectedPath) : -1;
+    const next =
+      currentIndex === -1
+        ? direction === 'next'
+          ? openFiles[0]
+          : openFiles[openFiles.length - 1]
+        : openFiles[(currentIndex + step + openFiles.length) % openFiles.length];
+    if (!next) return false;
+    if (next === selectedPath) return false;
+    await state.selectFile(next);
     return true;
   },
 

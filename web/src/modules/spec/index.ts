@@ -1,5 +1,5 @@
 export { SpecMainView } from './components/SpecMainView';
-export { useSpecStore } from './store';
+export { SPEC_REVEAL_EVENT, useSpecStore } from './store';
 export {
   resolveSpecLink,
   normalizeSpecRelativePath,

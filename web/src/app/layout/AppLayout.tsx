@@ -28,6 +28,7 @@ import {
   useGitHistoryStore,
 } from '@/modules/git';
 import { SpecViewSwitcher, TasksPanel, useTasksStore } from '@/modules/tasks';
+import { useSpecStore } from '@/modules/spec';
 import {
   RuntimeApplyOverlay,
   RuntimeConfirmDialog,
@@ -99,6 +100,7 @@ export function AppLayout() {
   const outlineOpen = useEditorStore((s) => s.outlineOpen);
 
   const [f1MenuOpen, setF1MenuOpen] = useState(false);
+  const [f1SubmenuOpen, setF1SubmenuOpen] = useState(false);
   const [f1Notice, setF1Notice] = useState<string | null>(null);
   const f1PendingRef = useRef(false);
   const f1TimerRef = useRef<number | null>(null);
@@ -116,6 +118,7 @@ export function AppLayout() {
   const closeF1Menu = useCallback(() => {
     f1PendingRef.current = false;
     setF1MenuOpen(false);
+    setF1SubmenuOpen(false);
     if (f1TimerRef.current !== null) {
       window.clearTimeout(f1TimerRef.current);
       f1TimerRef.current = null;
@@ -177,12 +180,78 @@ export function AppLayout() {
     );
   }, [showNotice]);
 
+  const revealActiveFileInTasksSpecView = useCallback(async () => {
+    const editorState = useEditorStore.getState();
+    const activeTab = editorState.tabs.find((tab) => tab.uri === editorState.activeUri);
+    const treeState = useFileTreeStore.getState();
+    const relativePath = activeTab?.relativePath ?? treeState.openedFilePath ?? null;
+    if (!relativePath) {
+      showNotice('Нет открытого файла для перехода в «Задачи и спецификация»');
+      return;
+    }
+    if (!useProjectsStore.getState().activeProjectId) {
+      showNotice('Сначала откройте проект');
+      return;
+    }
+    if (relativePath.startsWith('.spec/')) {
+      const workspace = useWorkspaceStore.getState();
+      void useTasksStore.getState().selectTask(null);
+      workspace.setTasksSidebarView('all');
+      workspace.setTasksMainView('spec');
+      workspace.setPanel('tasks');
+      await useSpecStore.getState().openPath(relativePath);
+      return;
+    }
+    if (relativePath.startsWith('.task-manager/')) {
+      const projectId = useProjectsStore.getState().activeProjectId;
+      let tasksState = useTasksStore.getState();
+      if (tasksState.projectId !== projectId) {
+        await tasksState.load(projectId);
+        tasksState = useTasksStore.getState();
+      }
+      const taskId = relativePath.slice('.task-manager/'.length).replace(/\.md$/i, '');
+      const task =
+        tasksState.tasks.find((item) => item.path === relativePath) ??
+        tasksState.tasks.find((item) => item.id === taskId) ??
+        null;
+      if (!task) {
+        showNotice('Задача для открытого файла не найдена');
+        return;
+      }
+      useWorkspaceStore.getState().setPanel('tasks');
+      await tasksState.selectTask(task.id);
+      return;
+    }
+    showNotice('Переход в «Задачи и спецификация» доступен только для файлов .spec/ и .task-manager/');
+  }, [showNotice]);
+
+  const selectF1SubmenuTarget = useCallback(
+    (target: 'project' | 'tasks') => {
+      closeF1Menu();
+      if (target === 'project') {
+        revealActiveFileInProjectView();
+      } else {
+        void revealActiveFileInTasksSpecView();
+      }
+    },
+    [closeF1Menu, revealActiveFileInProjectView, revealActiveFileInTasksSpecView],
+  );
+
   const selectF1Target = useCallback(
     (digit: '1' | '2' | '3') => {
-      closeF1Menu();
       if (digit === '1') {
-        revealActiveFileInProjectView();
-      } else if (digit === '2') {
+        setF1SubmenuOpen(true);
+        if (f1TimerRef.current !== null) window.clearTimeout(f1TimerRef.current);
+        f1TimerRef.current = window.setTimeout(() => {
+          f1TimerRef.current = null;
+          f1PendingRef.current = false;
+          setF1MenuOpen(false);
+          setF1SubmenuOpen(false);
+        }, 4000);
+        return;
+      }
+      closeF1Menu();
+      if (digit === '2') {
         showNotice('Закладки пока не реализованы');
       } else {
         const store = useEditorStore.getState();
@@ -191,7 +260,7 @@ export function AppLayout() {
         showNotice(next ? 'Структура файла включена' : 'Структура файла выключена');
       }
     },
-    [closeF1Menu, revealActiveFileInProjectView, showNotice],
+    [closeF1Menu, showNotice],
   );
 
   const openF1Menu = useCallback(() => {
@@ -201,11 +270,13 @@ export function AppLayout() {
     }
     f1PendingRef.current = true;
     setF1MenuOpen(true);
+    setF1SubmenuOpen(false);
     if (f1TimerRef.current !== null) window.clearTimeout(f1TimerRef.current);
     f1TimerRef.current = window.setTimeout(() => {
       f1TimerRef.current = null;
       f1PendingRef.current = false;
       setF1MenuOpen(false);
+      setF1SubmenuOpen(false);
     }, 4000);
   }, [closeF1Menu]);
 
@@ -360,7 +431,8 @@ export function AppLayout() {
         return;
       }
 
-      // Alt+F1 — выбор цели перехода (1 — Project View, 2 — закладки, 3 — структура файла).
+      // Alt+F1 — выбор цели перехода (1 → подпункт Project View / Задачи и спецификация,
+      // 2 — закладки, 3 — структура файла).
       if (event.code === 'F1' && event.altKey && !isMod && !event.shiftKey) {
         event.preventDefault();
         event.stopPropagation();
@@ -370,29 +442,58 @@ export function AppLayout() {
       }
 
       if (f1PendingRef.current) {
-        const digitMatch = /^(Digit|Numpad)([123])$/.exec(event.code);
-        if (digitMatch && !event.altKey && !isMod) {
-          event.preventDefault();
-          event.stopPropagation();
-          if (event.repeat) return;
-          selectF1Target(digitMatch[2] as '1' | '2' | '3');
-          return;
-        }
-        if (event.code === 'Escape') {
-          event.preventDefault();
-          event.stopPropagation();
+        if (f1SubmenuOpen) {
+          const submenuMatch = /^(Digit|Numpad)([12])$/.exec(event.code);
+          if (submenuMatch && !event.altKey && !isMod) {
+            event.preventDefault();
+            event.stopPropagation();
+            if (event.repeat) return;
+            selectF1SubmenuTarget(submenuMatch[2] === '1' ? 'project' : 'tasks');
+            return;
+          }
+          if (event.code === 'Escape') {
+            event.preventDefault();
+            event.stopPropagation();
+            closeF1Menu();
+            return;
+          }
+          // Любая другая клавиша закрывает подпункт/меню и обрабатывается как обычно.
           closeF1Menu();
-          return;
+        } else {
+          const digitMatch = /^(Digit|Numpad)([123])$/.exec(event.code);
+          if (digitMatch && !event.altKey && !isMod) {
+            event.preventDefault();
+            event.stopPropagation();
+            if (event.repeat) return;
+            selectF1Target(digitMatch[2] as '1' | '2' | '3');
+            return;
+          }
+          if (event.code === 'Escape') {
+            event.preventDefault();
+            event.stopPropagation();
+            closeF1Menu();
+            return;
+          }
+          // Любая другая клавиша отменяет выбор цели и обрабатывается как обычно.
+          closeF1Menu();
         }
-        // Любая другая клавиша отменяет выбор цели и обрабатывается как обычно.
-        closeF1Menu();
       }
 
-      // Ctrl+F4 — закрыть активную вкладку редактора и сфокусировать соседний файл.
+      // Ctrl+F4 — в режиме спецификации закрыть активный открытый файл спеки,
+      // в остальных контекстах — активную вкладку редактора.
       if (isCloseEditorTabShortcut(event)) {
         event.preventDefault();
         event.stopPropagation();
         if (event.repeat) return;
+        const workspace = useWorkspaceStore.getState();
+        if (workspace.activePanel === 'tasks' && workspace.tasksMainView === 'spec') {
+          const specState = useSpecStore.getState();
+          const activePath = specState.selectedPath;
+          if (activePath && specState.openFiles.includes(activePath)) {
+            void specState.closeFile(activePath);
+            return;
+          }
+        }
         void closeActiveEditorTab();
         return;
       }
@@ -440,6 +541,23 @@ export function AppLayout() {
           useWorkspaceStore.getState().cycleTasksSidebarView(direction);
           focusTasksSidebarList();
           return;
+        }
+        // Вне сайдбара и SpecPicker в режиме просмотра спецификации Alt+←/→
+        // переключает активный открытый файл спецификации по кругу.
+        const workspace = useWorkspaceStore.getState();
+        if (workspace.activePanel === 'tasks' && workspace.tasksMainView === 'spec') {
+          const specState = useSpecStore.getState();
+          if (specState.openFiles.length > 0) {
+            event.preventDefault();
+            event.stopPropagation();
+            if (event.repeat) return;
+            const direction =
+              event.code === 'ArrowRight' || event.key === 'ArrowRight' ? 'next' : 'prev';
+            void specState.switchFile(direction).then((switched) => {
+              if (switched) useSpecStore.getState().requestEditorFocus();
+            });
+            return;
+          }
         }
       }
 
@@ -729,7 +847,14 @@ export function AppLayout() {
     };
     window.addEventListener('keydown', onKeyDown, true);
     return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [closeF1Menu, openF1Menu, selectF1Target, copyRelativePath]);
+  }, [
+    closeF1Menu,
+    openF1Menu,
+    selectF1Target,
+    selectF1SubmenuTarget,
+    copyRelativePath,
+    f1SubmenuOpen,
+  ]);
 
   const panelButtonClass = (active: boolean) =>
     `relative flex h-11 w-11 items-center justify-center rounded-lg transition ${
@@ -971,17 +1096,68 @@ export function AppLayout() {
           </div>
           <button
             type="button"
+            data-f1-menu-item="1"
+            aria-haspopup="menu"
+            aria-expanded={f1SubmenuOpen}
             onClick={() => selectF1Target('1')}
-            className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-xs text-slate-200 transition hover:bg-white/10 hover:text-white"
+            className={`flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-xs transition hover:bg-white/10 hover:text-white ${
+              f1SubmenuOpen ? 'bg-white/10 text-white' : 'text-slate-200'
+            }`}
           >
             <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded border border-slate-600 bg-[#1e1f22] font-mono text-[10px] text-slate-300">
               1
             </span>
             <span className="min-w-0 flex-1">
-              <span className="block font-medium">Project View</span>
-              <span className="block text-[10px] text-slate-500">Найти активный файл в дереве проекта</span>
+              <span className="block font-medium">Перейти к активному файлу</span>
+              <span className="block text-[10px] text-slate-500">
+                Выбрать цель: Project View или Задачи и спецификация
+              </span>
             </span>
+            <span className="shrink-0 text-slate-500">›</span>
           </button>
+          {f1SubmenuOpen && (
+            <div
+              data-f1-submenu="true"
+              role="menu"
+              aria-label="Цель перехода"
+              className="mb-1 ml-4 mt-0.5 flex flex-col gap-0.5 border-l border-slate-700 pl-1.5"
+            >
+              <button
+                type="button"
+                role="menuitem"
+                data-f1-submenu-target="project"
+                onClick={() => selectF1SubmenuTarget('project')}
+                className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-xs text-slate-200 transition hover:bg-white/10 hover:text-white"
+              >
+                <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded border border-slate-600 bg-[#1e1f22] font-mono text-[10px] text-slate-300">
+                  1
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="block font-medium">Project View (Alt+1)</span>
+                  <span className="block text-[10px] text-slate-500">
+                    Найти активный файл в дереве проекта
+                  </span>
+                </span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                data-f1-submenu-target="tasks"
+                onClick={() => selectF1SubmenuTarget('tasks')}
+                className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-xs text-slate-200 transition hover:bg-white/10 hover:text-white"
+              >
+                <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded border border-slate-600 bg-[#1e1f22] font-mono text-[10px] text-slate-300">
+                  2
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="block font-medium">Задачи и спецификация (Alt+3)</span>
+                  <span className="block text-[10px] text-slate-500">
+                    Открыть активный файл .spec/ или .task-manager/
+                  </span>
+                </span>
+              </button>
+            </div>
+          )}
           <button
             type="button"
             onClick={() => selectF1Target('2')}
