@@ -940,6 +940,16 @@ export class OpencodeService {
     return record._tag === 'ModelNotFoundError';
   }
 
+  private isTimeoutError(error: unknown): boolean {
+    if (!error || typeof error !== 'object') return false;
+    const record = error as { name?: unknown; code?: unknown };
+    return (
+      record.name === 'TimeoutError' ||
+      record.name === 'AbortError' ||
+      record.code === 'ABORT_ERR'
+    );
+  }
+
   /**
    * Чистый одноразовый вызов LLM через stateless endpoint OpenCode
    * (`POST /api/experimental/generate/text`). Без сессии, инструментов, MCP,
@@ -1000,27 +1010,37 @@ export class OpencodeService {
 
       // После старта сервера провайдеры и модели подгружаются асинхронно:
       // первые запросы могут вернуть ModelNotFoundError, хотя модель есть.
+      // readyDeadline ограничивает только окно повторов прогрева модели,
+      // а сам запрос ждёт до общего дедлайна timeoutMs.
       const MODEL_READY_TIMEOUT_MS = 15000;
       const MODEL_READY_RETRY_INTERVAL_MS = 300;
+      const overallDeadline = Date.now() + timeoutMs;
       const readyDeadline = Date.now() + Math.min(timeoutMs, MODEL_READY_TIMEOUT_MS);
 
       let parsed: unknown = null;
       for (;;) {
-        const attemptTimeoutMs = Math.max(
-          1000,
-          Math.min(timeoutMs, readyDeadline - Date.now() || timeoutMs),
-        );
-        const response = await fetch(`${server.baseUrl}/api/experimental/generate/text`, {
-          method: 'POST',
-          headers: {
-            Authorization: server.authHeader,
-            Accept: 'application/json',
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({ prompt, ...(modelRef ? { model: modelRef } : {}) }),
-          signal: AbortSignal.timeout(attemptTimeoutMs),
-        });
-        const raw = await response.text();
+        const remainingMs = Math.max(1000, overallDeadline - Date.now());
+        let response: Response;
+        let raw: string;
+        try {
+          response = await fetch(`${server.baseUrl}/api/experimental/generate/text`, {
+            method: 'POST',
+            headers: {
+              Authorization: server.authHeader,
+              Accept: 'application/json',
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({ prompt, ...(modelRef ? { model: modelRef } : {}) }),
+            signal: AbortSignal.timeout(remainingMs),
+          });
+          raw = await response.text();
+        } catch (error) {
+          if (this.isTimeoutError(error)) {
+            const timeoutSeconds = Math.max(1, Math.round(timeoutMs / 1000));
+            throw new Error(`LLM не ответила за отведённое время (${timeoutSeconds} с)`);
+          }
+          throw error;
+        }
         parsed = null;
         if (raw) {
           try {
@@ -1033,7 +1053,8 @@ export class OpencodeService {
 
         const canRetry =
           this.isModelNotFoundError(parsed) &&
-          Date.now() + MODEL_READY_RETRY_INTERVAL_MS < readyDeadline;
+          Date.now() + MODEL_READY_RETRY_INTERVAL_MS < readyDeadline &&
+          Date.now() + MODEL_READY_RETRY_INTERVAL_MS < overallDeadline;
         if (!canRetry) {
           throw new Error(this.extractApiError(parsed, response.status));
         }
