@@ -88,6 +88,8 @@ interface RunRef {
   persisted: boolean;
 }
 
+type RunFinishOutcome = 'completed' | 'failed' | 'interrupted';
+
 const LOST_RUN_ERROR =
   'Ответ от harness утерян: данные прогона потеряны до сохранения результата, восстановить его из сессии OpenCode не удалось. Попробуйте отправить сообщение ещё раз.';
 const WORKER_LOST_ERROR =
@@ -386,6 +388,8 @@ export class SessionsGateway implements OnGatewayConnection, OnGatewayDisconnect
    * Нужно, чтобы завершение прогона не помечало видимый чат непрочитанным.
    */
   private readonly visibleSessions = new Map<string, { ownerId: string; sessionId: string }>();
+  /** Уже разосланные уведомления о завершении прогонов (`runId`) — одно на прогон. */
+  private readonly finishedRunNotices = new Set<string>();
 
   constructor(
     private readonly jwt: JwtService,
@@ -424,6 +428,51 @@ export class SessionsGateway implements OnGatewayConnection, OnGatewayDisconnect
   /** Сообщает владельцу, что эффективные статусы задач проекта могли измениться. */
   notifyTasksChanged(ownerId: string, projectId: string): void {
     this.server?.to(this.userRoom(ownerId)).emit('tasks:changed', { projectId });
+  }
+
+  /**
+   * Уведомляет владельца о живом завершении прогона сессии (успех/ошибка/остановка).
+   * Одно уведомление на прогон (`runId`); `emitRunFinished` шлёт событие в комнату
+   * пользователя, чтобы toast появился и для фоновой сессии другого раздела.
+   */
+  private notifyRunFinished(
+    runId: string,
+    sessionId: string,
+    outcome: RunFinishOutcome,
+    error?: string | null,
+  ): void {
+    if (!runId || this.finishedRunNotices.has(runId)) return;
+    this.finishedRunNotices.add(runId);
+    if (this.finishedRunNotices.size > 500) {
+      const oldest = this.finishedRunNotices.values().next().value;
+      if (oldest) this.finishedRunNotices.delete(oldest);
+    }
+    void this.emitRunFinished(sessionId, outcome, error);
+  }
+
+  private async emitRunFinished(
+    sessionId: string,
+    outcome: RunFinishOutcome,
+    error?: string | null,
+  ): Promise<void> {
+    try {
+      const session = await this.sessions.findById(sessionId);
+      if (!session) return;
+      const title =
+        cleanSessionTitle(session.title) || session.title?.trim() || 'AI-сессия';
+      const trimmedError = (error ?? '').trim();
+      this.server?.to(this.userRoom(session.ownerId)).emit('session:run-finished', {
+        sessionId,
+        projectId: session.projectId,
+        title,
+        outcome,
+        ...(outcome === 'failed' && trimmedError ? { error: trimmedError } : {}),
+      });
+    } catch (err) {
+      this.logger.warn(
+        `Не удалось отправить уведомление о завершении прогона сессии ${sessionId}: ${errorMessage(err)}`,
+      );
+    }
   }
 
   /** Видит ли кто-то из сокетов владельца открытый чат этой сессии прямо сейчас. */
@@ -1485,6 +1534,12 @@ export class SessionsGateway implements OnGatewayConnection, OnGatewayDisconnect
           `Не удалось архивировать/удалить каталог прогона ${sessionId}: ${errorMessage(error)}`,
         );
       });
+      this.notifyRunFinished(
+        job.runId,
+        sessionId,
+        interrupted ? 'interrupted' : errorText ? 'failed' : 'completed',
+        errorText,
+      );
     } catch (error) {
       // Каталог прогона не удаляем: после перезапуска сервера прогон
       // восстановится и повторит сохранение результата (идемпотентно).
@@ -1505,6 +1560,7 @@ export class SessionsGateway implements OnGatewayConnection, OnGatewayDisconnect
         content: message,
       });
       await this.applyRunCompletionUnread(sessionId);
+      this.notifyRunFinished(job.runId, sessionId, 'failed', message);
     }
   }
 
@@ -1641,6 +1697,7 @@ export class SessionsGateway implements OnGatewayConnection, OnGatewayDisconnect
           this.emitToRoom(`session:${run.sessionId}`, 'message:done', assistantMessage);
         }
         await this.applyRunCompletionUnread(run.sessionId);
+        this.notifyRunFinished(run.runId, run.sessionId, 'completed');
         return true;
       } catch (error) {
         this.logger.warn(
@@ -1699,6 +1756,7 @@ export class SessionsGateway implements OnGatewayConnection, OnGatewayDisconnect
       });
     }
     await this.applyRunCompletionUnread(run.sessionId);
+    this.notifyRunFinished(run.runId, run.sessionId, 'failed', message);
   }
 
   private addPendingPermission(

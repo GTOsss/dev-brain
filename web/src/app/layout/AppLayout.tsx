@@ -34,6 +34,7 @@ import {
   isRuntimeApplyInProgress,
   useRuntimeStore,
 } from '@/modules/runtime';
+import { RunNotificationToastHost } from '@/modules/notifications';
 import { HelpMenu } from './HelpMenu';
 import { PANEL_WIDTH_STEP, useWorkspaceStore } from '@/modules/workspace';
 import {
@@ -720,6 +721,7 @@ export function AppLayout() {
       <RuntimeConfirmDialog />
       <RuntimeApplyOverlay />
       <RuntimeErrorNotice />
+      <RunNotificationToastHost />
       <nav className="flex w-12 shrink-0 flex-col items-center gap-1 border-r border-black/40 bg-[#2b2d30] py-2">
         <button
           type="button"

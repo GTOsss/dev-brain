@@ -3,6 +3,11 @@ import { io, Socket } from 'socket.io-client';
 import { api, ApiError } from '@/shared/api/client';
 import { getApiOrigin, isDesktopRuntime } from '@/shared/api/config';
 import { readSessionDraft, removeSessionDraft } from './drafts';
+import {
+  clearRunNotifications,
+  normalizeRunOutcome,
+  pushRunFinishedNotification,
+} from '@/modules/notifications/store';
 import type {
   ActionCommentAssessment,
   HarnessPreset,
@@ -740,6 +745,30 @@ export const useSessionsStore = create<SessionsState>((set, get) => ({
       });
     });
 
+    // Живое завершение прогона любой сессии текущего проекта (включая фоновые):
+    // сервер шлёт событие один раз на прогон в комнату пользователя.
+    currentSocket.on(
+      'session:run-finished',
+      (payload: {
+        sessionId?: string;
+        projectId?: string;
+        title?: string;
+        outcome?: string;
+        error?: string;
+      }) => {
+        if (!payload?.sessionId) return;
+        const state = get();
+        if (!payload.projectId || payload.projectId !== state.projectId) return;
+        const session = state.sessions.find((item) => item.id === payload.sessionId);
+        pushRunFinishedNotification({
+          sessionId: payload.sessionId,
+          title: payload.title || session?.title || 'AI-сессия',
+          outcome: normalizeRunOutcome(payload.outcome),
+          error: payload.error,
+        });
+      },
+    );
+
     currentSocket.on(
       'session:state',
       (payload: {
@@ -1184,6 +1213,7 @@ export const useSessionsStore = create<SessionsState>((set, get) => ({
   load: async (projectId) => {
     const previous = get().activeSessionId;
     if (previous) socket?.emit('session:leave', { sessionId: previous });
+    clearRunNotifications();
     set({
       projectId,
       sessions: [],
@@ -2205,6 +2235,7 @@ export const useSessionsStore = create<SessionsState>((set, get) => ({
       ...mergeRequests.keys(),
     ]);
     for (const id of pollIds) cancelMergePoll(id);
+    clearRunNotifications();
     set({
       projectId: null,
       sessions: [],

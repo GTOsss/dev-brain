@@ -191,6 +191,25 @@
   Успешный/восстановленный ответ по-прежнему транслируется в комнату `session:<uuid>`
   событием `message:done`; видимость чата на клиенте считается по активной панели `ai`,
   видимому сайдбару и активным окну/вкладке.
+- Уведомления о завершении прогона: gateway (`notifyRunFinished` → `emitRunFinished`) шлёт
+  владельцу в комнату `user:<ownerId>` событие `session:run-finished { sessionId, projectId,
+  title, outcome: 'completed' | 'failed' | 'interrupted', error? }` — один раз на прогон
+  (`runId`, без повторов при `session:join`/реконнекте). Точки вызова: `consumeRun` (успех,
+  ошибка сохранения, остановка), `failRun` (ошибка запуска/прогона/потеря ответа),
+  `recoverOrFailRun` (восстановленный ответ — `completed`); `replyWithoutRun` уведомление не
+  шлёт. Клиент (`web/src/modules/sessions/store.ts`, обработчик `session:run-finished`)
+  принимает событие только для текущего проекта и через `pushRunFinishedNotification`
+  добавляет in-app toast (`web/src/modules/notifications/store.ts`): название сессии и текст
+  «Операция завершена» / «Генерация остановлена пользователем» / «Ошибка: …»; toast
+  автозакрывается (8 с), закрывается вручную, а клик выбирает сессию и переключает
+  рабочую область на панель `ai` (`openSessionById`, см. 8-1/4). Активная и фоновые сессии
+  текущего проекта обрабатываются одинаково, независимо от открытого чата/панели.
+  Глобальный хост `RunNotificationToastHost` смонтирован в `AppLayout` поверх любой панели.
+  При скрытом/неактивном окне (`document.visibilityState !== 'visible'` или
+  `!document.hasFocus()`) и выданном разрешении `Notification.permission === 'granted'`
+  дополнительно показывается системное уведомление (`systemNotification.ts`; клик
+  фокусирует окно и открывает сессию); при отказе/недоступности Notification API любые
+  ошибки API проглатываются и остаётся только in-app toast.
 - Надёжность ответа harness (многоуровневая):
   1. Итоговый ответ сохраняется в `messages` идемпотентно (`upsertAssistantMessage` по заранее
      выделенному `assistantMessageId`); `created_at` всех сообщений задаётся только `now()` БД
@@ -246,7 +265,10 @@
 
 | Файл | Роль |
 | --- | --- |
-| `web/src/modules/sessions/store.ts` | Zustand-стор: сокет, REST, всё live-состояние, обработчики событий harness, actions (`send`, `stopGeneration`, формы, разрешения) |
+| `web/src/modules/sessions/store.ts` | Zustand-стор: сокет, REST, всё live-состояние, обработчики событий harness (включая `session:run-finished` → toast о завершении прогона), actions (`send`, `stopGeneration`, формы, разрешения) |
+| `web/src/modules/notifications/store.ts` | Состояние in-app уведомлений о завершении прогонов (`notifications`, `pushRunFinishedNotification`, `clearRunNotifications`), тексты исходов и автозакрытие |
+| `web/src/modules/notifications/systemNotification.ts` | Системное уведомление через Notification API при скрытом/неактивном окне и выданном разрешении, безопасная обработка отказов/недоступности API |
+| `web/src/modules/notifications/components/RunNotificationToastHost.tsx` | Глобальный хост toast-уведомлений, смонтирован в `AppLayout`; клик открывает сессию (`openSessionById`), крестик закрывает |
 | `web/src/modules/sessions/toolDisplay.ts` | Форматирование `input`/metadata инструментов и summary |
 | `web/src/modules/sessions/actionFolding.ts` | Состояние раскрытия действий, раскрыть/свернуть все |
 | `web/src/modules/sessions/components/SessionMessageList.tsx` | Лента сообщений, таймлайн, live-сообщение, файлы, ответы форм, чипы `/.spec/...` в сообщениях пользователя, автоскролл с привязкой к низу (`pinnedToBottom`), хоткеи сворачивания, навигация по шагам harness (`data-harness-step`, `harness-step-selected`) |
@@ -328,6 +350,10 @@
 - `tasks:changed { projectId }` (в комнату пользователя `user:<id>`): эффективные статусы
   задач проекта могли измениться (старт/завершение прогона сессии); клиент обновляет
   `useTasksStore` (DOM-событие `dev-brain:tasks-changed` → `refresh()`).
+- `session:run-finished { sessionId, projectId, title, outcome: 'completed' | 'failed' |
+  'interrupted', error? }` (в комнату пользователя `user:<ownerId>`): живое завершение
+  прогона сессии — одно событие на прогон, для in-app toast и системного уведомления
+  (см. «Уведомления о завершении прогона»).
 
 ## Как реализовано
 
