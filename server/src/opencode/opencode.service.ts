@@ -499,6 +499,37 @@ export class OpencodeService {
   }
 
   /**
+   * Best-effort удаляет сессию OpenCode (`opencode session delete <id> --standalone`)
+   * в подготовленном окружении. Используется при удалении AI-чата: недоступность
+   * OpenCode или ошибка команды не должны блокировать удаление записи сессии.
+   */
+  async deleteSession(
+    sessionId: string,
+    options: { projectPath?: string } = {},
+  ): Promise<boolean> {
+    if (!sessionId) return false;
+    try {
+      const cwd =
+        options.projectPath && existsSync(options.projectPath)
+          ? path.resolve(options.projectPath)
+          : process.cwd();
+      const prepared = await this.prepareEnvironment(cwd, { warmLocalModels: false });
+      const bin = this.resolveBinary();
+      const deleted = await this.execCapture(
+        bin,
+        ['session', 'delete', sessionId, '--standalone'],
+        cwd,
+        prepared.env,
+        undefined,
+        30000,
+      );
+      return deleted.code === 0;
+    } catch {
+      return false;
+    }
+  }
+
+  /**
    * Аварийное восстановление ответа ассистента из собственного хранилища
    * OpenCode (`opencode session export <id> --standalone`). Используется, если
    * наш detached-прогон потерялся (нет result.json/событий), а OpenCode успел

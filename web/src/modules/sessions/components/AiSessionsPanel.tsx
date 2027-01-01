@@ -32,6 +32,7 @@ import {
   subscribeSessionDrafts,
 } from '../drafts';
 import { SessionChips } from './SessionChips';
+import { SessionDeleteConfirmDialog } from './SessionDeleteConfirmDialog';
 import { SessionPreview } from './SessionPreview';
 import { useTasksStore } from '@/modules/tasks/store';
 import {
@@ -87,6 +88,10 @@ export function AiSessionsPanel() {
   const [previewRect, setPreviewRect] = useState<DOMRect | null>(null);
   const [speedSearch, setSpeedSearch] = useState<SpeedSearchState | null>(null);
   const [contextMenu, setContextMenu] = useState<SessionContextMenuState | null>(null);
+  const [pendingDelete, setPendingDelete] = useState<{
+    ids: string[];
+    clearSelection: boolean;
+  } | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
   const rowRefs = useRef(new Map<string, HTMLDivElement>());
   const speedSearchInputRef = useRef<HTMLInputElement | null>(null);
@@ -151,6 +156,14 @@ export function AiSessionsPanel() {
     }
     setContextMenu(null);
   }, [contextMenu, sessions]);
+
+  useEffect(() => {
+    if (!pendingDelete) return;
+    if (pendingDelete.ids.some((id) => sessions.some((session) => session.id === id))) {
+      return;
+    }
+    setPendingDelete(null);
+  }, [pendingDelete, sessions]);
 
   useEffect(() => {
     if (!speedSearchOpen) return;
@@ -286,16 +299,56 @@ export function AiSessionsPanel() {
     setSelectionAnchorId(anchor);
   };
 
-  const deleteSessions = (ids: string[]) => {
-    const existing = sessions.filter((session) => ids.includes(session.id)).map((s) => s.id);
+  const performDeleteSessions = (
+    ids: string[],
+    options?: { clearSelection?: boolean },
+  ) => {
+    const unique = new Set(ids);
+    const existing = sessions
+      .filter((session) => unique.has(session.id))
+      .map((session) => session.id);
     if (existing.length === 0) return;
-    setSelectedIds(new Set());
-    setSelectionAnchorId(null);
+    if (options?.clearSelection) {
+      setSelectedIds(new Set());
+      setSelectionAnchorId(null);
+    } else {
+      const deleted = new Set(existing);
+      setSelectedIds((previous) => {
+        if (previous.size === 0) return previous;
+        const next = new Set(previous);
+        for (const id of deleted) next.delete(id);
+        return next.size === previous.size ? previous : next;
+      });
+    }
     void (async () => {
       for (const id of existing) {
         await remove(id);
       }
     })();
+  };
+
+  const requestDeleteSessions = (
+    ids: string[],
+    options?: { clearSelection?: boolean },
+  ) => {
+    const unique = new Set(ids);
+    const existing = sessions.filter((session) => unique.has(session.id));
+    if (existing.length === 0) return;
+    const hasActiveWorktree = existing.some(
+      (session) => describeSession(session).worktreeActive,
+    );
+    if (!hasActiveWorktree) {
+      performDeleteSessions(
+        existing.map((session) => session.id),
+        options,
+      );
+      return;
+    }
+    // Подтверждение показываем до любых изменений выбора и списка.
+    setPendingDelete({
+      ids: existing.map((session) => session.id),
+      clearSelection: options?.clearSelection === true,
+    });
   };
 
   const openContextMenuAt = (x: number, y: number, sessionIds: string[]) => {
@@ -471,7 +524,7 @@ export function AiSessionsPanel() {
           : cursorId
             ? [cursorId]
             : [];
-      deleteSessions(ids);
+      requestDeleteSessions(ids, { clearSelection: true });
       return;
     }
 
@@ -879,13 +932,7 @@ export function AiSessionsPanel() {
                     title="Удалить сессию"
                     onClick={(event) => {
                       event.stopPropagation();
-                      setSelectedIds((previous) => {
-                        if (!previous.has(session.id)) return previous;
-                        const next = new Set(previous);
-                        next.delete(session.id);
-                        return next;
-                      });
-                      void remove(session.id);
+                      requestDeleteSessions([session.id]);
                     }}
                     className="absolute right-1.5 top-1/2 -translate-y-1/2 rounded p-1 text-slate-500 opacity-0 transition hover:bg-white/10 hover:text-red-400 focus:opacity-100 group-hover:opacity-100"
                   >
@@ -990,6 +1037,27 @@ export function AiSessionsPanel() {
           </div>
         );
       })()}
+
+      {pendingDelete &&
+        (() => {
+          const pendingTargets = sessions.filter((session) =>
+            pendingDelete.ids.includes(session.id),
+          );
+          if (pendingTargets.length === 0) return null;
+          return (
+            <SessionDeleteConfirmDialog
+              targets={pendingTargets}
+              onCancel={() => setPendingDelete(null)}
+              onConfirm={() => {
+                const pending = pendingDelete;
+                setPendingDelete(null);
+                performDeleteSessions(pending.ids, {
+                  clearSelection: pending.clearSelection,
+                });
+              }}
+            />
+          );
+        })()}
 
       {previewSession && previewRect && (
         <SessionPreview

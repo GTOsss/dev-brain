@@ -146,6 +146,33 @@
   статус, источник — задача с флагом «Отдельная ветка» или ручное включение кнопкой
   «Ветка» — и действие «Вмержить (squash)») показывается в `title`-подсказке при наведении.
 
+### Удаление сессии с worktree
+
+- При удалении AI-чата с активным worktree (кнопка-корзина, `Delete` по выбранным/фокусной,
+  удаление из множественного выбора) клиент показывает модальное подтверждение
+  `SessionDeleteConfirmDialog` (`role="dialog"`, `aria-modal="true"`,
+  `data-session-delete-confirm="true"`): вместе с чатом будут удалены его отдельный
+  git-worktree и ветка (`session.worktree.branch`), незамёрженные изменения потеряются без
+  вмерживания, а связанная сессия harness OpenCode будет удалена. При нескольких выбранных
+  сессиях окно одно: показывает количество выбранных чатов и список веток активных worktree,
+  предупреждает, что удалятся все выбранные чаты с их worktree (включая сессии без ветки).
+  Кнопки «Отмена» и «Удалить чат и ветку»; `Esc`/клик по фону — отмена (выбор и список не
+  меняются), фокус ставится на «Отмена» и возвращается после закрытия. Чаты без активного
+  worktree (включая вмерженную/потерянную ветку) удаляются как раньше, без окна.
+- Сервер (`SessionsService.remove` → `enqueueWorktreeOp(id, performRemove)`):
+  - удаление сериализуется с идущими операциями worktree сессии (`enableWorktree`/
+    `cancelWorktree`); при активном разрешении конфликта или активном merge-job этой сессии
+    возвращается `409 ConflictException` — worktree под мержем не удаляется;
+  - при активном прогоне (`findActiveRunBySession`) воркеру отправляется `stopRun` и
+    ограниченно (10 с) ожидается завершение прогона; если воркер не остановился/не завершился —
+    `409` и данные/worktree не удаляются;
+  - затем best-effort очищаются активный worktree и ветка (`WorktreesService.cleanup`),
+    состояние конфликтов (`removeConflictsForSession`), связанные сессии OpenCode
+    (`opencodeSessionId` сессии и её `session_runs` → `OpencodeService.deleteSession`) и
+    артефакты прогонов `<DATA_DIR>/opencode/_runs/<sessionId>` и `_history/<sessionId>`
+    (`HarnessRunnerService.deleteSessionArtifacts`); ошибки очистки не отменяют удаление;
+  - запись сессии удаляется последней (каскад сообщений/прогонов, ответ `{ ok: true }`).
+
 ### Создание отдельной ветки (worktree) для сессии
 
 - `SessionsGateway.onSend` перед чтением сессии дожидается идущей операции с worktree
@@ -515,15 +542,15 @@
 | `server/src/worktrees/worktrees.module.ts` | Модуль `WorktreesModule` (импортирует `HarnessModule`, провайдит/экспортирует `WorktreesService`, `WorktreeMergeJobsService`) |
 | `server/src/entities/session.entity.ts` | Колонка `sessions.worktree` (jsonb `SessionWorktree \| null`) |
 | `server/src/sessions/sessions.gateway.ts` | В `onSend`: ожидание идущей операции с worktree (`waitForWorktreeCreation`), уважение пред-созданного worktree и отказа `worktreeDisabled` (`shouldAutoCreateWorktreeOnSend`), `findReferencedTasks` + гейт статуса задачи (`ready` выполняется, `in-progress` от другой сессии сразу получает ответ `buildTaskInProgressMessage` через `replyWithoutRun` без запуска, `draft` и `done` помечают сессию `preparation: true` и получают промпт `buildPreparationPrompt` на каждый прогон независимо от флага worktree), `isTaskReadyForWorktree` (только `worktree: true` + `status === 'ready'`), создание worktree по `origin.tasks`/сохранённому `session.origin.tasks` (в том числе для `draft`/`done` с `worktree: true` в подготовительной сессии), выбор `runProjectPath`, `notifySessionWorktree` (включая `worktreeDisabled`), `notifyTasksChanged` (`tasks:changed` после `createRun` и в `finally`), выпуск `cliToken`/`cliApiUrl` для harness; fallback path в `recoverOrFailRun` |
-| `server/src/sessions/sessions.service.ts` | `setSessionWorktree`, `enableWorktree`/`performEnableWorktree` (ручное `taskId: null` и пред-создание по задаче `{ taskId }` с проверкой `isTaskEligibleForTaskWorktree`, снимок метаданных задачи, проверки активного прогона/использованной ветки, сброс `worktreeDisabled`), `cancelWorktree`/`performCancelWorktree` (отмена пред-созданной ветки до первого запуска, удаление worktree/ветки, `disableAuto` → `worktreeDisabled`), очередь операций сессии `enqueueWorktreeOp`/`pendingWorktreeCreations` и `waitForWorktreeCreation`, `mergeWorktree` (проверки `ACTIVE_RUN`/`NOT_FOUND`/активного конфликта, идемпотентность, сообщение по шаблону настроек, single-flight/`MERGE_IN_PROGRESS`, запуск/ожидание detached job, `finalizeMergeJob` с очисткой конфликта), `mergeStatus` (с `hasConflict`/`conflictId`/`conflict`), `getWorktreeConflict`/`getWorktreeConflictFile`/`saveWorktreeConflictFile`/`completeWorktreeConflict`/`cancelWorktreeConflict` (жизненный цикл разрешения, очередь сохранений черновиков), `mergeWorktreeByLocation`, `reconcileWorktrees`, `onModuleInit`/`recoverProjectMerges`/`applyRecoveredMergeJobs` (восстановление прерванных job'ов, `mergedAt`, cleanup, очистка конфликтов) |
+| `server/src/sessions/sessions.service.ts` | `setSessionWorktree`, `enableWorktree`/`performEnableWorktree` (ручное `taskId: null` и пред-создание по задаче `{ taskId }` с проверкой `isTaskEligibleForTaskWorktree`, снимок метаданных задачи, проверки активного прогона/использованной ветки, сброс `worktreeDisabled`), `cancelWorktree`/`performCancelWorktree` (отмена пред-созданной ветки до первого запуска, удаление worktree/ветки, `disableAuto` → `worktreeDisabled`), очередь операций сессии `enqueueWorktreeOp`/`pendingWorktreeCreations` и `waitForWorktreeCreation`, `remove`/`performRemove` (сериализованное удаление чата: проверка активного merge/конфликта `409`, остановка и ожидание активного прогона, best-effort очистка worktree/ветки, конфликтов, OpenCode-сессий и артефактов `_runs`/`_history`), `mergeWorktree` (проверки `ACTIVE_RUN`/`NOT_FOUND`/активного конфликта, идемпотентность, сообщение по шаблону настроек, single-flight/`MERGE_IN_PROGRESS`, запуск/ожидание detached job, `finalizeMergeJob` с очисткой конфликта), `mergeStatus` (с `hasConflict`/`conflictId`/`conflict`), `getWorktreeConflict`/`getWorktreeConflictFile`/`saveWorktreeConflictFile`/`completeWorktreeConflict`/`cancelWorktreeConflict` (жизненный цикл разрешения, очередь сохранений черновиков), `mergeWorktreeByLocation`, `reconcileWorktrees`, `onModuleInit`/`recoverProjectMerges`/`applyRecoveredMergeJobs` (восстановление прерванных job'ов, `mergedAt`, cleanup, очистка конфликтов) |
 | `server/src/sessions/task-worktree.ts` | `isTaskEligibleForTaskWorktree` (`worktree: true` и статус `draft`/`ready`/`done`), `shouldAutoCreateWorktreeOnSend` (нет worktree и не включён `worktreeDisabled`) |
 | `server/src/sessions/session-title.ts` | Очистка заголовков сессий от токенов `/.spec/...` и `/.task-manager/...`, заголовок-заглушка, `taskTitle` ручного worktree |
 | `server/src/sessions/sessions.controller.ts` | `POST /api/sessions/:id/worktree` (ручное включение или `{ taskId }`), `DELETE /api/sessions/:id/worktree` (`{ disableAuto? }` — отмена пред-созданной ветки/отказ), `POST /api/sessions/:id/worktree/merge` + broadcast `session:updated`, `GET /api/sessions/:id/worktree/merge-status`, `GET /api/sessions/:id/worktree/merge-preview`, `GET /api/sessions/:id/worktree/merge-preview/file?path=`, `GET /api/sessions/:id/worktree/diff`, `GET /api/sessions/:id/worktree/diff/file?path=`, `GET /api/sessions/:id/worktree/diff/file/contents?path=`, `GET/DELETE /api/sessions/:id/worktree/conflict`, `GET/PUT /api/sessions/:id/worktree/conflict/file`, `POST /api/sessions/:id/worktree/conflict/complete` + broadcast `session:updated`; в `GET /sessions` — сверка worktree/восстановление job'ов и рассылка обновлений |
 | `server/src/sessions/dto/enable-worktree.dto.ts`, `dto/cancel-worktree.dto.ts`, `dto/save-conflict-file.dto.ts` | DTO тел `POST /sessions/:id/worktree` (`taskId?: string`), `DELETE /sessions/:id/worktree` (`disableAuto?: boolean`) и `PUT /sessions/:id/worktree/conflict/file` (`path`, `content?`, `deleted?`, `resolved?`, `choice?`/`side?`/`take?`) |
 | `server/src/sessions/sessions.module.ts` | Импорт `TasksModule` и `WorktreesModule`, регистрация `WorktreesController` |
-| `server/src/opencode/opencode.service.ts` | `prepareEnvironment`: генерация PATH-обёрток `dev-brain`/`dev-brain.cmd` в `<DATA_DIR>/opencode/bin`; `run`: проброс `DEV_BRAIN_API_URL`/`DEV_BRAIN_TOKEN`/`DEV_BRAIN_SESSION_ID` |
+| `server/src/opencode/opencode.service.ts` | `prepareEnvironment`: генерация PATH-обёрток `dev-brain`/`dev-brain.cmd` в `<DATA_DIR>/opencode/bin`; `run`: проброс `DEV_BRAIN_API_URL`/`DEV_BRAIN_TOKEN`/`DEV_BRAIN_SESSION_ID`; `deleteSession` (`opencode session delete <id> --standalone`) для удаления чата |
 | `server/src/opencode/opencode.types.ts` | `OpencodeRunOptions.appSessionId`/`cliApiUrl`/`cliToken` |
-| `server/src/opencode/harness-runner.service.ts`, `harness-worker.ts` | Передают CLI-токен и URL API в окружение detached-воркера и в `opencode.run` |
+| `server/src/opencode/harness-runner.service.ts`, `harness-worker.ts` | Передают CLI-токен и URL API в окружение detached-воркера и в `opencode.run`; `deleteSessionArtifacts` best-effort удаляет `_runs/<sessionId>` и `_history/<sessionId>` при удалении чата |
 | `server/src/tasks/task-frontmatter.ts` | Разбор/сериализация `worktree`, `type`, `scope`; `normalizeTaskType`/`normalizeTaskScope`, `setTaskWorktreeInContent`, `setTaskMetaFieldInContent`, `TaskUpdateInput` |
 | `server/src/tasks/local-task.provider.ts` | `update` задачи: смена статуса и/или точечная правка `worktree`/`type`/`scope` в frontmatter |
 | `server/src/tasks/task.types.ts` | `ProjectTask.worktree`/`type`/`scope`/`hasBody`/`worktreeDone`, `TaskWorktreeDone`, `TaskProvider.update` |
@@ -543,7 +570,8 @@
 | `web/src/modules/tasks/components/TaskCardHeader.tsx` | Чекбокс «Отдельная ветка» (`data-task-worktree`), выбор `type` и поле `scope` (`data-task-type`/`data-task-scope`) |
 | `web/src/modules/tasks/components/SpecTaskTree.tsx` | Бейдж приоритета и иконка `GitBranch` у задачи с `worktree: true` (в компактном варианте — без чекбокса) |
 | `web/src/modules/sessions/sessionPresentation.ts` | `SessionDotKind` с `worktree`, `getSessionWorktreeOrigin`, `describeSession`: `worktree`/`worktreeOrigin`/`worktreeActive`/`worktreeMerged`/`worktreeMissing`, точка `worktree` (фиолетовая/розовая) |
-| `web/src/modules/sessions/components/AiSessionsPanel.tsx` | Строка ветки/статуса в списке (`data-session-worktree`: `active`/`missing`/`merged`, `data-session-worktree-origin`: `task`/`manual`) |
+| `web/src/modules/sessions/components/AiSessionsPanel.tsx` | Строка ветки/статуса в списке (`data-session-worktree`: `active`/`missing`/`merged`, `data-session-worktree-origin`: `task`/`manual`); подтверждение удаления при активном worktree (`requestDeleteSessions`/`pendingDelete`) для корзины, `Delete` и множественного выбора |
+| `web/src/modules/sessions/components/SessionDeleteConfirmDialog.tsx` | Модальное окно подтверждения удаления чата(ов) с активной отдельной веткой: предупреждение о удалении worktree/ветки/сессии harness и потере незамёрженных изменений, список веток, «Отмена»/«Удалить чат и ветку», `Esc`/клик по фону, фокус |
 | `web/src/modules/sessions/components/SessionPreview.tsx` | Секция «Отдельная ветка (worktree)» в preview (включая «ветка потеряна» и источник включения) |
 | `web/src/modules/sessions/composerTaskState.ts` | Чистые хелперы черновика: `extractComposerTaskIds`/`resolveDraftTasks`/`getDraftWorktreeTasks`, `buildComposerTaskWarnings` (предупреждения до отправки), `planAutoDraftWorktree` (план пред-создания/отмены/сброса отказа), `resolveWorktreeToggle` (состояние/действие/`title` тумблера «Ветка» до и после отправки) |
 | `web/src/modules/sessions/components/SessionComposer.tsx` | Тумблер отдельной ветки «Ветка» (`data-session-worktree-toggle`: `off`/`active`/`merged`/`missing`, `data-session-worktree-action`: `enable`/`disable`, `data-session-worktree-busy`), `kbd`-бейдж `Alt+W` при удержании `Alt` и хоткей в `title`, клик — включение или отключение пред-созданной ветки до отправки; ошибка операции `data-session-worktree-error` |
@@ -1023,8 +1051,11 @@ worktree без задачи: `type: chore`, `scope` = slug имени прое�
 - В worktree синхронизируются только `.task-manager/*.md`; остальные
   незакоммиченные изменения основной папки в worktree не переносятся (worktree создан от
   `baseBranch`).
-- Удаление сессии не останавливает detached-воркер и не удаляет активный worktree/ветку
-  (ветка и каталог в `<DATA_DIR>/worktrees` остаются; очистить можно вручную).
+- Удаление сессии с активным прогоном выполняется только после остановки и завершения
+  воркера; если прогон не удалось остановить/дождаться или идёт мерж/разрешение конфликта,
+  удаление отклоняется `409`, а сессия, worktree и ветка остаются нетронутыми. После
+  успешного удаления каталог worktree и ветка очищаются best-effort — ошибки git не
+  отменяют удаление записи чата (повторно очистить можно вручную).
 - Merge не делает `push`, не разрешает конфликты и использует только squash-стратегию
   (rebase/merge-коммиты не поддерживаются): при конфликте `merge-tree` (или fallback
   squash) основная папка не меняется/откатывается к `expectedHead`, правки пользователя
@@ -1097,8 +1128,10 @@ worktree без задачи: `type: chore`, `scope` = slug имени прое�
   `isTaskReadyForWorktree`, `buildPreparationPrompt`, `replyWithoutRun`,
   `notifySessionWorktree`, выпуск `cliToken`/`cliApiUrl`),
   `server/src/sessions/sessions.service.ts` (`setSessionWorktree`, `enableWorktree`,
-  `mergeWorktree`, `mergeStatus`, `mergeWorktreeByLocation`, `reconcileWorktrees`,
-  восстановление merge-job'ов при старте),
+  `remove`/`performRemove`, `mergeWorktree`, `mergeStatus`, `mergeWorktreeByLocation`,
+  `reconcileWorktrees`, восстановление merge-job'ов при старте),
+  `server/src/opencode/opencode.service.ts` (`deleteSession`),
+  `server/src/opencode/harness-runner.service.ts` (`deleteSessionArtifacts`),
   шаблон мержа в настройках — `packages/language-core/src/index.cjs`,
   `server/src/languages/registry/project-settings.service.ts`,
   `server/src/sessions/sessions.controller.ts` (маршруты `POST`/`DELETE /sessions/:id/worktree`,
@@ -1115,7 +1148,8 @@ worktree без задачи: `type: chore`, `scope` = slug имени прое�
   (`startRun`: cwd = `projectPath`), `server/src/opencode/harness-worker.ts` (диагностика cwd),
   `server/test/opencode-session-directory.test.ts`, `AGENTS.md` (fast-команда `merge`).
 - Статус в списке/UI: `web/src/modules/sessions/sessionPresentation.ts` (`getSessionWorktreeOrigin`),
-  `AiSessionsPanel.tsx`, `SessionPreview.tsx`, `SessionComposer.tsx` (тумблер включения/отмены),
+  `AiSessionsPanel.tsx`, `SessionDeleteConfirmDialog.tsx` (подтверждение удаления),
+  `SessionPreview.tsx`, `SessionComposer.tsx` (тумблер включения/отмены),
   `web/src/modules/sessions/composerTaskState.ts` (предупреждения, план автопред-создания,
   состояние тумблера), `web/src/modules/workspace/pages/WorkspacePage.tsx` (бейдж-источник,
   автопред-создание/отмена, предупреждения над доком),

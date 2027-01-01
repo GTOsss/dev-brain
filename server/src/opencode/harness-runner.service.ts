@@ -219,6 +219,41 @@ export class HarnessRunnerService {
     await fs.rm(this.runDir(sessionId), { recursive: true, force: true });
   }
 
+  /**
+   * Ждёт, пока gateway завершит `cleanupRun` и удалит рабочий каталог
+   * `_runs/<sessionId>` (после остановки прогона перед удалением чата), чтобы
+   * его архивирование не воссоздало `_history/<sessionId>` после нашей очистки.
+   */
+  async waitForRunArtifactsCleanup(sessionId: string, timeoutMs = 3000): Promise<void> {
+    const deadline = Date.now() + timeoutMs;
+    for (;;) {
+      let exists = false;
+      try {
+        await fs.access(this.runDir(sessionId));
+        exists = true;
+      } catch {
+        exists = false;
+      }
+      if (!exists || Date.now() >= deadline) return;
+      await sleep(50);
+    }
+  }
+
+  /**
+   * Best-effort удаляет артефакты всех прогонов сессии: рабочий каталог
+   * `_runs/<sessionId>` и архив `_history/<sessionId>` (без архивирования).
+   * Используется при удалении чата — ошибки не должны мешать удалению.
+   */
+  async deleteSessionArtifacts(sessionId: string): Promise<void> {
+    const name = this.runDirName(sessionId);
+    await Promise.all([
+      fs.rm(path.join(this.runsDir, name), { recursive: true, force: true }).catch(() => undefined),
+      fs
+        .rm(path.join(this.historyDir, name), { recursive: true, force: true })
+        .catch(() => undefined),
+    ]);
+  }
+
   /** Читает сохранённый в архиве результат прогона (если он там есть). */
   async readArchivedResult(
     sessionId: string,

@@ -1,4 +1,10 @@
-import { BadRequestException, Injectable, NotFoundException, OnModuleInit } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  Injectable,
+  NotFoundException,
+  OnModuleInit,
+} from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import * as path from 'path';
 import { In, Repository } from 'typeorm';
@@ -11,6 +17,8 @@ import { User } from '../entities/user.entity';
 import { CreateSessionDto } from './dto/create-session.dto';
 import { UpdateSessionDto } from './dto/update-session.dto';
 import { HarnessPresetsService } from '../harness/harness-presets.service';
+import { HarnessRunnerService } from '../opencode/harness-runner.service';
+import { OpencodeService } from '../opencode/opencode.service';
 import type {
   MessageMeta,
   OpencodeAction,
@@ -65,6 +73,14 @@ import {
   getWorktreeFileDiffContents,
 } from '../worktrees/worktree-diff';
 
+/** Сколько ждём завершения останавливаемого воркера при удалении чата. */
+const DELETE_ACTIVE_RUN_TIMEOUT_MS = 10_000;
+const DELETE_ACTIVE_RUN_POLL_MS = 100;
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
 @Injectable()
 export class SessionsService implements OnModuleInit {
   /**
@@ -87,6 +103,8 @@ export class SessionsService implements OnModuleInit {
     private readonly mergeJobs: WorktreeMergeJobsService,
     private readonly projectSettings: ProjectSettingsService,
     private readonly tasks: TasksService,
+    private readonly harnessRuns: HarnessRunnerService,
+    private readonly opencode: OpencodeService,
   ) {}
 
   async onModuleInit(): Promise<void> {
@@ -1545,16 +1563,143 @@ export class SessionsService implements OnModuleInit {
   }
 
   async remove(ownerId: string, id: string) {
+    // Сериализуем удаление с идущими операциями worktree этой сессии: иначе
+    // можно удалить запись, пока ветка ещё создаётся/отменяется.
+    return this.enqueueWorktreeOp(id, () => this.performRemove(ownerId, id));
+  }
+
+  private async waitForActiveRunToFinish(sessionId: string, timeoutMs: number): Promise<boolean> {
+    const deadline = Date.now() + timeoutMs;
+    for (;;) {
+      const activeRun = await this.findActiveRunBySession(sessionId).catch(() => null);
+      if (!activeRun) return true;
+      if (Date.now() >= deadline) return false;
+      await sleep(Math.min(DELETE_ACTIVE_RUN_POLL_MS, Math.max(0, deadline - Date.now())));
+    }
+  }
+
+  private async performRemove(ownerId: string, id: string): Promise<{ ok: true }> {
     const session = await this.findOwned(ownerId, id);
-    await this.sessions.remove(session);
     const project = await this.projects
       .findOne({ where: { id: session.projectId } })
       .catch(() => null);
-    if (project?.path) {
-      await this.mergeJobs
-        .removeConflictsForSession(project.path, id)
-        .catch(() => undefined);
+    const projectPath = project?.path ?? null;
+
+    // Не удаляем worktree под активным мержем или разрешением конфликта.
+    if (projectPath) {
+      let conflict: Awaited<
+        ReturnType<WorktreeMergeJobsService['findConflictBySession']>
+      > | null = null;
+      try {
+        conflict = (await this.mergeJobs?.findConflictBySession?.(projectPath, id)) ?? null;
+      } catch {
+        conflict = null;
+      }
+      if (conflict) {
+        throw new ConflictException(
+          `Нельзя удалить чат: идёт разрешение конфликта слияния ветки ${conflict.branch}. Завершите или отмените разрешение конфликта.`,
+        );
+      }
+      let activeJob: Awaited<ReturnType<WorktreeMergeJobsService['getActiveJob']>> | null =
+        null;
+      try {
+        activeJob = (await this.mergeJobs?.getActiveJob?.(projectPath)) ?? null;
+      } catch {
+        activeJob = null;
+      }
+      if (activeJob && activeJob.sessionId === id) {
+        throw new ConflictException(
+          `Нельзя удалить чат: выполняется вмерживание ветки ${
+            activeJob.branch || session.worktree?.branch || 'worktree'
+          } (job ${activeJob.jobId}). Дождитесь завершения мержа.`,
+        );
+      }
     }
+
+    // Активный прогон: просим воркер остановиться и ждём завершения, чтобы не
+    // снести каталог worktree/артефакты под работающим harness.
+    const activeRun = await this.findActiveRunBySession(id).catch(() => null);
+    if (activeRun) {
+      try {
+        if (!this.harnessRuns) throw new Error('HarnessRunnerService недоступен');
+        await this.harnessRuns.stopRun(id);
+      } catch (error) {
+        throw new ConflictException(
+          `Не удалось остановить активный прогон сессии для удаления: ${
+            error instanceof Error ? error.message : String(error)
+          }. Дождитесь завершения или остановите генерацию вручную и повторите.`,
+        );
+      }
+      const finished = await this.waitForActiveRunToFinish(
+        id,
+        DELETE_ACTIVE_RUN_TIMEOUT_MS,
+      );
+      if (!finished) {
+        throw new ConflictException(
+          'Не удалось остановить активный прогон сессии за отведённое время — чат и его worktree не удалены. Дождитесь завершения прогона или остановите генерацию вручную и повторите.',
+        );
+      }
+      try {
+        await this.harnessRuns?.waitForRunArtifactsCleanup?.(id);
+      } catch {
+        // Best-effort: даже если cleanupRun не завершился, ниже удалим артефакты сами.
+      }
+    }
+
+    // Перечитываем сессию после завершения прогона: gateway мог сохранить
+    // актуальный opencodeSessionId и обновить worktree.
+    const fresh =
+      (await this.sessions.findOne({ where: { id, ownerId } }).catch(() => null)) ?? session;
+
+    const opencodeSessionIds = new Set<string>();
+    const addOpencodeSessionId = (value: unknown) => {
+      if (typeof value === 'string' && value.trim()) opencodeSessionIds.add(value.trim());
+    };
+    addOpencodeSessionId(fresh.opencodeSessionId);
+    try {
+      const runs = await this.runs.find({ where: { sessionId: id } });
+      for (const run of runs ?? []) addOpencodeSessionId(run.opencodeSessionId);
+    } catch {
+      // Ошибка чтения прогонов не должна блокировать удаление чата.
+    }
+
+    // Связанные сессии OpenCode удаляем до очистки worktree: CLI запускается в
+    // каталоге проекта/ветки и не зависит от уже удалённой БД-записи.
+    const opencodeProjectPath = fresh.worktree?.path || projectPath || undefined;
+    for (const opencodeSessionId of opencodeSessionIds) {
+      try {
+        await this.opencode?.deleteSession(opencodeSessionId, {
+          projectPath: opencodeProjectPath,
+        });
+      } catch {
+        // Best-effort: недоступность OpenCode не блокирует удаление чата.
+      }
+    }
+
+    if (projectPath && fresh.worktree) {
+      try {
+        await this.worktrees.cleanup(projectPath, fresh.worktree, id);
+      } catch {
+        // Best-effort: ошибки git логируются cleanup и не отменяют удаление.
+      }
+    }
+
+    if (projectPath) {
+      try {
+        await this.mergeJobs?.removeConflictsForSession?.(projectPath, id);
+      } catch {
+        // Best-effort: состояние конфликтов не должно мешать удалению записи.
+      }
+    }
+
+    try {
+      await this.harnessRuns?.deleteSessionArtifacts(id);
+    } catch {
+      // Best-effort: артефакты прогонов не должны мешать удалению записи.
+    }
+
+    // Запись сессии удаляем последней — каскад сообщений/прогонов.
+    await this.sessions.remove(fresh);
     return { ok: true };
   }
 

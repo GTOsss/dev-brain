@@ -143,6 +143,14 @@
   задаче (может актуализировать файл задачи/спецификацию), оставляя задачу в `done`. При
   `worktree: true` задачи (черновика или уже выполненной) отдельная ветка создаётся сразу и
   подготовка идёт в её worktree, без флага — в основной папке.
+- Удаление чата и связанные данные harness: при `DELETE /api/sessions/:id` сервер, если у
+  сессии есть активный прогон, просит воркер остановиться (`HarnessRunnerService.stopRun`) и
+  ограниченно ждёт завершения (иначе `409` без удаления данных); затем best-effort удаляет
+  связанные сессии OpenCode (`opencodeSessionId` из `sessions` и всех `session_runs`) командой
+  `opencode session delete <id> --standalone` (`OpencodeService.deleteSession`) и артефакты
+  прогонов `<DATA_DIR>/opencode/_runs/<sessionId>` и `_history/<sessionId>`
+  (`HarnessRunnerService.deleteSessionArtifacts`, без архивирования). Ошибки OpenCode/FS не
+  блокируют удаление записи сессии; детали UI-подтверждения и очистки worktree — в 8-1/8-7.
 - Связь с задачами в статусе «В работе»: пока у сессии есть активный прогон (`session_runs`
   `starting`/`running`), задачи из `session.origin.tasks` (`/.task-manager/<id>.md`) и
   `session.worktree.taskId` получают на сервере эффективный статус `in-progress` с
@@ -212,11 +220,11 @@
 | `server/src/sessions/sessions.gateway.ts` | Socket.IO: send/form/permission, live-состояние, трансляция событий, фиксация результатов/ошибок, восстановление потерянных прогонов (`recoverOrFailRun`), broadcast комментариев, `notifyTasksChanged` (`tasks:changed`), гейт `in-progress` задач (`buildTaskInProgressMessage`); заголовок сессии и busy-статусы — в 8-1 |
 | `server/src/sessions/sessions.service.ts` | Сообщения/`session_runs`, `setActionComment` под pessimistic-блокировкой, `findSessionContext`, `updateMessage`/`upsertAssistantMessage` |
 | `server/src/sessions/sessions.controller.ts` | Endpoint комментария к действию (см. 8-3) |
-| `server/src/opencode/opencode.service.ts` | Запуск OpenCode-сервера в проекте, обработка SSE, сборка результата (text/reasoning/timeline/usage/files/contextUsage/title/interrupted), `session.renamed` и чтение `title` из `GET /api/session/:id`, `interrupt` через `/api/session/:id/interrupt`, чтение `/context/usage` и лимита модели, `recoverSessionAnswer` (экспорт сессии OpenCode), проверка/перенос `location.directory` сессии (`/api/session/:id/move`), диагностика cwd (`diagnostic`), `completeText`, `streamText`, окружение (`_data`/`_temp`/`_system`, `PWD`/`INIT_CWD`/`OPENCODE_WORKDIR`)/авторизация |
+| `server/src/opencode/opencode.service.ts` | Запуск OpenCode-сервера в проекте, обработка SSE, сборка результата (text/reasoning/timeline/usage/files/contextUsage/title/interrupted), `session.renamed` и чтение `title` из `GET /api/session/:id`, `interrupt` через `/api/session/:id/interrupt`, чтение `/context/usage` и лимита модели, `recoverSessionAnswer` (экспорт сессии OpenCode), `deleteSession` (`opencode session delete <id> --standalone` в подготовленном окружении), проверка/перенос `location.directory` сессии (`/api/session/:id/move`), диагностика cwd (`diagnostic`), `completeText`, `streamText`, окружение (`_data`/`_temp`/`_system`, `PWD`/`INIT_CWD`/`OPENCODE_WORKDIR`)/авторизация |
 | `server/src/opencode/opencode-session-location.ts` | Нормализация/сравнение каталогов прогона и извлечение `location.directory` из ответа OpenCode (`normalizeSessionDirectory`, `isSameSessionDirectory`, `extractOpencodeSessionDirectory`) |
 | `server/src/opencode/harness-instructions.ts` | Текст общих инструкций harness (`HARNESS_INSTRUCTIONS`, `HARNESS_INSTRUCTIONS_FILE_NAME`): правило про `glob`/`hidden: true` и `path` для скрытых каталогов `.spec`/`.task-manager`/`.opencode` |
 | `server/src/opencode/opencode.types.ts` | Контракт `OpencodeEvent/Action/Form/Permission/Result/ContextUsage/ActionComment/Assessment/RecoveredAnswer`, события `title`/`diagnostic`, `OpencodeResult.title`, `MessageMeta` (`contextUsage`, `interrupted`, `recoveredFrom`, `lost`, `error`) |
-| `server/src/opencode/harness-runner.service.ts` | Управление detached-прогонами на диске (`_runs/<sessionId>`), архивирование прогонов в `_history`, `followRun`, control-очередь (`stopRun`), спавн воркера с `cwd = projectPath` и `PWD`/`INIT_CWD = projectPath` |
+| `server/src/opencode/harness-runner.service.ts` | Управление detached-прогонами на диске (`_runs/<sessionId>`), архивирование прогонов в `_history`, `followRun`, control-очередь (`stopRun`), `deleteSessionArtifacts` (best-effort удаление `_runs`/`_history` сессии при удалении чата), спавн воркера с `cwd = projectPath` и `PWD`/`INIT_CWD = projectPath` |
 | `server/src/opencode/harness-worker.ts` | Detached-воркер одного прогона: `events.jsonl` (включая `diagnostic` с cwd/env), `state.json`, `result.json`, `worker.pid`, опрос `control/*.json` (`stop`, `form-*`, `permission-reply`) |
 | `server/src/opencode/harness-launcher.ts`, `harness-runner.types.ts`, `opencode.module.ts` | Запуск воркера-сироты, типы, модуль |
 | `server/src/harness/harness-presets.service.ts` | Модель пресета для запуска прогона (пресеты и `opencode.json` — см. 8-1) |
@@ -491,7 +499,9 @@ reasoning → actions → content.
   `steps` и привязанные комментарии LLM к действиям; промпт ищется в экспорте по точному тексту
   `job.prompt`, иначе (если промпта нет) берётся последний user-промпт сессии.
 - Архив `_history/<sessionId>/<runId>/` и база OpenCode `_data` не ротируются и автоматически не
-  чистятся (растут по мере работы).
+  чистятся (растут по мере работы); при удалении чата артефакты `_runs`/`_history` этой сессии
+  и её сессии OpenCode удаляются best-effort, но общая база `_data` и архивы других сессий
+  остаются.
 - Перенос сессии OpenCode (`/api/session/:id/move`) опирается на API OpenCode 2.x (проверено на
   v2.6.7). Если сессия недоступна или перенос не удался, создаётся новая сессия OpenCode: id
   обновляется в БД, но внутренняя история OpenCode-диалога в неё не переносится (история
@@ -499,10 +509,7 @@ reasoning → actions → content.
   штатном создании сессии в `onSend`, когда у app-сессии ещё нет `opencodeSessionId`).
 - Уведомлений о завершении прогона harness (всплывающее в приложении и системное при
   скрытом окне) нет — запланировано в `t-20261231-002757`.
-- Удаление сессии не останавливает detached-воркер и не чистит `_runs/<sessionId>` и архив
-  `_history/<sessionId>` (см. 8-1).
-- Ограничения сессионного worktree (один worktree на сессию, отсутствие push/разрешения
-  конфликтов, неочистка при удалении сессии и т.п.) — в 8-7.
+- Ограничения сессионного worktree (один worktree на сессию, отсутствие push и т.п.) — в 8-7.
 
 ## Где менять
 
@@ -520,7 +527,9 @@ reasoning → actions → content.
   `contextUsage` из `WorkspacePage.tsx`.
 - Логика OpenCode/события/таймауты/файлы: `server/src/opencode/opencode.service.ts`
   (`run`, `handleEvent`, `collectProjectManifest`, `completeText`, `streamText`,
-  `recoverSessionAnswer`, `prepareEnvironment`/`migrateLegacyDataDir`).
+  `recoverSessionAnswer`, `deleteSession`, `prepareEnvironment`/`migrateLegacyDataDir`).
+- Удаление чата и артефактов прогонов: `SessionsService.remove`/`performRemove`,
+  `deleteSessionArtifacts` в `harness-runner.service.ts`, UI-подтверждение — в 8-1/8-7.
 - Каталог сессии/cwd прогона: `server/src/opencode/opencode-session-location.ts`,
   проверка и перенос `location.directory` в `OpencodeService.run`
   (`GET /api/session/:id`, `POST /api/session/:id/move`), `PWD`/`INIT_CWD` в
