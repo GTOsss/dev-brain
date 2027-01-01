@@ -106,7 +106,7 @@ npm run runtime        # супервизор + gateway :5173 + API :3001 из �
 - `.dev-brain/runtime/status.json` — копия статуса для внешних наблюдателей (`phase`, `active`,
   `available`, `error`, `lastApply`, `reloadRequired`);
 - `.dev-brain/runtime/enabled` — маркер включённого runtime (по нему другие процессы, например
-  автосборка после merge, понимают, что runtime-режим активен);
+  `runtime-desk.mjs`, понимают, что runtime-режим активен);
 - `.dev-brain/logs/runtime.log` — старт, выбор релиза, запуск/падение/перезапуск backend,
   apply/rollback, ошибки.
 
