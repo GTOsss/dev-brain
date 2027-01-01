@@ -48,6 +48,7 @@ import type {
   WorktreeConflictFileDetails,
   WorktreeConflictFileSaveInput,
   WorktreeConflictState,
+  WorktreeConflictStoredFile,
   WorktreeConflictSummary,
   WorktreeMergeAllInput,
   WorktreeMergeAllResult,
@@ -811,7 +812,7 @@ export class SessionsService implements OnModuleInit {
       }
       const store = this.mergeJobs.conflictStore();
       let current = fresh;
-      const savedFiles = [];
+      const savedFiles: WorktreeConflictStoredFile[] = [];
       try {
         for (const item of list) {
           const saved = await saveConflictFileState(store, current, item);
@@ -882,7 +883,7 @@ export class SessionsService implements OnModuleInit {
     });
     const recovered = await this.mergeJobs
       .recoverProjectJobs(project.path, { waitAlive: false })
-      .catch(() => []);
+      .catch((): WorktreeMergeJob[] => []);
     await this.applyRecoveredMergeJobs(project.path, recovered).catch(() => undefined);
 
     const freshSession = await this.sessions.findOne({ where: { id: sessionId, ownerId } });
@@ -1184,7 +1185,7 @@ export class SessionsService implements OnModuleInit {
     if (project) {
       const recovered = await this.mergeJobs
         .recoverProjectJobs(project.path, { waitAlive: false })
-        .catch(() => []);
+        .catch((): WorktreeMergeJob[] => []);
       await this.applyRecoveredMergeJobs(project.path, recovered).catch(() => undefined);
       job = await this.mergeJobs
         .getLatestJobForSession(project.path, sessionId)
@@ -1595,7 +1596,9 @@ export class SessionsService implements OnModuleInit {
     const cwd = input.cwd?.trim();
     if (cwd) {
       const resolved = path.resolve(cwd);
-      const ownerSessions = await this.sessions.find({ where: { ownerId } }).catch(() => []);
+      const ownerSessions = await this.sessions
+        .find({ where: { ownerId } })
+        .catch((): Session[] => []);
       const sessionMatch = ownerSessions.find((session) => {
         const worktree = session.worktree;
         if (!worktree?.path) return false;
@@ -1610,7 +1613,9 @@ export class SessionsService implements OnModuleInit {
           .catch(() => null);
         if (project) return project;
       }
-      const projects = await this.projects.find({ where: { ownerId } }).catch(() => []);
+      const projects = await this.projects
+        .find({ where: { ownerId } })
+        .catch((): Project[] => []);
       const projectMatches = projects
         .filter((project) => {
           if (!project.path) return false;
@@ -1641,7 +1646,9 @@ export class SessionsService implements OnModuleInit {
         .catch(() => null);
       projects = project ? [project] : [];
     } else {
-      projects = await this.projects.find({ where: { ownerId } }).catch(() => []);
+      projects = await this.projects
+        .find({ where: { ownerId } })
+        .catch((): Project[] => []);
     }
     for (const project of projects) {
       const batch = await this.mergeJobs.readBatch(project.path, batchId).catch(() => null);
@@ -1680,7 +1687,9 @@ export class SessionsService implements OnModuleInit {
     if (!batchIdInput && input.resume === true) {
       const resumeProject = await this.resolveMergeAllProject(ownerId, input);
       const batches = resumeProject
-        ? await this.mergeJobs.listBatches(resumeProject.path).catch(() => [])
+        ? await this.mergeJobs
+            .listBatches(resumeProject.path)
+            .catch((): WorktreeMergeBatch[] => [])
         : [];
       const latest = batches
         .filter((batch) => batch.ownerId === ownerId && batch.status !== 'completed')
@@ -2073,7 +2082,9 @@ export class SessionsService implements OnModuleInit {
     sessionId: string,
     merge: WorktreeMergeResult,
   ): Promise<WorktreeMergeAllResult | null> {
-    const batches = await this.mergeJobs.listBatches(projectPath).catch(() => []);
+    const batches: WorktreeMergeBatch[] = await this.mergeJobs
+      .listBatches(projectPath)
+      .catch((): WorktreeMergeBatch[] => []);
     const pending = batches
       .filter(
         (batch) =>
