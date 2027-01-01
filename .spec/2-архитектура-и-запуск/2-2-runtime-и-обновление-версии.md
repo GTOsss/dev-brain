@@ -42,7 +42,7 @@
 | `web/src/modules/runtime/store.ts` | Zustand `useRuntimeStore`: опрос, `applyRelease`, `requestUpdate`/`confirmUpdate`/`cancelUpdate`, pending в `sessionStorage`, один reload, ошибки |
 | `web/src/modules/runtime/releases.ts` | `compareReleasesDesc`, `isReleaseNewer`, `selectAvailableUpdate` (правила выбора обновления) |
 | `web/src/modules/runtime/format.ts` | `shortCommit`, `formatBuiltAt`, `describeRelease` |
-| `web/src/modules/runtime/components/RuntimeConfirmDialog.tsx` | Мини-диалог подтверждения обновления |
+| `web/src/modules/runtime/components/RuntimeConfirmDialog.tsx` | Мини-диалог подтверждения обновления по регламенту модальных окон 9-1.4 (фокус, `Tab`-ловушка, `Ctrl/Cmd+Enter`, подсказки) |
 | `web/src/modules/runtime/components/RuntimeApplyOverlay.tsx` | Блокирующий полноэкранный оверлей `applying`/`rolling_back` |
 | `web/src/modules/runtime/components/RuntimeErrorNotice.tsx` | Закрываемое уведомление об ошибке применения/отката |
 | `web/src/modules/runtime/index.ts` | Реэкспорт стора, компонентов, помощников и типов |
@@ -320,9 +320,15 @@
     `.spec/2-архитектура-и-запуск/2-1-changelog-и-релизные-заметки.md`.
 - `RuntimeConfirmDialog` (глобально в `AppLayout`, `z-[190]`): открыт при
   `confirmRelease !== null` и отсутствии overlay-фазы; показывает id релиза, короткий commit,
-  время сборки и предупреждение о перезапуске backend/перезагрузке страницы; Esc (capture),
-  клик вне и «Отмена» (`data-runtime-confirm="cancel"`) закрывают без запроса; «Обновить»
-  (`data-runtime-confirm="confirm"`) вызывает `confirmUpdate` → `applyRelease`.
+  время сборки и предупреждение о перезапуске backend/перезагрузке страницы. Соответствует
+  регламенту модальных окон 9-1.4: при открытии фокус переводится на «Отмена», `Tab`/`Shift+Tab`
+  замыкаются в диалоге, после закрытия фокус возвращается на кнопку «Обновить версию» в About;
+  `Esc` (capture, `preventDefault`/`stopPropagation`), клик по фону и «Отмена»
+  (`data-runtime-confirm="cancel"`) закрывают без запроса, `Ctrl/Cmd+Enter` (без `repeat`)
+  и «Обновить» (`data-runtime-confirm="confirm"`) вызывают `confirmUpdate` → `applyRelease`;
+  во время `actionPending` кнопки disabled, `Esc`/клик по фону/`Ctrl+Enter` игнорируются;
+  видимая строка `Ctrl+Enter — подтвердить · Esc — отмена` и `title` кнопок
+  «Отмена (Esc)»/«Обновить (Ctrl+Enter)» (см. `.spec/9-хоткеи/9-2-подсказки-хоткеев.md`).
 - `RuntimeApplyOverlay` (глобально, `z-[200]`): фаза `getRuntimeOverlayPhase` —
   `rolling_back`, если статус в `rolling_back`; `applying`, если статус `applying` или
   `actionPending` или есть `pendingReleaseId`; иначе не показан. Полноэкранный блокирующий
