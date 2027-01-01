@@ -3,6 +3,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
 } from 'react';
@@ -24,6 +25,11 @@ import { useProjectsStore } from '@/modules/projects';
 import { useSessionsStore } from '@/modules/sessions/store';
 import { describeSession } from '../sessionPresentation';
 import { requestSessionContentFocus } from '../sessionFocus';
+import {
+  getSessionDraftsVersion,
+  hasSessionDraft,
+  subscribeSessionDrafts,
+} from '../drafts';
 import { SessionChips } from './SessionChips';
 import { SessionPreview } from './SessionPreview';
 import { useTasksStore } from '@/modules/tasks/store';
@@ -55,6 +61,18 @@ export function AiSessionsPanel() {
     setSessionsUnread,
   } = useSessionsStore();
   const tasks = useTasksStore((state) => state.tasks);
+  const draftsVersion = useSyncExternalStore(
+    subscribeSessionDrafts,
+    getSessionDraftsVersion,
+    getSessionDraftsVersion,
+  );
+  const draftSessionIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const session of sessions) {
+      if (hasSessionDraft(session.id)) ids.add(session.id);
+    }
+    return ids;
+  }, [sessions, draftsVersion]);
 
   const [cursorId, setCursorId] = useState<string | null>(activeSessionId);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
@@ -595,6 +613,16 @@ export function AiSessionsPanel() {
               const presentation = describeSession(session);
               const displayTitle = presentation.title;
               const unread = presentation.unread;
+              const hasDraft = draftSessionIds.has(session.id);
+              // Приглушаем только обычные прочитанные сессии: выполняющиеся, новые/пустые,
+              // с черновиком и с незамёрженной (или потерянной) веткой остаются яркими.
+              const dimmed =
+                !unread &&
+                !busy &&
+                !hasDraft &&
+                !presentation.emptyChat &&
+                !presentation.worktreeActive &&
+                !presentation.worktreeMissing;
               const executingTask = findExecutingTaskForSession(tasks, session.id);
               const executingTaskId = executingTask?.id ?? null;
               const executingTaskInChips =
@@ -643,7 +671,7 @@ export function AiSessionsPanel() {
                     <div
                       data-session-row-content="true"
                       className={`flex w-full min-w-0 items-start gap-1.5 ${
-                        unread ? '' : 'opacity-60'
+                        dimmed ? 'opacity-60' : ''
                       }`}
                       >
                       <span
@@ -660,6 +688,16 @@ export function AiSessionsPanel() {
                           />
                         )}
                       </span>
+                      <div className="flex min-w-0 flex-1 items-start gap-1.5">
+                        {hasDraft && (
+                          <span
+                            data-session-draft="true"
+                            title="В чате есть неотправленный черновик"
+                            className="mt-[2px] shrink-0 rounded border border-amber-500/50 bg-amber-500/15 px-1 py-0.5 text-[9px] font-semibold leading-none tracking-wide text-amber-300"
+                          >
+                            draft
+                          </span>
+                        )}
                       <div className="flex min-w-0 flex-1 flex-col gap-1">
                         {displayTitle && (
                           <span
@@ -774,6 +812,7 @@ export function AiSessionsPanel() {
                             </span>
                           </span>
                         )}
+                      </div>
                       </div>
                       <span
                         className="mt-[7px] flex w-4 shrink-0 items-center justify-center"
