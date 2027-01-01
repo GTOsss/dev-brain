@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.4.0] - 2027-01-01
+
+- [`d16cd39`](https://github.com/GTOsss/dev-brain/commit/d16cd3903ea78af1d5ae48f69dd0fc05df8ed65d) — chore(release): подготовить релиз 0.3.2
+- [`ec7d06b`](https://github.com/GTOsss/dev-brain/commit/ec7d06ba912aa9e671a7a17ba454809d1e99b9b1) — feat(sessions): статусы задач в SpecPicker [t-20270101-031207]
+- [`a3d7ab0`](https://github.com/GTOsss/dev-brain/commit/a3d7ab0908f9cf5b91cde9c77d585b1f072a86c1) — feat(tasks): фильтры задач [t-20270101-112138]
+- [`a29e171`](https://github.com/GTOsss/dev-brain/commit/a29e1714dc0f7ecdf1f39a5e22c2c78e35ac0fae) — chore(dev-brain): актуальность задачи t-20261231-051246 [0b8827c3]
+- [`9ad8a36`](https://github.com/GTOsss/dev-brain/commit/9ad8a36ba316833c64c3e207423e974cfa35fe04) — chore: уточнить предупреждение о подготовке задач и добавить модель для сообщений коммита
+- [`099f436`](https://github.com/GTOsss/dev-brain/commit/099f43674cbc21a2f9e1ef1d20f6040bc812188d) — chore(dev-brain): нужно создать задачи: - hotkey для быстрого включе… [9acfa354]
+
 ## [0.3.2] - 2027-01-01
 
 - [`dea7be8`](https://github.com/GTOsss/dev-brain/commit/dea7be8f73921a1c7a53ad6eddfb957a010b927f) — chore(release): подготовить релиз 0.3.1

@@ -1,0 +1,140 @@
+{
+  "version": "0.4.0",
+  "date": "2027-01-01",
+  "tag": "v0.4.0",
+  "repositoryUrl": "https://github.com/GTOsss/dev-brain",
+  "previousVersion": "0.3.2",
+  "range": {
+    "from": "4649dc6b1e1f1c7beae0c6f684e928fb65a0a327",
+    "to": "099f43674cbc21a2f9e1ef1d20f6040bc812188d"
+  },
+  "commits": [
+    {
+      "hash": "d16cd3903ea78af1d5ae48f69dd0fc05df8ed65d",
+      "shortHash": "d16cd39",
+      "subject": "chore(release): подготовить релиз 0.3.2",
+      "body": "",
+      "author": "Timofey Goncharov",
+      "date": "2027-01-01T16:30:42+03:00",
+      "paths": [
+        "CHANGELOG.md",
+        "package.json",
+        "release-notes/0.3.2.json",
+        "release-notes/0.3.2.md"
+      ],
+      "type": "chore",
+      "scope": "release",
+      "breaking": false,
+      "technical": true
+    },
+    {
+      "hash": "ec7d06ba912aa9e671a7a17ba454809d1e99b9b1",
+      "shortHash": "ec7d06b",
+      "subject": "feat(sessions): статусы задач в SpecPicker [t-20270101-031207]",
+      "body": "",
+      "author": "Timofey Goncharov",
+      "date": "2027-01-01T16:33:07+03:00",
+      "paths": [
+        "\".spec/8-ai-\\321\\201\\320\\265\\321\\201\\321\\201\\320\\270\\320\\270/8-4-\\320\\276\\320\\261\\320\\267\\320\\276\\321\\200\\321\\211\\320\\270\\320\\272-\\321\\201\\320\\277\\320\\265\\321\\206\\320\\270\\321\\204\\320\\270\\320\\272\\320\\260\\321\\206\\320\\270\\320\\270.md\"",
+        ".task-manager/t-20270101-031207.md",
+        "web/src/modules/tasks/components/SpecTaskTree.tsx"
+      ],
+      "type": "feat",
+      "scope": "sessions",
+      "breaking": false,
+      "technical": false
+    },
+    {
+      "hash": "a3d7ab0908f9cf5b91cde9c77d585b1f072a86c1",
+      "shortHash": "a3d7ab0",
+      "subject": "feat(tasks): фильтры задач [t-20270101-112138]",
+      "body": "",
+      "author": "Timofey Goncharov",
+      "date": "2027-01-01T16:47:43+03:00",
+      "paths": [
+        "\".spec/10-\\320\\267\\320\\260\\320\\264\\320\\260\\321\\207\\320\\270-\\320\\270-\\321\\201\\320\\277\\320\\265\\321\\206\\320\\270\\321\\204\\320\\270\\320\\272\\320\\260\\321\\206\\320\\270\\321\\217/10-1-\\321\\202\\320\\260\\321\\201\\320\\272-\\320\\274\\320\\265\\320\\275\\320\\265\\320\\264\\320\\266\\320\\265\\321\\200.md\"",
+        "\".spec/9-\\321\\205\\320\\276\\321\\202\\320\\272\\320\\265\\320\\270/9-1-\\321\\205\\320\\276\\321\\202\\320\\272\\320\\265\\320\\270-\\320\\270-\\320\\270\\321\\205-\\320\\277\\320\\276\\320\\262\\320\\265\\320\\264\\320\\265\\320\\275\\320\\270\\320\\265.md\"",
+        "\".spec/9-\\321\\205\\320\\276\\321\\202\\320\\272\\320\\265\\320\\270/9-2-\\320\\277\\320\\276\\320\\264\\321\\201\\320\\272\\320\\260\\320\\267\\320\\272\\320\\270-\\321\\205\\320\\276\\321\\202\\320\\272\\320\\265\\320\\265\\320\\262.md\"",
+        ".task-manager/t-20270101-112138.md",
+        "docs/language-packs.md",
+        "packages/language-core/src/index.cjs",
+        "packages/language-core/src/index.d.ts",
+        "server/src/languages/registry/project-settings.service.ts",
+        "web/src/app/layout/AppLayout.tsx",
+        "web/src/modules/sessions/components/SessionPreview.tsx",
+        "web/src/modules/sessions/components/SpecPicker.tsx",
+        "web/src/modules/sessions/composerTaskState.ts",
+        "web/src/modules/tasks/components/SpecTaskTree.tsx",
+        "web/src/modules/tasks/components/TaskCardHeader.tsx",
+        "web/src/modules/tasks/components/TaskInProgressNotice.tsx",
+        "web/src/modules/tasks/components/TasksPanel.tsx",
+        "web/src/modules/tasks/components/TasksSortControl.tsx",
+        "web/src/modules/tasks/store.ts",
+        "web/src/modules/tasks/taskView.ts",
+        "web/src/shared/types.ts",
+        "web/src/shared/ui/AltMnemonicText.tsx",
+        "web/src/shared/ui/shortcuts.ts",
+        "web/src/shared/ui/useAltHeld.ts"
+      ],
+      "type": "feat",
+      "scope": "tasks",
+      "breaking": false,
+      "technical": false
+    },
+    {
+      "hash": "a29e1714dc0f7ecdf1f39a5e22c2c78e35ac0fae",
+      "shortHash": "a29e171",
+      "subject": "chore(dev-brain): актуальность задачи t-20261231-051246 [0b8827c3]",
+      "body": "",
+      "author": "Timofey Goncharov",
+      "date": "2027-01-01T16:47:59+03:00",
+      "paths": [
+        "\".spec/8-ai-\\321\\201\\320\\265\\321\\201\\321\\201\\320\\270\\320\\270/8-1-\\321\\201\\320\\277\\320\\270\\321\\201\\320\\276\\320\\272-ai-\\321\\201\\320\\265\\321\\201\\321\\201\\320\\270\\320\\271.md\"",
+        "\".spec/8-ai-\\321\\201\\320\\265\\321\\201\\321\\201\\320\\270\\320\\270/8-5-\\320\\272\\320\\276\\320\\274\\320\\277\\320\\276\\320\\267\\320\\265\\321\\200-\\320\\270-\\321\\207\\320\\270\\320\\277\\321\\213-\\321\\201\\320\\277\\320\\265\\321\\206\\320\\270\\321\\204\\320\\270\\320\\272\\320\\260\\321\\206\\320\\270\\320\\270.md\"",
+        "\".spec/8-ai-\\321\\201\\320\\265\\321\\201\\321\\201\\320\\270\\320\\270/8-7-\\320\\274\\320\\275\\320\\276\\320\\263\\320\\276\\320\\267\\320\\260\\320\\264\\320\\260\\321\\207\\320\\275\\320\\276\\321\\201\\321\\202\\321\\214-worktree.md\"",
+        ".task-manager/t-20261231-051246.md",
+        "web/src/modules/sessions/components/AiSessionsPanel.tsx",
+        "web/src/modules/sessions/drafts.ts",
+        "web/src/modules/sessions/sessionPresentation.ts"
+      ],
+      "type": "chore",
+      "scope": "dev-brain",
+      "breaking": false,
+      "technical": false
+    },
+    {
+      "hash": "9ad8a36ba316833c64c3e207423e974cfa35fe04",
+      "shortHash": "9ad8a36",
+      "subject": "chore: уточнить предупреждение о подготовке задач и добавить модель для сообщений коммита",
+      "body": "",
+      "author": "Timofey Goncharov",
+      "date": "2027-01-01T16:57:02+03:00",
+      "paths": [
+        ".task-manager/t-20261231-052433.md",
+        "data/commit-message.json"
+      ],
+      "type": "chore",
+      "scope": null,
+      "breaking": false,
+      "technical": true
+    },
+    {
+      "hash": "099f43674cbc21a2f9e1ef1d20f6040bc812188d",
+      "shortHash": "099f436",
+      "subject": "chore(dev-brain): нужно создать задачи: - hotkey для быстрого включе… [9acfa354]",
+      "body": "",
+      "author": "Timofey Goncharov",
+      "date": "2027-01-01T16:57:27+03:00",
+      "paths": [
+        ".task-manager/t-20270101-034759.md",
+        ".task-manager/t-20270101-134918-2.md",
+        ".task-manager/t-20270101-134918-3.md",
+        ".task-manager/t-20270101-134918.md"
+      ],
+      "type": "chore",
+      "scope": "dev-brain",
+      "breaking": false,
+      "technical": true
+    }
+  ]
+}
