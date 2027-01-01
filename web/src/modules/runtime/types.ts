@@ -37,3 +37,16 @@ export interface RuntimeApplyResponse {
   status?: RuntimeStatus;
   error?: string;
 }
+
+export interface RuntimeReleaseNote {
+  version: string;
+  date: string;
+  tag?: string;
+  markdown: string;
+  repositoryUrl?: string;
+}
+
+export interface RuntimeReleasesResponse {
+  runtime: true;
+  releases: RuntimeReleaseNote[];
+}

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import {
   AlertTriangle,
   ArrowDownToLine,
@@ -13,12 +13,14 @@ import {
   getRuntimeOverlayPhase,
   getVisibleRuntimeError,
   isRuntimeApplyInProgress,
+  requestRuntimeReleases,
   selectAvailableUpdate,
   shortCommit,
+  sortReleaseNotesAsc,
   useRuntimeStore,
 } from '@/modules/runtime';
-import type { RuntimeRelease } from '@/modules/runtime';
-import { MarkdownContent } from '@/shared/ui/MarkdownContent';
+import type { RuntimeRelease, RuntimeReleaseNote } from '@/modules/runtime';
+import { ReleaseHistory } from './ReleaseHistory';
 
 interface AboutDialogProps {
   open: boolean;
@@ -87,13 +89,56 @@ export function AboutDialog({ open, onClose }: AboutDialogProps) {
   const dismissError = useRuntimeStore((s) => s.dismissError);
 
   const [checking, setChecking] = useState(false);
+  const [history, setHistory] = useState<RuntimeReleaseNote[]>([]);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [historyFailed, setHistoryFailed] = useState(false);
   const closeButtonRef = useRef<HTMLButtonElement | null>(null);
 
+  const loadHistory = useCallback(async () => {
+    const list = await requestRuntimeReleases();
+    if (list) {
+      setHistory(sortReleaseNotesAsc(list));
+      setHistoryFailed(false);
+    } else {
+      setHistoryFailed(true);
+    }
+  }, []);
+
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      setHistory([]);
+      setHistoryFailed(false);
+      setHistoryLoading(false);
+      return;
+    }
     closeButtonRef.current?.focus({ preventScroll: true });
     setChecking(false);
   }, [open]);
+
+  useEffect(() => {
+    if (!open) return;
+    setHistory([]);
+    setHistoryFailed(false);
+    if (!enabled) {
+      setHistoryLoading(false);
+      return;
+    }
+    let cancelled = false;
+    setHistoryLoading(true);
+    void requestRuntimeReleases().then((list) => {
+      if (cancelled) return;
+      if (list) {
+        setHistory(sortReleaseNotesAsc(list));
+        setHistoryFailed(false);
+      } else {
+        setHistoryFailed(true);
+      }
+      setHistoryLoading(false);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, enabled]);
 
   useEffect(() => {
     if (!open) return;
@@ -129,11 +174,24 @@ export function AboutDialog({ open, onClose }: AboutDialogProps) {
       ? active
       : null;
 
+  const fallbackNote: RuntimeReleaseNote | null = changelogRelease
+    ? {
+        version: (changelogRelease.version || changelogRelease.id).replace(/^v/i, ''),
+        date: changelogRelease.builtAt ? changelogRelease.builtAt.slice(0, 10) : '',
+        tag: changelogRelease.version ? `v${changelogRelease.version}` : undefined,
+        markdown: changelogRelease.changelog ?? '',
+      }
+    : null;
+  const historyReleases =
+    history.length > 0 ? history : !historyLoading && fallbackNote ? [fallbackNote] : [];
+  const preferredVersions = [availableUpdate?.version, active?.version];
+
   const handleCheck = async () => {
     if (checking || applyingNow) return;
     setChecking(true);
     try {
       await refresh();
+      await loadHistory();
     } finally {
       setChecking(false);
     }
@@ -314,24 +372,28 @@ export function AboutDialog({ open, onClose }: AboutDialogProps) {
                 data-about-changelog-disabled="true"
                 className="rounded-lg border border-slate-700/60 bg-[#1e1f22] p-3 leading-relaxed text-slate-400"
               >
-                Changelog доступен только в runtime-режиме.
+                Changelog и история релизов доступны только в runtime-режиме.
               </div>
-            ) : changelogRelease ? (
-              <div data-about-changelog="true">
-                <div className="mb-1 text-[11px] text-slate-500">
-                  {changelogRelease === availableUpdate ? 'Обновление' : 'Релиз'}:{' '}
-                  {changelogRelease.id}
-                </div>
-                <div className="max-h-64 overflow-y-auto rounded-lg border border-slate-700/60 bg-[#1e1f22] p-3">
-                  <MarkdownContent content={changelogRelease.changelog ?? ''} />
-                </div>
+            ) : historyLoading && historyReleases.length === 0 ? (
+              <div
+                data-about-changelog-loading="true"
+                className="flex items-center gap-2 rounded-lg border border-slate-700/60 bg-[#1e1f22] p-3 text-slate-400"
+              >
+                <Loader2 size={13} className="animate-spin" />
+                Загрузка истории релизов…
               </div>
+            ) : historyReleases.length > 0 ? (
+              <ReleaseHistory releases={historyReleases} preferredVersions={preferredVersions} />
             ) : (
               <div
                 data-about-changelog-empty="true"
                 className="rounded-lg border border-slate-700/60 bg-[#1e1f22] p-3 leading-relaxed text-slate-400"
               >
-                <div>Changelog не указан для локального релиза.</div>
+                <div>
+                  {historyFailed
+                    ? 'Не удалось загрузить историю релизов.'
+                    : 'История релизов пока пуста.'}
+                </div>
                 {active && (
                   <div className="mt-1 break-all font-mono text-[11px] text-slate-500">
                     {active.id} · {shortCommit(active.commit)} ·{' '}

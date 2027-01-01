@@ -3,6 +3,8 @@ export type {
   RuntimeLastApply,
   RuntimePhase,
   RuntimeRelease,
+  RuntimeReleaseNote,
+  RuntimeReleasesResponse,
   RuntimeStatus,
 } from './types';
 export {
@@ -14,13 +16,22 @@ export {
   useRuntimeStore,
 } from './store';
 export type { RuntimeOverlayPhase, RuntimeState } from './store';
-export { parseRuntimeStatus } from './api';
+export { parseRuntimeStatus, requestRuntimeReleases } from './api';
 export { describeRelease, formatBuiltAt, shortCommit, shortCommitOfRelease } from './format';
 export {
   compareReleasesDesc,
   isReleaseNewer,
   selectAvailableUpdate,
 } from './releases';
+export {
+  compareReleaseVersionsAsc,
+  findReleaseNoteIndex,
+  normalizeReleaseVersion,
+  parseReleaseMarkdown,
+  resolveDefaultReleaseIndex,
+  sortReleaseNotesAsc,
+} from './releaseNotes';
+export type { ReleaseNoteCommitEntry, ReleaseNoteEntry, ReleaseNoteTextEntry } from './releaseNotes';
 export { RuntimeConfirmDialog } from './components/RuntimeConfirmDialog';
 export { RuntimeApplyOverlay } from './components/RuntimeApplyOverlay';
 export { RuntimeErrorNotice } from './components/RuntimeErrorNotice';

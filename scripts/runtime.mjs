@@ -15,6 +15,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
 import { createProxyMiddleware } from 'http-proxy-middleware';
+import { compareSemver, normalizeSemver, parseSemver } from './release-notes.mjs';
 
 /**
  * Runtime-супервизор Dev Brain.
@@ -28,6 +29,7 @@ import { createProxyMiddleware } from 'http-proxy-middleware';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const devBrainDir = path.join(root, '.dev-brain');
 const releasesDir = path.join(devBrainDir, 'releases');
+const releaseNotesDir = path.join(root, 'release-notes');
 const runtimeDir = path.join(devBrainDir, 'runtime');
 const logsDir = path.join(devBrainDir, 'logs');
 const activeFile = path.join(runtimeDir, 'active.json');
@@ -75,6 +77,68 @@ function readJsonFile(file) {
   } catch {
     return null;
   }
+}
+
+function readReleaseNoteMarkdown(version) {
+  const normalized = normalizeSemver(version);
+  if (!normalized || !parseSemver(normalized)) return '';
+  const file = path.join(releaseNotesDir, `${normalized}.md`);
+  try {
+    if (!existsSync(file)) return '';
+    return readTextFile(file);
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * История релизов для UI: читает release-notes/*.md (редактируемые вручную)
+ * при каждом запросе, поэтому правки видны в About без пересборки/рестарта.
+ * Отсортирована от старых версий к новым.
+ */
+function readReleaseNotesHistory() {
+  if (!existsSync(releaseNotesDir)) return [];
+  let entries = [];
+  try {
+    entries = readdirSync(releaseNotesDir, { withFileTypes: true });
+  } catch {
+    return [];
+  }
+  const releases = [];
+  for (const entry of entries) {
+    if (!entry.isFile() || !entry.name.toLowerCase().endsWith('.md')) continue;
+    const version = normalizeSemver(entry.name.slice(0, -'.md'.length));
+    if (!parseSemver(version)) continue;
+    let markdown = '';
+    try {
+      markdown = readTextFile(path.join(releaseNotesDir, entry.name));
+    } catch {
+      continue;
+    }
+    const sidecar = readJsonFile(path.join(releaseNotesDir, `${version}.json`));
+    let date = typeof sidecar?.date === 'string' ? sidecar.date.trim() : '';
+    if (!date) {
+      const headingMatch = /^#\s+.*?[—–-]\s*(\d{4}-\d{2}-\d{2})\s*$/m.exec(markdown);
+      if (headingMatch) date = headingMatch[1];
+    }
+    if (!date) {
+      try {
+        date = statSync(path.join(releaseNotesDir, entry.name)).mtime.toISOString().slice(0, 10);
+      } catch {
+        date = '';
+      }
+    }
+    releases.push({
+      version,
+      date,
+      tag: typeof sidecar?.tag === 'string' && sidecar.tag.trim() ? sidecar.tag.trim() : `v${version}`,
+      markdown,
+      repositoryUrl:
+        typeof sidecar?.repositoryUrl === 'string' ? sidecar.repositoryUrl.trim() : '',
+    });
+  }
+  releases.sort((a, b) => compareSemver(a.version, b.version));
+  return releases;
 }
 
 function writeJsonAtomic(file, data) {
@@ -211,6 +275,14 @@ function inspectRelease(id) {
       : typeof manifest.commit === 'string'
         ? manifest.commit
         : '';
+  const version =
+    typeof manifest.version === 'string' && manifest.version.trim() ? manifest.version.trim() : '';
+  const manifestChangelog =
+    typeof manifest.changelog === 'string' && manifest.changelog.trim()
+      ? manifest.changelog
+      : '';
+  const freshNotes = version ? readReleaseNoteMarkdown(version) : '';
+  const changelog = freshNotes.trim() ? freshNotes : manifestChangelog;
   const info = {
     id: releaseId,
     dir,
@@ -218,12 +290,8 @@ function inspectRelease(id) {
     commit,
     branch: typeof manifest.branch === 'string' ? manifest.branch : '',
     builtAt: typeof manifest.builtAt === 'string' ? manifest.builtAt : '',
-    version:
-      typeof manifest.version === 'string' && manifest.version.trim() ? manifest.version : '',
-    changelog:
-      typeof manifest.changelog === 'string' && manifest.changelog.trim()
-        ? manifest.changelog
-        : '',
+    version,
+    changelog,
     serverRel,
     webRel,
     entry,
@@ -816,6 +884,13 @@ function createGatewayApp() {
     const changed = refreshReleases();
     if (changed) persistStatus();
     res.json(buildStatus());
+  });
+
+  app.get('/runtime/releases', (req, res) => {
+    if (!isLoopbackRequest(req)) {
+      return res.status(403).json({ error: 'Runtime control API доступен только с loopback' });
+    }
+    res.json({ runtime: true, releases: readReleaseNotesHistory() });
   });
 
   app.post('/runtime/apply', (req, res) => {

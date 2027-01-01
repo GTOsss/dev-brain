@@ -3,11 +3,13 @@ import type {
   RuntimeLastApply,
   RuntimePhase,
   RuntimeRelease,
+  RuntimeReleaseNote,
   RuntimeStatus,
 } from './types';
 
 const STATUS_URL = '/runtime/status';
 const APPLY_URL = '/runtime/apply';
+const RELEASES_URL = '/runtime/releases';
 const STATUS_TIMEOUT_MS = 8000;
 const APPLY_TIMEOUT_MS = 20000;
 
@@ -154,6 +156,52 @@ export async function requestRuntimeStatus(): Promise<RuntimeStatus | null> {
     );
     if (response.status !== 200) return null;
     return parseRuntimeStatus(await readJsonBody(response));
+  } catch {
+    return null;
+  }
+}
+
+function parseReleaseNote(value: unknown): RuntimeReleaseNote | null {
+  if (!isRecord(value)) return null;
+  if (typeof value.version !== 'string' || !value.version.trim()) return null;
+  if (typeof value.markdown !== 'string') return null;
+  const note: RuntimeReleaseNote = {
+    version: value.version.trim(),
+    date: parseString(value.date),
+    markdown: value.markdown,
+  };
+  const tag = parseOptionalNonEmptyString(value.tag);
+  if (tag !== undefined) note.tag = tag;
+  const repositoryUrl = parseOptionalNonEmptyString(value.repositoryUrl);
+  if (repositoryUrl !== undefined) note.repositoryUrl = repositoryUrl;
+  return note;
+}
+
+/**
+ * GET `/runtime/releases` — история релизов из release-notes/*.md (тот же
+ * same-origin gateway и loopback-ограничение). При любой ошибке → null.
+ */
+export async function requestRuntimeReleases(): Promise<RuntimeReleaseNote[] | null> {
+  try {
+    const response = await fetchWithTimeout(
+      RELEASES_URL,
+      {
+        method: 'GET',
+        cache: 'no-store',
+        headers: { Accept: 'application/json' },
+      },
+      STATUS_TIMEOUT_MS,
+    );
+    if (response.status !== 200) return null;
+    const raw = await readJsonBody(response);
+    if (!isRecord(raw) || raw.runtime !== true || !Array.isArray(raw.releases)) return null;
+    const releases: RuntimeReleaseNote[] = [];
+    for (const item of raw.releases) {
+      const note = parseReleaseNote(item);
+      if (!note) return null;
+      releases.push(note);
+    }
+    return releases;
   } catch {
     return null;
   }

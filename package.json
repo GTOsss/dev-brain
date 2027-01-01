@@ -31,8 +31,9 @@
     "start:web": "npm run db:up && npm run start -w server",
     "build:core": "npm run build -w @dev-brain/language-core",
     "test:core": "node --test tests/language-core.test.cjs",
-    "test": "node --test tests/language-core.test.cjs",
+    "test": "node --test tests/language-core.test.cjs tests/release.test.mjs",
     "test:language-core": "node --test tests/language-core.test.cjs",
+    "test:release": "node --test tests/release.test.mjs",
     "test:language": "npm run test:language -w server"
   },
   "devDependencies": {

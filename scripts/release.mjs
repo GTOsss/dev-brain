@@ -12,18 +12,31 @@ import {
 } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import {
+  buildChangelogBlock,
+  buildReleaseNotesMarkdown,
+  buildReleaseSidecar,
+  computeNextVersion,
+  readReleasesState,
+  resolveRepositoryUrl,
+  updateChangelog,
+} from './release-notes.mjs';
 
 /**
  * Сборка версионируемого релиза Dev Brain.
  *
  * Компилирует language-core, server и web в изолированный временный каталог
- * .dev-brain/releases/.tmp-<id>/, пишет manifest.json последним и атомарно
- * переименовывает каталог в .dev-brain/releases/<id>/. Работающие dev-процессы
- * и server/dist, web/dist при этом не затрагиваются.
+ * .dev-brain/releases/.tmp-<id>/, пишет manifest.json (с semver-версией и
+ * changelog) последним и атомарно переименовывает каталог в
+ * .dev-brain/releases/<id>/. После публикации обновляет корневой CHANGELOG.md,
+ * release-notes/<version>.md + .json и версию в корневом package.json.
+ * Работающие dev-процессы и server/dist, web/dist при этом не затрагиваются.
  *
  * Использование:
  *   npm run release
  *   npm run release -- --keep 3 --reason manual
+ *   npm run release -- --bump minor
+ *   npm run release -- --version 1.2.3
  *   node scripts/release.mjs --reason merge --session <id> --commit <hash>
  */
 
@@ -33,6 +46,9 @@ const releasesDir = path.join(devBrainDir, 'releases');
 const logsDir = path.join(devBrainDir, 'logs');
 const activeFile = path.join(devBrainDir, 'runtime', 'active.json');
 const releaseLogFile = path.join(logsDir, 'release-build.log');
+const packageJsonFile = path.join(root, 'package.json');
+const changelogFile = path.join(root, 'CHANGELOG.md');
+const releaseNotesDir = path.join(root, 'release-notes');
 
 const DEFAULT_KEEP = 5;
 const STORAGE_REASONS = ['manual', 'merge'];
@@ -46,7 +62,7 @@ function logLine(message, level = 'info') {
 function failUsage(message) {
   console.error(`[release] ${message}`);
   console.error(
-    'Использование: node scripts/release.mjs [--keep N] [--reason manual|merge] [--session ID] [--commit HASH]',
+    'Использование: node scripts/release.mjs [--keep N] [--reason manual|merge] [--session ID] [--commit HASH] [--bump auto|major|minor|patch] [--version X.Y.Z]',
   );
   process.exit(1);
 }
@@ -57,6 +73,8 @@ function parseArgs(argv) {
     reason: 'manual',
     sessionId: '',
     requestedCommit: '',
+    bump: 'auto',
+    version: '',
     help: false,
   };
 
@@ -102,6 +120,17 @@ function parseArgs(argv) {
       case 'commit':
         options.requestedCommit = String(value).trim();
         break;
+      case 'bump': {
+        const normalized = String(value).trim().toLowerCase();
+        if (!['auto', 'major', 'minor', 'patch'].includes(normalized)) {
+          failUsage(`--bump должен быть auto, major, minor или patch, получено: ${value}`);
+        }
+        options.bump = normalized;
+        break;
+      }
+      case 'version':
+        options.version = String(value).trim();
+        break;
       default:
         failUsage(`Неизвестный аргумент: --${name}`);
     }
@@ -129,6 +158,78 @@ function runGit(args) {
     throw new Error(`git ${args.join(' ')}: ${details}`);
   }
   return (result.stdout || '').trim();
+}
+
+function runGitOptional(args) {
+  try {
+    return runGit(args);
+  } catch {
+    return '';
+  }
+}
+
+function readCommitSlice(fromHash, toHash) {
+  const range = fromHash ? `${fromHash}..${toHash}` : toHash;
+  const format = '%H%x1f%h%x1f%an%x1f%aI%x1f%s%x1f%b%x1e';
+  const raw = runGit(['log', '--no-merges', '--reverse', `--format=${format}`, range]);
+  const commits = [];
+  for (const chunk of raw.split('\x1e')) {
+    const record = chunk.replace(/^\r?\n/, '');
+    if (!record.trim()) continue;
+    const parts = record.split('\x1f');
+    if (parts.length < 5) continue;
+    const hash = parts[0].trim();
+    const shortHash = parts[1].trim();
+    const author = parts[2].trim();
+    const date = parts[3].trim();
+    const subject = parts[4].trim();
+    const body = parts.slice(5).join('\x1f').trim();
+    let paths = [];
+    try {
+      paths = runGitOptional([
+        'diff-tree',
+        '--no-commit-id',
+        '--name-only',
+        '-r',
+        '--root',
+        hash,
+      ])
+        .split(/\r?\n/)
+        .map((line) => line.trim())
+        .filter(Boolean);
+    } catch {
+      paths = [];
+    }
+    commits.push({ hash, shortHash, author, date, subject, body, paths });
+  }
+  return commits;
+}
+
+function persistReleaseFiles(entries) {
+  const backups = [];
+  try {
+    for (const entry of entries) {
+      if (entry.skipIfExists && existsSync(entry.file)) continue;
+      const existed = existsSync(entry.file);
+      const previous = existed ? readFileSync(entry.file) : null;
+      mkdirSync(path.dirname(entry.file), { recursive: true });
+      writeFileSync(entry.file, entry.content, 'utf8');
+      backups.push({ file: entry.file, existed, previous });
+    }
+  } catch (error) {
+    for (const backup of [...backups].reverse()) {
+      try {
+        if (backup.existed && backup.previous !== null) {
+          writeFileSync(backup.file, backup.previous);
+        } else {
+          rmSync(backup.file, { force: true });
+        }
+      } catch {
+        // стараемся восстановить максимум возможного
+      }
+    }
+    throw error;
+  }
 }
 
 function readJsonFile(file) {
@@ -320,6 +421,8 @@ function main() {
         '  --reason VALUE      причина сборки: manual (по умолчанию) или merge',
         '  --session ID        id AI-сессии (для лога, при запуске после merge)',
         '  --commit HASH       ожидаемый commit (для лога; фактический HEAD берётся из git)',
+        '  --bump VALUE        правило следующей версии: auto (по умолчанию), major, minor, patch',
+        '  --version X.Y.Z     явная semver-версия (строго больше всех выпущенных)',
       ].join('\n'),
     );
     return 0;
@@ -335,6 +438,8 @@ function main() {
   let commitHash = '';
   let branch = '';
   let shortCommit = '';
+  let releaseVersion = '';
+  let publishedDir = false;
   const collectedStderr = [];
 
   try {
@@ -363,13 +468,87 @@ function main() {
       );
     }
 
+    // ------------------------------------------------------------------
+    // Версия, срез коммитов и релизные заметки готовятся в памяти до сборки:
+    // при ошибке сборки файлы репозитория и версия не меняются.
+    // ------------------------------------------------------------------
+    const releasesState = readReleasesState(root);
+    const packageJsonRaw = readFileSync(packageJsonFile, 'utf8');
+    const packageJson = JSON.parse(packageJsonRaw.replace(/^\uFEFF/, ''));
+    const currentVersion = String(packageJson?.version ?? '');
+    const repositoryUrl = resolveRepositoryUrl(
+      runGitOptional(['remote', 'get-url', 'origin']),
+      process.env.DEV_BRAIN_REPOSITORY_URL || process.env.GITHUB_REPOSITORY_URL || '',
+    );
+
+    let rangeFrom = '';
+    if (releasesState.latestHead) {
+      const verified = runGitOptional([
+        'rev-parse',
+        '--verify',
+        `${releasesState.latestHead}^{commit}`,
+      ]);
+      if (verified) {
+        rangeFrom = releasesState.latestHead;
+      } else {
+        logLine(
+          `Внимание: граница предыдущего релиза ${releasesState.latestHead} не найдена в git — срез коммитов берётся от начала истории`,
+          'error',
+        );
+      }
+    }
+
+    const commits = readCommitSlice(rangeFrom, commitHash);
+    releaseVersion = computeNextVersion({
+      currentVersion,
+      releasedVersions: releasesState.versions,
+      commits,
+      requestedVersion: options.version,
+      bump: options.bump,
+    });
+    const releaseDate = startedAtDate.toISOString().slice(0, 10);
+    const releaseNotesPath = path.join(releaseNotesDir, `${releaseVersion}.md`);
+    const releaseNotesJsonPath = path.join(releaseNotesDir, `${releaseVersion}.json`);
+
+    const generatedNotes = buildReleaseNotesMarkdown({
+      version: releaseVersion,
+      date: releaseDate,
+      commits,
+      repositoryUrl,
+    });
+    const existingNotes = existsSync(releaseNotesPath)
+      ? readFileSync(releaseNotesPath, 'utf8')
+      : '';
+    const releaseNotesMarkdown = existingNotes.trim() ? existingNotes : generatedNotes;
+    const changelogBlock = buildChangelogBlock({
+      version: releaseVersion,
+      date: releaseDate,
+      commits,
+      repositoryUrl,
+    });
+    const existingChangelog = existsSync(changelogFile) ? readFileSync(changelogFile, 'utf8') : '';
+    const nextChangelog = updateChangelog(existingChangelog, changelogBlock, releaseVersion);
+    const sidecar = buildReleaseSidecar({
+      version: releaseVersion,
+      date: releaseDate,
+      previousVersion: releasesState.latestVersion,
+      range: { from: rangeFrom || null, to: commitHash },
+      commits,
+      repositoryUrl,
+    });
+    const nextPackageJsonRaw = `${JSON.stringify(
+      { ...packageJson, version: releaseVersion },
+      null,
+      2,
+    )}\n`;
+
     tmpDir = path.join(releasesDir, `.tmp-${releaseId}`);
     finalDir = path.join(releasesDir, releaseId);
     const tmpServerDir = path.join(tmpDir, 'server');
     const tmpWebDir = path.join(tmpDir, 'web');
 
     logLine(
-      `Сборка релиза ${releaseId} (commit ${shortCommit}, ветка ${branch}, причина ${options.reason})`,
+      `Сборка релиза ${releaseId} (версия ${releaseVersion}, commit ${shortCommit}, ветка ${branch}, причина ${options.reason}, коммитов в срезе ${commits.length})`,
     );
 
     mkdirSync(tmpServerDir, { recursive: true });
@@ -432,10 +611,12 @@ function main() {
 
     const manifest = {
       id: releaseId,
+      version: releaseVersion,
       commitHash,
       branch,
       builtAt: new Date().toISOString(),
       status: 'ready',
+      changelog: releaseNotesMarkdown,
       artifacts: {
         server: 'server',
         web: 'web',
@@ -446,9 +627,31 @@ function main() {
 
     try {
       renameSync(tmpDir, finalDir);
+      publishedDir = true;
     } catch (error) {
       throw new Error(
         `не удалось атомарно опубликовать релиз (${path.relative(root, tmpDir)} -> ${path.relative(root, finalDir)}): ${error.message}`,
+      );
+    }
+
+    // Репозиторные артефакты публикуем только после успешной сборки; при сбое
+    // записи откатываем файлы и убираем уже переименованный каталог релиза.
+    try {
+      persistReleaseFiles([
+        { file: changelogFile, content: nextChangelog },
+        { file: releaseNotesPath, content: releaseNotesMarkdown, skipIfExists: Boolean(existingNotes.trim()) },
+        { file: releaseNotesJsonPath, content: `${JSON.stringify(sidecar, null, 2)}\n` },
+        { file: packageJsonFile, content: nextPackageJsonRaw },
+      ]);
+    } catch (persistError) {
+      try {
+        rmSync(finalDir, { recursive: true, force: true });
+        publishedDir = false;
+      } catch {
+        // ignore
+      }
+      throw new Error(
+        `не удалось сохранить CHANGELOG.md/release-notes/version после сборки: ${persistError.message}`,
       );
     }
 
@@ -460,6 +663,7 @@ function main() {
       startedAt,
       finishedAt: new Date().toISOString(),
       id: releaseId,
+      version: releaseVersion,
       commit: commitHash,
       shortCommit,
       branch,
@@ -473,8 +677,10 @@ function main() {
       removedReleases: cleanup.removed,
     });
 
-    logLine(`Готово: релиз ${releaseId} за ${(durationMs / 1000).toFixed(1)} с`);
+    logLine(`Готово: релиз ${releaseId} (версия ${releaseVersion}) за ${(durationMs / 1000).toFixed(1)} с`);
     logLine(`Каталог: ${path.relative(root, finalDir)}`);
+    logLine(`Changelog: ${path.relative(root, changelogFile)}`);
+    logLine(`Релизные заметки: ${path.relative(root, releaseNotesPath)}`);
     logLine(`Запуск backend: node ${path.relative(root, path.join(finalDir, 'server', 'main.js'))}`);
     if (cleanup.removed.length > 0) {
       logLine(`Очищены старые релизы: ${cleanup.removed.join(', ')}`);
@@ -493,12 +699,20 @@ function main() {
         // подчистится при следующем запуске
       }
     }
+    if (publishedDir && finalDir) {
+      try {
+        rmSync(finalDir, { recursive: true, force: true });
+      } catch {
+        // ignore
+      }
+    }
 
     appendBuildLog({
       time: new Date().toISOString(),
       startedAt,
       finishedAt: new Date().toISOString(),
       id: releaseId || null,
+      version: releaseVersion || null,
       commit: commitHash || null,
       shortCommit: shortCommit || null,
       branch: branch || null,
@@ -513,7 +727,10 @@ function main() {
       removedReleases: [],
     });
 
-    logLine(`ОШИБКА сборки релиза ${releaseId || '(id не определён)'}: ${message}`, 'error');
+    logLine(
+      `ОШИБКА сборки релиза ${releaseId || '(id не определён)'}${releaseVersion ? ` (версия ${releaseVersion})` : ''}: ${message}`,
+      'error',
+    );
     if (details) {
       console.error(details);
     }
