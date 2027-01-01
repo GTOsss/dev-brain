@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.2.0] - 2027-01-01
+
+- [`e6a039c`](https://github.com/GTOsss/dev-brain/commit/e6a039c255cb471eedee70bc59c59267bfb31435) — chore(release): добавить changelog и release notes 0.1.0
+- [`4996047`](https://github.com/GTOsss/dev-brain/commit/4996047311752d2e3547de305f4c5753b6e3fddf) — docs(spec): уточнить перезапуск runtime для изменений runtime.mjs
+- [`5ca2061`](https://github.com/GTOsss/dev-brain/commit/5ca20614fd372540a6c21144f826cba9ec45d14d) — chore(opencode): подключить harness-instructions в конфиг
+- [`390ed56`](https://github.com/GTOsss/dev-brain/commit/390ed56d7096137d782f6fba2c09d513fdd59b5b) — docs(spec): выделить страницы changelog и runtime, запретить дублирование
+  Вынесены разделы о changelog и runtime в отдельные страницы спеки, устранены дубли между страницами, добавлено правило о ссылках вместо повторов. Добавлена задача t-20270101-031207.
+- [`85e3538`](https://github.com/GTOsss/dev-brain/commit/85e35384694405453bd445a2f86f5525905386f0) — chore: статусы задач в SpecPicker [t-20270101-031207]
+- [`4dac1b0`](https://github.com/GTOsss/dev-brain/commit/4dac1b03d9fc7d10754c44b3cec86f1e83008371) — feat(git): окно истории Git (Alt+9) [t-20261230-130932]
+
 ## [0.1.0] - 2027-01-01
 
 - [`c45c4d3`](https://github.com/GTOsss/dev-brain/commit/c45c4d3927982955b114f86037f5c6e720a0bedc) — Initial commit
