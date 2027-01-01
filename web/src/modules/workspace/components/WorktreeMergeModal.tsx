@@ -101,7 +101,16 @@ export function WorktreeMergeModal({
 }: WorktreeMergeModalProps) {
   const mergeWorktree = useSessionsStore((s) => s.mergeWorktree);
   const loadWorktreeConflict = useSessionsStore((s) => s.loadWorktreeConflict);
-  const storeMerging = useSessionsStore((s) => s.mergingWorktree);
+  const storeMerging = useSessionsStore((s) =>
+    Boolean(s.mergingWorktreeBySession[sessionId]),
+  );
+  const storeMergeError = useSessionsStore((s) =>
+    s.actionError &&
+    s.actionError.scope === 'merge' &&
+    s.actionError.sessionId === sessionId
+      ? s.actionError
+      : null,
+  );
 
   const [preview, setPreview] = useState<WorktreeMergePreview | null>(null);
   const [previewLoading, setPreviewLoading] = useState(true);
@@ -322,12 +331,26 @@ export function WorktreeMergeModal({
     setMergeErrorCode(null);
     try {
       await mergeWorktree(sessionId);
-      setMergeSuccess(true);
-      setMerging(false);
-      onClose();
+      const state = useSessionsStore.getState();
+      const mergeActionError =
+        state.actionError &&
+        state.actionError.scope === 'merge' &&
+        state.actionError.sessionId === sessionId
+          ? state.actionError
+          : null;
+      const mergedNow = Boolean(
+        state.sessions.find((session) => session.id === sessionId)?.worktree?.mergedAt,
+      );
+      if (mergeActionError) {
+        setMergeErrorCode(mergeActionError.code ?? null);
+        setMergeError(mergeActionError.message);
+        if (mergeActionError.code === 'CONFLICT') void loadPreview();
+      } else if (mergedNow) {
+        setMergeSuccess(true);
+        onClose();
+      }
     } catch (error) {
       const apiError = error instanceof ApiError ? error : null;
-      setMerging(false);
       setMergeErrorCode(apiError?.code ?? null);
       setMergeError(
         error instanceof Error ? error.message : 'Не удалось выполнить вмерживание ветки',
@@ -335,10 +358,19 @@ export function WorktreeMergeModal({
       if (apiError?.code === 'CONFLICT') {
         void loadPreview();
       }
+    } finally {
+      setMerging(false);
     }
   };
 
+  // Если мерж завершился в фоне (после reconnect/опроса статуса) — закрываем модалку.
+  useEffect(() => {
+    if (worktree.mergedAt) onClose();
+  }, [worktree.mergedAt, onClose]);
+
   const busy = merging || storeMerging;
+  const displayMergeError = mergeError ?? storeMergeError?.message ?? null;
+  const displayMergeErrorCode = mergeErrorCode ?? storeMergeError?.code ?? null;
   const selectedSquash = selection?.kind === 'squash';
   const selectedCommit = selection?.kind === 'commit' ? selection.hash : null;
 
@@ -666,22 +698,22 @@ export function WorktreeMergeModal({
           ) : null}
         </div>
 
-        {(mergeError || mergeSuccess) && (
+        {(displayMergeError || mergeSuccess) && (
           <div
             className={`mx-4 mb-2 shrink-0 rounded-md border px-3 py-2 text-xs ${
-              mergeError
+              displayMergeError
                 ? 'border-red-500/40 bg-red-950/30 text-red-200'
                 : 'border-emerald-500/40 bg-emerald-950/30 text-emerald-200'
             }`}
-            data-worktree-merge-error={mergeError ? mergeErrorCode ?? 'true' : undefined}
+            data-worktree-merge-error={displayMergeError ? displayMergeErrorCode ?? 'true' : undefined}
           >
-            {mergeError ? (
+            {displayMergeError ? (
               <div className="flex items-start gap-2">
                 <AlertTriangle size={14} className="mt-0.5 shrink-0 text-red-400" />
                 <div className="min-w-0 flex-1 break-words">
-                  {mergeError}
-                  {mergeErrorCode && (
-                    <span className="ml-1 font-mono text-[10px] opacity-70">({mergeErrorCode})</span>
+                  {displayMergeError}
+                  {displayMergeErrorCode && (
+                    <span className="ml-1 font-mono text-[10px] opacity-70">({displayMergeErrorCode})</span>
                   )}
                 </div>
               </div>

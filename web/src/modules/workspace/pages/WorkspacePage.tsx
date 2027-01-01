@@ -13,6 +13,7 @@ import {
   Sparkles,
   Square,
   UnfoldVertical,
+  X,
 } from 'lucide-react';
 import { useAuthStore } from '@/modules/auth';
 import {
@@ -134,13 +135,15 @@ export function WorkspacePage() {
     permissions,
     liveContextUsage,
     stopping,
+    busySessionIds,
     worktreeBusy,
     worktreeErrors,
-    mergingWorktree,
+    mergingWorktreeBySession,
     worktreeConflict,
     loadWorktreeConflict,
     connected,
-    error: sessionError,
+    actionError,
+    clearActionErrorFor,
     sendMessage,
     stopGeneration,
     replyForm,
@@ -273,6 +276,27 @@ export function WorkspacePage() {
   const activeConflict =
     worktreeConflict && activeSession && worktreeConflict.sessionId === activeSession.id
       ? worktreeConflict
+      : null;
+  const activeSessionMerging = Boolean(
+    activeSession && mergingWorktreeBySession[activeSession.id],
+  );
+  const activeSessionBusy = Boolean(
+    activeSession && (pending || busySessionIds[activeSession.id]),
+  );
+  const activeMergeError =
+    actionError &&
+    actionError.scope === 'merge' &&
+    actionError.sessionId === activeSession?.id
+      ? actionError
+      : null;
+  // В ленту чата — только ошибки действий этой сессии, не connection-ошибка.
+  const sessionFeedError =
+    actionError &&
+    (actionError.scope === 'session' ||
+      actionError.scope === 'send' ||
+      actionError.scope === 'merge') &&
+    (!actionError.sessionId || actionError.sessionId === activeSession?.id)
+      ? actionError.message
       : null;
   const dockFixed = Boolean(activeSession?.safeMode);
   const chatVisible = Boolean(activeSession) && activePanel === 'ai';
@@ -669,7 +693,7 @@ export function WorkspacePage() {
   const hasChatContent =
     messages.length > 0 ||
     pending ||
-    Boolean(streaming || reasoningStreaming || liveTimeline.length > 0 || sessionError);
+    Boolean(streaming || reasoningStreaming || liveTimeline.length > 0 || sessionFeedError);
   const harnessActionsCount =
     messages.reduce((count, message) => count + (message.actions?.length ?? 0), 0) +
     liveActions.length;
@@ -724,6 +748,13 @@ export function WorkspacePage() {
               const isMissing = !isMerged && Boolean(worktree.missingAt);
               const isActive = !isMerged && !isMissing;
               const hasConflict = Boolean(activeConflict);
+              const mergeDisabledReason = hasConflict
+                ? null
+                : activeSessionMerging
+                  ? 'Вмерживание уже выполняется'
+                  : activeSessionBusy
+                    ? 'Сессия выполняется — мерж будет доступен после завершения'
+                    : null;
               const titleLines = [
                 `Отдельная ветка ${worktree.branch}${
                   worktree.baseBranch ? ` → ${worktree.baseBranch}` : ''
@@ -734,7 +765,9 @@ export function WorkspacePage() {
                       ? 'вмержена'
                       : isMissing
                         ? 'ветка потеряна'
-                        : 'не вмержена'
+                        : activeSessionMerging
+                          ? 'вмерживание выполняется'
+                          : 'не вмержена'
                 }`,
                 worktreeOriginTitle,
                 hasConflict
@@ -743,11 +776,13 @@ export function WorkspacePage() {
                     ? 'Ветка вмержена в основную squash-коммитом.'
                     : isMissing
                       ? 'Ветка или её worktree не найдены: возможно, удалены вручную. Вмерживание недоступно.'
-                      : `${
-                          worktree.baseBranch
-                            ? `Клик — влить ветку в основную ветку «${worktree.baseBranch}» одним squash-коммитом и удалить worktree`
-                            : 'Клик — влить ветку в основную ветку одним squash-коммитом и удалить worktree'
-                        }. Незакоммиченные изменения worktree будут автоматически закоммичены.`,
+                      : mergeDisabledReason
+                        ? mergeDisabledReason
+                        : `${
+                            worktree.baseBranch
+                              ? `Клик — влить ветку в основную ветку «${worktree.baseBranch}» одним squash-коммитом и удалить worktree`
+                              : 'Клик — влить ветку в основную ветку одним squash-коммитом и удалить worktree'
+                          }. Незакоммиченные изменения worktree будут автоматически закоммичены.`,
               ].filter(Boolean) as string[];
               const title = titleLines.join('\n');
               const className = `flex shrink-0 items-center justify-center rounded-md border p-1.5 transition ${
@@ -772,7 +807,7 @@ export function WorkspacePage() {
                 'data-session-worktree-conflict': hasConflict ? 'true' : undefined,
                 title,
               };
-              const icon = mergingWorktree ? (
+              const icon = activeSessionMerging ? (
                 <Loader2 size={13} className="animate-spin" />
               ) : hasConflict ? (
                 <AlertTriangle size={13} />
@@ -795,7 +830,7 @@ export function WorkspacePage() {
                       ? `Разрешить конфликт отдельной ветки ${worktree.branch}`
                       : `Отдельная ветка ${worktree.branch}: вмержить (squash)`
                   }
-                  disabled={!hasConflict && (pending || mergingWorktree)}
+                  disabled={!hasConflict && (activeSessionMerging || activeSessionBusy)}
                   onClick={() => {
                     if (hasConflict) {
                       void loadWorktreeConflict(activeSession.id).catch(() => undefined);
@@ -809,6 +844,33 @@ export function WorkspacePage() {
                 </button>
               );
             })()}
+
+          {!activeConflict && activeMergeError && (
+            <div
+              data-session-merge-error="true"
+              data-session-merge-error-code={activeMergeError.code ?? undefined}
+              className="flex max-w-[360px] shrink-0 items-center gap-1 rounded-md border border-red-500/40 bg-red-950/40 px-2 py-1 text-[11px] text-red-200"
+            >
+              <AlertTriangle size={12} className="shrink-0 text-red-400" />
+              <span className="min-w-0 truncate" title={activeMergeError.message}>
+                {activeMergeError.message}
+              </span>
+              {activeMergeError.code && (
+                <span className="shrink-0 font-mono text-[10px] opacity-70">
+                  {activeMergeError.code}
+                </span>
+              )}
+              <button
+                type="button"
+                title="Закрыть ошибку вмерживания"
+                aria-label="Закрыть ошибку вмерживания"
+                onClick={() => clearActionErrorFor('merge', activeSession.id)}
+                className="shrink-0 rounded p-0.5 text-red-300/80 transition hover:bg-white/10 hover:text-red-200"
+              >
+                <X size={11} />
+              </button>
+            </div>
+          )}
 
           {pending && (
             <button
@@ -1024,7 +1086,7 @@ export function WorkspacePage() {
             pending={pending}
             liveActions={liveActions}
             liveTimeline={liveTimeline}
-            error={sessionError}
+            error={sessionFeedError}
             projectPath={activeProject.path}
             rawTools={rawTools}
           />

@@ -323,7 +323,9 @@
     разрешения предпросмотр можно обновить;
   - прогресс/ошибки реального мержа (структурированные `code`/`details`) показываются в
     этой же модалке.
-- Кнопка/модалка недоступна во время активного прогона (`pending`) или операции merge.
+- Кнопка/модалка недоступна во время активного прогона (`pending`/`busySessionIds`) или
+  операции merge этой сессии (`mergingWorktreeBySession[sessionId]`); подсказка объясняет
+  причину, `Loader2` показывается только у своей сессии.
 - Предпросмотр и diff ветки:
   - `GET /sessions/:id/worktree/merge-preview` — `{ branch, baseBranch, currentHead,
     baseSnapshot, hasChanges, hasConflicts, conflicts[], branchConflicts[],
@@ -575,7 +577,7 @@
 | `web/src/modules/sessions/components/SessionPreview.tsx` | Секция «Отдельная ветка (worktree)» в preview (включая «ветка потеряна» и источник включения) |
 | `web/src/modules/sessions/composerTaskState.ts` | Чистые хелперы черновика: `extractComposerTaskIds`/`resolveDraftTasks`/`getDraftWorktreeTasks`, `buildComposerTaskWarnings` (предупреждения до отправки), `planAutoDraftWorktree` (план пред-создания/отмены/сброса отказа), `resolveWorktreeToggle` (состояние/действие/`title` тумблера «Ветка» до и после отправки) |
 | `web/src/modules/sessions/components/SessionComposer.tsx` | Тумблер отдельной ветки «Ветка» (`data-session-worktree-toggle`: `off`/`active`/`merged`/`missing`, `data-session-worktree-action`: `enable`/`disable`, `data-session-worktree-busy`), `kbd`-бейдж `Alt+W` при удержании `Alt` и хоткей в `title`, клик — включение или отключение пред-созданной ветки до отправки; ошибка операции `data-session-worktree-error` |
-| `web/src/modules/sessions/store.ts` | Обработка `session:updated.worktree`/`worktreeDisabled`, состояния `worktreeBusy[sessionId]`/`worktreeErrors[sessionId]`/`mergingWorktree`, действия `enableWorktree(sessionId, { taskId? })`/`cancelWorktree(sessionId, { disableAuto? })`/`mergeWorktree`; конфликтное состояние `worktreeConflict`/`conflictFile`/`conflictLoading`/`conflictSaving`/`conflictCompleting`/`conflictCanceling`/`conflictError` и действия `loadWorktreeConflict`/`loadWorktreeConflictFile`/`saveWorktreeConflictFile`/`completeWorktreeConflict`/`cancelWorktreeConflict`/`restartWorktreeConflictMerge`/`acceptAllConflictFiles`/`clearWorktreeConflict`; `mergeWorktree` при `CONFLICT` открывает конфликт через `loadWorktreeConflict` |
+| `web/src/modules/sessions/store.ts` | Обработка `session:updated.worktree`/`worktreeDisabled`, раздельные ошибки соединения/действий (`connectionState`/`connectionError`/`actionError`), состояния `worktreeBusy[sessionId]`/`worktreeErrors[sessionId]`/`mergingWorktreeBySession[sessionId]`, действия `enableWorktree(sessionId, { taskId? })`/`cancelWorktree(sessionId, { disableAuto? })`/`mergeWorktree` (single-flight по сессии, опрос `merge-status` после сетевых ошибок/`MERGE_IN_PROGRESS`, восстановление конфликта/успеха/ошибки), `clearActionError`/`clearActionErrorFor`; конфликтное состояние `worktreeConflict`/`conflictFile`/`conflictLoading`/`conflictSaving`/`conflictCompleting`/`conflictCanceling`/`conflictError` и действия `loadWorktreeConflict`/`loadWorktreeConflictFile`/`saveWorktreeConflictFile`/`completeWorktreeConflict`/`cancelWorktreeConflict`/`restartWorktreeConflictMerge`/`acceptAllConflictFiles`/`clearWorktreeConflict`; `mergeWorktree` при `CONFLICT` открывает конфликт через `loadWorktreeConflict` |
 | `web/src/modules/sessions/conflictMarkers.ts` | Клиентский разбор маркеров конфликта (`parseConflictBlocks`) и подпись блока (`blockSignature`) для подсветки/подмиксовывания блоков |
 | `web/src/modules/workspace/components/WorktreeConflictPanes.tsx` | Три панели Monaco (`ours` read-only, `result` редактируемый, `theirs` read-only) с собственными моделями, подсветкой блоков, content-widget кнопками «Принять слева»/«Принять справа», синхронной прокруткой/подсветкой активного блока, `Ctrl+S` и обновлением настроек из `useEditorStore` |
 | `web/src/modules/workspace/components/WorktreeConflictResolver.tsx` | Экран разрешения конфликтов: шапка с ветками/счётчиками/кнопками «Завершить слияние»/«Отменить»/«Принять всё слева/справа (для всех)», список конфликтных и автоматически слитых файлов, тулбар файла («Применить изменения без конфликтов», «Принять всё слева/справа», навигация по блокам, «Отметить решённым»), автосохранение черновиков с дебаунсом и `Ctrl+S`, заглушки для бинарных/удалённых файлов, показ ошибок и перезапуск при `CONFLICT_STALE` |
@@ -670,7 +672,24 @@ interface WorktreeMergeStatus {
   recoverable: boolean;
   createdAt: string | null;
   updatedAt: string | null;
+  hasConflict?: boolean;
+  conflictId?: string | null;
+  conflict?: WorktreeConflictSummary | null;
 }
+
+// Клиентский стор сессий (web/src/modules/sessions/store.ts)
+type ConnectionState = 'connected' | 'reconnecting' | 'offline';
+interface ActionError {
+  scope: 'merge' | 'worktree' | 'send' | 'session' | 'runtime' | 'other';
+  sessionId?: string;
+  code?: string | null;
+  message: string;
+  details?: unknown;
+  jobId?: string | null;
+}
+// state: connectionState, connectionError: string | null, actionError: ActionError | null,
+//        mergingWorktreeBySession: Record<sessionId, boolean>
+// actions: clearActionError(), clearActionErrorFor(scope, sessionId?)
 ```
 
 Настройка шаблона сообщения мержа в `.dev-brain/settings.json`:
@@ -974,10 +993,41 @@ worktree без задачи: `type: chore`, `scope` = slug имени прое�
   возвращаются в контроллер для рассылки `session:updated`. `WorktreesService.inspect`
   смотрит `refs/heads/<branch>`, `existsSync(worktree.path)`, `rev-list --count` и
   `baseCommit`; при мерже/потере ветки запись обновляется в БД через `sessions.update`.
-- Клиент `mergeWorktree` в `web/src/modules/sessions/store.ts` поднимает флаг
-  `mergingWorktree`, шлёт POST, заменяет сессию ответом и сбрасывает ошибку; при ошибке
-  пишет текст в `error` (показывается в чате/панели). `ApiError` сохраняет `code`,
-  `details`, `jobId`, `stage`, `recoverable` из структурированного тела ошибки.
+- Клиент `mergeWorktree(sessionId)` в `web/src/modules/sessions/store.ts` — single-flight по
+  сессии (`mergingWorktreeBySession[sessionId]` + in-flight промис на сессию): повторный
+  вызов той же сессии не шлёт второй POST и не блокирует мерж другой сессии. При успехе
+  заменяет сессию ответом, снимает флаг и merge-ошибку этой сессии; при `CONFLICT` снимает
+  флаг, очищает merge-ошибку и открывает конфликт через `loadWorktreeConflict`; при
+  `ACTIVE_RUN` — понятное сообщение «Сессия ещё выполняется — мерж будет доступен после
+  завершения» и снятие флага; при `MERGE_IN_PROGRESS` (409) — не окончательная ошибка, а
+  опрос `GET /sessions/:id/worktree/merge-status`; при сетевой ошибке/`Failed to fetch`/5xx
+  (рестарт API, обрыв) — перепроверка фактического состояния через `merge-status` и при
+  необходимости `GET /sessions?projectId=...`:
+  - `hasConflict`/`conflict` → экран конфликта через `loadWorktreeConflict`, без ошибки мержа;
+  - `result.merged`/`status === 'done'` → сессия обновляется (`mergedAt`/`path: null`),
+    `Loader2` снимается, ошибки нет;
+  - `status === 'pending'`/`active` → `mergingWorktreeBySession[sessionId]` остаётся,
+    опрос `merge-status` каждые 1.5 с до терминального статуса (один таймер на сессию;
+    останавливается при уходе с сессии, `reset` и на время обрыва связи, возобновляется
+    при возврате на сессию/reconnect);
+  - `status === 'failed'`/`error` → структурированная ошибка с `code`/`message` в
+    `actionError` scope `merge`;
+  - `idle` и сессия не вмержена → ошибка мержа с предложением повторить.
+  Обрыв сокета (`disconnect`/`connect_error`) и `connect` не сбрасывают
+  `mergingWorktreeBySession` и `actionError`; после `connect` незавершённые опросы
+  возобновляются. `ApiError` сохраняет `code`, `details`, `jobId`, `stage`, `recoverable`
+  из структурированного тела ошибки.
+- Контракт клиентского стора сессий для мержа и ошибок:
+  `connectionState: 'connected' | 'reconnecting' | 'offline'`,
+  `connectionError: string | null`,
+  `actionError: { scope: 'merge' | 'worktree' | 'send' | 'session' | 'runtime' | 'other';
+  sessionId?: string; code?: string | null; message: string; details?: unknown;
+  jobId?: string | null } | null`,
+  `mergingWorktreeBySession: Record<string, boolean>`, действия
+  `clearActionError()`/`clearActionErrorFor(scope, sessionId?)`. События соединения
+  меняют только `connectionState`/`connectionError`; `actionError` очищается явным
+  действием/успешным повтором. `worktreeErrors[sessionId]` (композер) и `conflictError`
+  (экран разрешения конфликтов) остаются отдельными и не дублируются в UI.
 
 ### UI
 
@@ -1028,14 +1078,22 @@ worktree без задачи: `type: chore`, `scope` = slug имени прое�
   бейдж только с иконкой `GitBranch` (`data-session-worktree-state="active|merged|missing"`,
   `data-session-worktree-origin="task|manual"`); полный `title` (строки через `\n`) содержит
   ветку/основную ветку, статус, источник и подсказку о мерже. При активном worktree
-  (`!mergedAt && !missingAt`) это кнопка с `window.confirm` (описывает авто-коммит,
-  объединение в один squash-коммит, удаление worktree/ветки, сохранение незакоммиченных
-  правок основной папки и отказ при пересечении с изменениями ветки), disabled при
-  `pending` или `mergingWorktree`, показывает `Loader2` при выполнении; при `mergedAt` —
-  приглушённая иконка без клика; при `missingAt` — розовая иконка без клика. В
-  `SessionComposer` передаются `worktree`, `worktreeDisabled`, `sessionStarted`,
+  (`!mergedAt && !missingAt`) это кнопка, открывающая `WorktreeMergeModal`; disabled при
+  мерже этой сессии (`mergingWorktreeBySession[activeSession.id]`) или активном прогоне
+  (`pending` для активной, `busySessionIds[activeSession.id]` после реконнекта); `title`
+  объясняет причину недоступности («Вмерживание уже выполняется» / «Сессия выполняется —
+  мерж будет доступен после завершения»), `Loader2` показывается только у своей сессии;
+  при `mergedAt` — приглушённая иконка без клика; при `missingAt` — розовая иконка без
+  клика. Ошибка мержа (`actionError` со `scope: 'merge'` и `sessionId` активной сессии)
+  показывается адресно рядом с бейджем (`data-session-merge-error`, `code` в подсказке,
+  кнопка закрытия → `clearActionErrorFor('merge', sessionId)`) и в ленте чата; при активном
+  `worktreeConflict` ошибка мержа поверх экрана `WorktreeConflictResolver` не показывается.
+  В `SessionComposer` передаются `worktree`, `worktreeDisabled`, `sessionStarted`,
   `onEnableWorktree` (с `taskId` первой worktree-задачи черновика), `onDisableWorktree`,
   `enablingWorktree={Boolean(worktreeBusy[activeSession.id])}`, `worktreeError`.
+- `WorktreeMergeModal` использует `mergingWorktreeBySession[sessionId]` (не глобальный
+  `mergingWorktree`) и `actionError` scope `merge` для ошибок/прогресса, закрывается при
+  появлении `worktree.mergedAt` (в т.ч. после фонового восстановления и reconnect).
 
 ## Ограничения и не реализовано
 
@@ -1071,10 +1129,8 @@ worktree без задачи: `type: chore`, `scope` = slug имени прое�
   `.dev-brain/logs/worktree-merge.log` копят файлы/строки по всем попыткам (очистка
   старых записей не автоматизирована). Если API упал, а worker ещё жив, на
   `GET /sessions`/повторном запросе сервер ждёт его завершения; `worktree/merge-status`,
-  наоборот, не блокируется на живом worker'е. UI-часть разделения ошибок соединения/действий
-  и перепроверки статуса после сетевой ошибки — задача `t-20261230-224246-6`. Ложный
-  `NOT_FOUND` при чтении только что созданного/перезаписываемого job-файла — задача
-  `t-20261231-024927`.
+  наоборот, не блокируется на живом worker'е. Ложный `NOT_FOUND` при чтении только что
+  созданного/перезаписываемого job-файла — задача `t-20261231-024927`.
 - Сверка с git на `GET /sessions` ленивая (при чтении списка), фонового watcher нет.
   Если ветку удалили вручную уже после того, как её коммиты были вмержены, отличить это
   от потери ветки нельзя: запись получает `missingAt` («ветка потеряна»), а не `mergedAt`.

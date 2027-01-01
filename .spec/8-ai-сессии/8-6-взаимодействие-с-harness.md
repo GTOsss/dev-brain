@@ -298,7 +298,10 @@
 - `message:created` (`Message`), `message:delta { sessionId, delta }`, `message:reasoning
   { sessionId, delta }`, `message:status { sessionId, status }`, `message:done` (`Message`),
   `live:reset { sessionId }`.
-- `tool:event { sessionId, type: 'tool' | 'error', content, action? }`.
+- `tool:event { sessionId, type: 'tool' | 'error', content, action? }`. На клиенте
+  `session:error` и `tool:event` с `type: 'error'` пишутся в `actionError` со
+  `scope: 'session'`/`sessionId` (лента чата и адресная ошибка панели), а не в общий
+  connection-`error`; обрыв соединения их не затирает (см. 8-1).
 - `context:usage { sessionId, contextUsage: { contextWindow, usedTokens, percent, model?,
   updatedAt } }` — live-обновление заполненности контекста во время прогона.
 - `form:created { sessionId, form }`, `form:settled { sessionId, formId, status: 'answered' |

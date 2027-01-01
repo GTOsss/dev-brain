@@ -23,6 +23,7 @@ import {
 import { getListPageStep, getPageTargetIndex } from '@/shared/ui/listKeyboard';
 import { taskIdFromChip } from '@/shared/specPaths';
 import { useProjectsStore } from '@/modules/projects';
+import { isRuntimeApplyInProgress, useRuntimeStore } from '@/modules/runtime/store';
 import { useSessionsStore } from '@/modules/sessions/store';
 import { describeSession } from '../sessionPresentation';
 import { requestSessionContentFocus } from '../sessionFocus';
@@ -60,12 +61,33 @@ export function AiSessionsPanel() {
     pending,
     busySessionIds,
     loading,
-    error,
+    connectionState,
+    connectionError,
+    actionError,
+    clearActionError,
     create,
     remove,
     select,
     setSessionsUnread,
   } = useSessionsStore();
+  const runtimeApplyInProgress = useRuntimeStore(isRuntimeApplyInProgress);
+  const showConnectionBanner =
+    connectionState !== 'connected' &&
+    Boolean(connectionError) &&
+    !runtimeApplyInProgress;
+  // Адресный показ actionError в панели: мерж показывается у бейджа/в ленте,
+  // ошибки worktree — в композере, ошибки активной сессии — в ленте чата.
+  const showPanelActionError =
+    actionError &&
+    actionError.scope !== 'merge' &&
+    actionError.scope !== 'worktree' &&
+    !(
+      actionError.scope === 'session' &&
+      actionError.sessionId &&
+      actionError.sessionId === activeSessionId
+    )
+      ? actionError
+      : null;
   const tasks = useTasksStore((state) => state.tasks);
   const draftsVersion = useSyncExternalStore(
     subscribeSessionDrafts,
@@ -635,7 +657,39 @@ export function AiSessionsPanel() {
         </button>
       </div>
 
-      {error && <div className="shrink-0 px-3 pb-2 text-xs text-red-400">{error}</div>}
+      {showConnectionBanner && (
+        <div
+          data-sessions-connection-state={connectionState}
+          role="status"
+          className="mx-3 mb-2 flex shrink-0 items-center gap-1.5 rounded-md border border-amber-500/30 bg-amber-500/10 px-2 py-1 text-[11px] leading-snug text-amber-200"
+        >
+          <Loader2 size={11} className="shrink-0 animate-spin" />
+          <span className="min-w-0 break-words">
+            {connectionState === 'reconnecting'
+              ? 'Переподключение к серверу…'
+              : connectionError}
+          </span>
+        </div>
+      )}
+
+      {showPanelActionError && (
+        <div
+          data-sessions-action-error="true"
+          data-sessions-action-error-scope={showPanelActionError.scope}
+          className="mx-3 mb-2 flex shrink-0 items-start gap-1.5 rounded-md border border-red-500/40 bg-red-950/30 px-2 py-1 text-xs leading-snug text-red-300"
+        >
+          <span className="min-w-0 flex-1 break-words">{showPanelActionError.message}</span>
+          <button
+            type="button"
+            title="Закрыть ошибку"
+            aria-label="Закрыть ошибку"
+            onClick={() => clearActionError()}
+            className="shrink-0 rounded p-0.5 text-red-300/80 transition hover:bg-white/10 hover:text-red-200"
+          >
+            <X size={11} />
+          </button>
+        </div>
+      )}
 
       <div
         ref={listRef}

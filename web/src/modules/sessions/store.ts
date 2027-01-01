@@ -2,7 +2,6 @@ import { create } from 'zustand';
 import { io, Socket } from 'socket.io-client';
 import { api, ApiError } from '@/shared/api/client';
 import { getApiOrigin, isDesktopRuntime } from '@/shared/api/config';
-import { isRuntimeApplyInProgress, useRuntimeStore } from '@/modules/runtime/store';
 import { readSessionDraft, removeSessionDraft } from './drafts';
 import type {
   ActionCommentAssessment,
@@ -23,6 +22,7 @@ import type {
   WorktreeConflictFileDetails,
   WorktreeConflictSide,
   WorktreeConflictSummary,
+  WorktreeMergeStatus,
 } from '@/shared/types';
 
 let socket: Socket | null = null;
@@ -43,18 +43,303 @@ function emitSessionVisibility(currentSocket: Socket | null) {
 const CONNECTION_LOST_ERROR = 'Соединение с сервером потеряно. Переподключение…';
 const CONNECTION_FAILED_ERROR = 'Не удалось подключиться к серверу AI-сессий';
 
-export function isSessionsConnectionError(error: string | null | undefined): boolean {
-  return error === CONNECTION_LOST_ERROR || error === CONNECTION_FAILED_ERROR;
+export type ConnectionState = 'connected' | 'reconnecting' | 'offline';
+
+export type ActionErrorScope = 'merge' | 'worktree' | 'send' | 'session' | 'runtime' | 'other';
+
+export interface ActionError {
+  scope: ActionErrorScope;
+  sessionId?: string;
+  code?: string | null;
+  message: string;
+  details?: unknown;
+  jobId?: string | null;
 }
 
-/**
- * Пока применяется/откатывается релиз (оверлей runtime), обрыв Socket.IO
- * ожидаем: connection-ошибки не записываем и не показываем, action-ошибки
- * не трогаем. Когда разделение ошибок из t-20261230-224246-6 появится,
- * эту временную подавляющую механику можно заменить.
- */
-function shouldSuppressConnectionErrors(): boolean {
-  return isRuntimeApplyInProgress(useRuntimeStore.getState());
+function buildActionError(
+  error: unknown,
+  fallbackMessage: string,
+  scope: ActionErrorScope,
+  sessionId?: string,
+): ActionError {
+  const apiError = error instanceof ApiError ? error : null;
+  const message =
+    error instanceof Error && error.message
+      ? error.message
+      : typeof error === 'string' && error
+        ? error
+        : fallbackMessage;
+  return {
+    scope,
+    ...(sessionId ? { sessionId } : {}),
+    code: apiError?.code ?? null,
+    message,
+    details: apiError?.details ?? null,
+    jobId: apiError?.jobId ?? null,
+  };
+}
+
+function isActionErrorFor(
+  error: ActionError | null,
+  scope: ActionErrorScope,
+  sessionId?: string,
+): boolean {
+  if (!error || error.scope !== scope) return false;
+  if (sessionId !== undefined && error.sessionId !== sessionId) return false;
+  return true;
+}
+
+function withoutActionError(
+  error: ActionError | null,
+  scope: ActionErrorScope,
+  sessionId?: string,
+): ActionError | null {
+  return isActionErrorFor(error, scope, sessionId) ? null : error;
+}
+
+// ---------------------------------------------------------------------------
+// Merge worktree: single-flight по сессии и опрос merge-status после сетевых сбоев
+// ---------------------------------------------------------------------------
+
+type MergeOutcome = 'merged' | 'conflict' | 'failed' | 'idle' | 'cancelled';
+
+const MERGE_POLL_INTERVAL_MS = 1500;
+
+/** In-flight вызовы mergeWorktree по sessionId (защита от двойного клика/повтора). */
+const mergeRequests = new Map<string, Promise<void>>();
+/** Активные фоновые опросы merge-status по sessionId (один на сессию). */
+const mergeStatusWatches = new Map<string, Promise<MergeOutcome>>();
+/** Токены опроса: cancel инвалидирует текущий цикл. */
+const mergePollTokens = new Map<string, number>();
+const mergePollTimers = new Map<string, ReturnType<typeof setTimeout>>();
+let mergePollsPaused = false;
+
+function setSessionMerging(sessionId: string, merging: boolean) {
+  useSessionsStore.setState((state) => {
+    if (merging) {
+      if (state.mergingWorktreeBySession[sessionId]) return state;
+      return {
+        mergingWorktreeBySession: {
+          ...state.mergingWorktreeBySession,
+          [sessionId]: true,
+        },
+      };
+    }
+    if (!state.mergingWorktreeBySession[sessionId]) return state;
+    const next = { ...state.mergingWorktreeBySession };
+    delete next[sessionId];
+    return { mergingWorktreeBySession: next };
+  });
+}
+
+function cancelMergePoll(sessionId: string) {
+  const timer = mergePollTimers.get(sessionId);
+  if (timer) clearTimeout(timer);
+  mergePollTimers.delete(sessionId);
+  mergePollTokens.set(sessionId, (mergePollTokens.get(sessionId) ?? 0) + 1);
+}
+
+function stopMergeWatch(sessionId: string) {
+  cancelMergePoll(sessionId);
+  mergeStatusWatches.delete(sessionId);
+}
+
+function pauseMergePolls() {
+  mergePollsPaused = true;
+  const ids = new Set<string>([
+    ...mergePollTimers.keys(),
+    ...mergePollTokens.keys(),
+    ...mergeStatusWatches.keys(),
+  ]);
+  for (const id of ids) stopMergeWatch(id);
+}
+
+function resumeMergeStatusChecks(delayMs = 300) {
+  mergePollsPaused = false;
+  const state = useSessionsStore.getState();
+  for (const [sessionId, merging] of Object.entries(state.mergingWorktreeBySession)) {
+    if (!merging) continue;
+    void startMergeStatusPolling(sessionId, delayMs);
+  }
+}
+
+async function applyMergeStatus(
+  sessionId: string,
+  status: WorktreeMergeStatus,
+): Promise<MergeOutcome> {
+  const activeMatches = useSessionsStore.getState().activeSessionId === sessionId;
+  if (status.hasConflict || status.conflict) {
+    setSessionMerging(sessionId, false);
+    useSessionsStore.setState((state) => ({
+      actionError: withoutActionError(state.actionError, 'merge', sessionId),
+      ...(status.conflict && activeMatches
+        ? { worktreeConflict: status.conflict, conflictFile: null }
+        : {}),
+    }));
+    if (activeMatches) {
+      await useSessionsStore
+        .getState()
+        .loadWorktreeConflict(sessionId)
+        .catch(() => undefined);
+    }
+    return 'conflict';
+  }
+  if (status.result?.merged || status.status === 'done') {
+    const session = await refreshSessionAfterMerge(sessionId);
+    useSessionsStore.setState((state) => ({
+      actionError: withoutActionError(state.actionError, 'merge', sessionId),
+      ...(state.worktreeConflict?.sessionId === sessionId
+        ? { worktreeConflict: null, conflictFile: null, conflictError: null }
+        : {}),
+      sessions: session
+        ? state.sessions
+        : state.sessions.map((item) =>
+            item.id === sessionId && item.worktree
+              ? {
+                  ...item,
+                  worktree: {
+                    ...item.worktree,
+                    path: null,
+                    mergedAt: new Date().toISOString(),
+                    missingAt: null,
+                  },
+                }
+              : item,
+          ),
+    }));
+    setSessionMerging(sessionId, false);
+    return 'merged';
+  }
+  if (status.status === 'pending' || status.active) {
+    setSessionMerging(sessionId, true);
+    return 'pending';
+  }
+  if (status.status === 'failed' || status.error) {
+    setSessionMerging(sessionId, false);
+    const mergeError = status.error;
+    if (mergeError?.code === 'CONFLICT') {
+      if (activeMatches) {
+        await useSessionsStore
+          .getState()
+          .loadWorktreeConflict(sessionId)
+          .catch(() => undefined);
+      }
+      const conflict = useSessionsStore.getState().worktreeConflict;
+      if (conflict && conflict.sessionId === sessionId) return 'conflict';
+    }
+    useSessionsStore.setState({
+      actionError: {
+        scope: 'merge',
+        sessionId,
+        code: mergeError?.code ?? null,
+        message: mergeError?.message || 'Не удалось влить ветку worktree (squash)',
+        details: mergeError?.details ?? null,
+        jobId: mergeError?.jobId ?? status.jobId ?? null,
+      },
+    });
+    return 'failed';
+  }
+  setSessionMerging(sessionId, false);
+  return status.status === 'idle' ? 'idle' : 'failed';
+}
+
+async function refreshSessionAfterMerge(sessionId: string): Promise<Session | null> {
+  const projectId = useSessionsStore.getState().projectId;
+  if (!projectId) return null;
+  try {
+    const sessions = await api<Session[]>(
+      `/sessions?projectId=${encodeURIComponent(projectId)}`,
+    );
+    const current = useSessionsStore.getState();
+    if (current.projectId !== projectId) return null;
+    const updated = sessions.find((session) => session.id === sessionId) ?? null;
+    if (!updated) return null;
+    useSessionsStore.setState((state) => ({
+      sessions: state.sessions.map((session) =>
+        session.id === sessionId ? { ...session, ...updated } : session,
+      ),
+    }));
+    return updated;
+  } catch {
+    return null;
+  }
+}
+
+async function fetchMergeStatus(sessionId: string): Promise<WorktreeMergeStatus | null> {
+  try {
+    return await api<WorktreeMergeStatus>(`/sessions/${sessionId}/worktree/merge-status`);
+  } catch {
+    return null;
+  }
+}
+
+function waitForMergeStatus(
+  sessionId: string,
+  initialDelayMs: number,
+): Promise<MergeOutcome> {
+  cancelMergePoll(sessionId);
+  const token = (mergePollTokens.get(sessionId) ?? 0) + 1;
+  mergePollTokens.set(sessionId, token);
+  const isCurrent = () => mergePollTokens.get(sessionId) === token;
+  return new Promise((resolve) => {
+    const finish = (outcome: MergeOutcome) => {
+      const timer = mergePollTimers.get(sessionId);
+      if (timer) clearTimeout(timer);
+      mergePollTimers.delete(sessionId);
+      resolve(outcome);
+    };
+    const tick = async () => {
+      mergePollTimers.delete(sessionId);
+      if (!isCurrent() || mergePollsPaused) {
+        finish('cancelled');
+        return;
+      }
+      const status = await fetchMergeStatus(sessionId);
+      if (!isCurrent() || mergePollsPaused) {
+        finish('cancelled');
+        return;
+      }
+      if (!status) {
+        const timer = setTimeout(tick, MERGE_POLL_INTERVAL_MS);
+        mergePollTimers.set(sessionId, timer);
+        return;
+      }
+      const outcome = await applyMergeStatus(sessionId, status);
+      if (!isCurrent() || mergePollsPaused) {
+        finish('cancelled');
+        return;
+      }
+      if (outcome === 'pending') {
+        const timer = setTimeout(tick, MERGE_POLL_INTERVAL_MS);
+        mergePollTimers.set(sessionId, timer);
+        return;
+      }
+      finish(outcome);
+    };
+    const timer = setTimeout(tick, initialDelayMs);
+    mergePollTimers.set(sessionId, timer);
+  });
+}
+
+function startMergeStatusPolling(
+  sessionId: string,
+  delayMs = MERGE_POLL_INTERVAL_MS,
+): Promise<MergeOutcome> {
+  if (mergePollsPaused) return Promise.resolve('cancelled');
+  const existing = mergeStatusWatches.get(sessionId);
+  if (existing) return existing;
+  let watch!: Promise<MergeOutcome>;
+  watch = waitForMergeStatus(sessionId, delayMs).finally(() => {
+    if (mergeStatusWatches.get(sessionId) === watch) {
+      mergeStatusWatches.delete(sessionId);
+    }
+  });
+  mergeStatusWatches.set(sessionId, watch);
+  return watch;
+}
+
+function makeConflictError(message: string): ApiError {
+  return new ApiError(message, 400, { code: 'CONFLICT', message, recoverable: true });
 }
 
 /**
@@ -230,7 +515,11 @@ interface SessionsState {
   messages: Message[];
   loading: boolean;
   messagesLoading: boolean;
-  error: string | null;
+  /** Состояние соединения Socket.IO, отделённое от ошибок действий. */
+  connectionState: ConnectionState;
+  connectionError: string | null;
+  /** Адресная ошибка последней операции (мерж, worktree, сессия и т.п.). */
+  actionError: ActionError | null;
   harnessPresets: HarnessPreset[];
   defaultPresetId: string | null;
   streaming: string;
@@ -250,7 +539,8 @@ interface SessionsState {
   worktreeBusy: Record<string, boolean>;
   /** Ошибка последней операции с worktree по сессии (показывается в композере). */
   worktreeErrors: Record<string, string | null>;
-  mergingWorktree: boolean;
+  /** Идёт вмерживание worktree по конкретной сессии (индикатор и блокировка кнопки). */
+  mergingWorktreeBySession: Record<string, boolean>;
   /** Активное разрешение конфликта выбранной сессии. */
   worktreeConflict: WorktreeConflictSummary | null;
   conflictFile: WorktreeConflictFileDetails | null;
@@ -261,9 +551,12 @@ interface SessionsState {
   conflictCanceling: boolean;
   conflictError: { message: string; code: string | null } | null;
   actionCommentStreaming: Record<string, string>;
+  /** Производное от connectionState === 'connected' (оставлено для существующих мест). */
   connected: boolean;
   connect: (token: string) => void;
   disconnect: () => void;
+  clearActionError: () => void;
+  clearActionErrorFor: (scope: ActionErrorScope, sessionId?: string) => void;
   loadHarnessPresets: () => Promise<void>;
   load: (projectId: string) => Promise<void>;
   create: (projectId: string) => Promise<boolean>;
@@ -330,7 +623,9 @@ export const useSessionsStore = create<SessionsState>((set, get) => ({
   messages: [],
   loading: false,
   messagesLoading: false,
-  error: null,
+  connectionState: 'offline',
+  connectionError: null,
+  actionError: null,
   harnessPresets: [],
   defaultPresetId: null,
   streaming: '',
@@ -347,7 +642,7 @@ export const useSessionsStore = create<SessionsState>((set, get) => ({
   stopping: false,
   worktreeBusy: {},
   worktreeErrors: {},
-  mergingWorktree: false,
+  mergingWorktreeBySession: {},
   worktreeConflict: null,
   conflictFile: null,
   conflictLoading: false,
@@ -374,11 +669,14 @@ export const useSessionsStore = create<SessionsState>((set, get) => ({
     socket = currentSocket;
 
     currentSocket.on('connect', () => {
-      set({ connected: true });
-      const { error } = get();
-      if (error === CONNECTION_LOST_ERROR || error === CONNECTION_FAILED_ERROR) {
-        set({ error: null });
-      }
+      if (socket !== currentSocket) return;
+      set({
+        connected: true,
+        connectionState: 'connected',
+        connectionError: null,
+      });
+      // Опрос статуса мержа, прерванный обрывом связи, возобновляем после reconnect.
+      resumeMergeStatusChecks();
       // Подписываемся на статусы всех сессий пользователя, чтобы список чатов
       // показывал работающие сессии независимо от выбранного чата.
       currentSocket.emit('sessions:subscribe');
@@ -398,23 +696,27 @@ export const useSessionsStore = create<SessionsState>((set, get) => ({
 
     currentSocket.on('disconnect', () => {
       if (socket !== currentSocket) return;
-      const suppress = shouldSuppressConnectionErrors();
+      // Обрыв соединения не трогает actionError, mergingWorktreeBySession и
+      // активное разрешение конфликта: операция на сервере продолжается detached worker'ом.
+      pauseMergePolls();
       set({
         connected: false,
+        connectionState: 'reconnecting',
+        connectionError: CONNECTION_LOST_ERROR,
         pending: false,
         ...EMPTY_LIVE,
         busySessionIds: {},
         actionCommentStreaming: {},
-        ...(suppress ? {} : { error: CONNECTION_LOST_ERROR }),
       });
     });
 
     currentSocket.on('connect_error', () => {
       if (socket !== currentSocket) return;
-      const suppress = shouldSuppressConnectionErrors();
+      pauseMergePolls();
       set({
         connected: false,
-        ...(suppress ? {} : { error: CONNECTION_FAILED_ERROR }),
+        connectionState: 'offline',
+        connectionError: CONNECTION_FAILED_ERROR,
         pending: false,
         stopping: false,
         busySessionIds: {},
@@ -671,7 +973,7 @@ export const useSessionsStore = create<SessionsState>((set, get) => ({
       if (message.sessionId !== get().activeSessionId) return;
       set((state) => ({
         messages: mergeMessages(state.messages, [message]),
-        error: null,
+        actionError: withoutActionError(state.actionError, 'session', message.sessionId),
         ...EMPTY_LIVE,
         pending: false,
         sessions: state.sessions.map((session) =>
@@ -702,7 +1004,14 @@ export const useSessionsStore = create<SessionsState>((set, get) => ({
             };
           });
         } else if (payload.type === 'error') {
-          set({ error: payload.content });
+          set({
+            actionError: {
+              scope: 'session',
+              sessionId: payload.sessionId,
+              code: null,
+              message: payload.content,
+            },
+          });
         }
       },
     );
@@ -823,7 +1132,12 @@ export const useSessionsStore = create<SessionsState>((set, get) => ({
     currentSocket.on('session:error', (payload: { sessionId?: string; message: string }) => {
       if (payload.sessionId && payload.sessionId !== get().activeSessionId) return;
       set({
-        error: payload.message,
+        actionError: {
+          scope: 'session',
+          sessionId: payload.sessionId ?? get().activeSessionId ?? undefined,
+          code: null,
+          message: payload.message,
+        },
         pending: false,
         ...EMPTY_LIVE,
       });
@@ -835,14 +1149,27 @@ export const useSessionsStore = create<SessionsState>((set, get) => ({
     socket = null;
     visibleSessionId = null;
     markReadInFlight.clear();
+    pauseMergePolls();
     currentSocket?.disconnect();
     set({
       connected: false,
+      connectionState: 'offline',
+      connectionError: null,
       pending: false,
       ...EMPTY_LIVE,
       busySessionIds: {},
       actionCommentStreaming: {},
     });
+  },
+
+  clearActionError: () => {
+    set({ actionError: null });
+  },
+
+  clearActionErrorFor: (scope, sessionId) => {
+    set((state) => ({
+      actionError: withoutActionError(state.actionError, scope, sessionId),
+    }));
   },
 
   loadHarnessPresets: async () => {
@@ -864,7 +1191,7 @@ export const useSessionsStore = create<SessionsState>((set, get) => ({
       messages: [],
       loading: true,
       messagesLoading: false,
-      error: null,
+      actionError: null,
       pending: false,
       worktreeBusy: {},
       worktreeErrors: {},
@@ -893,7 +1220,7 @@ export const useSessionsStore = create<SessionsState>((set, get) => ({
       if (get().projectId !== projectId) return;
       set({
         loading: false,
-        error: error instanceof Error ? error.message : 'Не удалось загрузить сессии',
+        actionError: buildActionError(error, 'Не удалось загрузить сессии', 'other'),
       });
     }
   },
@@ -901,7 +1228,9 @@ export const useSessionsStore = create<SessionsState>((set, get) => ({
   create: async (projectId) => {
     // Пока запрос уже выполняется, повторные клики/нажатия игнорируем.
     if (createSessionRequest?.projectId === projectId) return false;
-    set({ error: null });
+    set((state) => ({
+      actionError: withoutActionError(state.actionError, 'other'),
+    }));
 
     // Повторный «+»/хоткей в уже открытом полностью пустом чате
     // (нет сообщений, пустой/пробельный черновик, сессия не выполняется)
@@ -948,7 +1277,9 @@ export const useSessionsStore = create<SessionsState>((set, get) => ({
       if (socket?.connected) socket.emit('session:join', { sessionId: session.id });
       return true;
     } catch (error) {
-      set({ error: error instanceof Error ? error.message : 'Не удалось создать сессию' });
+      set({
+        actionError: buildActionError(error, 'Не удалось создать сессию', 'other'),
+      });
       return false;
     } finally {
       if (createSessionRequest === request) createSessionRequest = null;
@@ -956,7 +1287,9 @@ export const useSessionsStore = create<SessionsState>((set, get) => ({
   },
 
   remove: async (id) => {
-    set({ error: null });
+    set((state) => ({
+      actionError: withoutActionError(state.actionError, 'other'),
+    }));
     try {
       await api(`/sessions/${id}`, { method: 'DELETE' });
       removeSessionDraft(id);
@@ -983,7 +1316,9 @@ export const useSessionsStore = create<SessionsState>((set, get) => ({
       });
       if (wasActive && nextActive) void get().select(nextActive);
     } catch (error) {
-      set({ error: error instanceof Error ? error.message : 'Не удалось удалить сессию' });
+      set({
+        actionError: buildActionError(error, 'Не удалось удалить сессию', 'other', id),
+      });
     }
   },
 
@@ -991,13 +1326,15 @@ export const useSessionsStore = create<SessionsState>((set, get) => ({
     const previous = get().activeSessionId;
     if (previous && previous !== id) {
       socket?.emit('session:leave', { sessionId: previous });
+      // Ушли с сессии — её фоновый опрос статуса мержа останавливаем;
+      // при возврате или reconnect он возобновится по флагу mergingWorktreeBySession.
+      stopMergeWatch(previous);
     }
     persistActiveSession(get().projectId, id);
     set({
       activeSessionId: id,
       messages: [],
       messagesLoading: true,
-      error: null,
       pending: false,
       worktreeConflict: null,
       conflictFile: null,
@@ -1012,6 +1349,9 @@ export const useSessionsStore = create<SessionsState>((set, get) => ({
     });
     if (options?.markRead !== false) void get().markSessionRead(id);
     if (socket?.connected) socket.emit('session:join', { sessionId: id });
+    if (get().mergingWorktreeBySession[id]) {
+      void startMergeStatusPolling(id, 200);
+    }
     void get().loadWorktreeConflict(id).catch(() => undefined);
     try {
       const messages = await api<Message[]>(`/sessions/${id}/messages`);
@@ -1024,7 +1364,12 @@ export const useSessionsStore = create<SessionsState>((set, get) => ({
       if (get().activeSessionId !== id) return;
       set({
         messagesLoading: false,
-        error: error instanceof Error ? error.message : 'Не удалось загрузить сообщения',
+        actionError: buildActionError(
+          error,
+          'Не удалось загрузить сообщения',
+          'session',
+          id,
+        ),
       });
     }
   },
@@ -1067,7 +1412,7 @@ export const useSessionsStore = create<SessionsState>((set, get) => ({
     if (targets.length === 0) return;
     const targetSet = new Set(targets);
     set((state) => ({
-      error: null,
+      actionError: withoutActionError(state.actionError, 'other'),
       sessions: state.sessions.map((session) =>
         targetSet.has(session.id) ? { ...session, unread } : session,
       ),
@@ -1086,10 +1431,11 @@ export const useSessionsStore = create<SessionsState>((set, get) => ({
           }));
         } catch (error) {
           set((state) => ({
-            error:
-              error instanceof Error
-                ? error.message
-                : 'Не удалось изменить признак непрочитанности',
+            actionError: buildActionError(
+              error,
+              'Не удалось изменить признак непрочитанности',
+              'other',
+            ),
             sessions: state.sessions.map((session) =>
               session.id === id ? { ...session, unread: !unread } : session,
             ),
@@ -1119,16 +1465,20 @@ export const useSessionsStore = create<SessionsState>((set, get) => ({
     const currentSocket = socket;
     if (!sessionId || !trimmed || get().pending) return;
     if (!currentSocket || !currentSocket.connected) {
-      if (!shouldSuppressConnectionErrors()) {
-        set({ error: CONNECTION_LOST_ERROR });
-      }
+      // Ошибка действия отправки, а не состояния соединения: connectionError
+      // отражает только Socket.IO, а композер показывает локальный sendError.
       throw new Error('Нет соединения с сервером');
     }
-    set({
+    set((state) => ({
       pending: true,
       ...EMPTY_LIVE,
-      error: null,
-    });
+      actionError:
+        state.actionError &&
+        state.actionError.scope === 'session' &&
+        state.actionError.sessionId === sessionId
+          ? null
+          : state.actionError,
+    }));
     currentSocket.emit('session:send', { sessionId, content: trimmed });
   },
 
@@ -1136,14 +1486,30 @@ export const useSessionsStore = create<SessionsState>((set, get) => ({
     const sessionId = get().activeSessionId;
     const currentSocket = socket;
     if (!sessionId || !get().pending) return;
-    if (!currentSocket) throw new Error(CONNECTION_LOST_ERROR);
+    if (!currentSocket) {
+      const message = 'Нет соединения с сервером';
+      set({
+        actionError: {
+          scope: 'session',
+          sessionId,
+          code: null,
+          message,
+        },
+      });
+      throw new Error(message);
+    }
     set({ stopping: true });
     try {
       await emitWithAck(currentSocket, 'session:stop', { sessionId });
     } catch (error) {
       set({
         stopping: false,
-        error: error instanceof Error ? error.message : 'Не удалось остановить генерацию',
+        actionError: buildActionError(
+          error,
+          'Не удалось остановить генерацию',
+          'session',
+          sessionId,
+        ),
       });
       throw error;
     }
@@ -1268,6 +1634,7 @@ export const useSessionsStore = create<SessionsState>((set, get) => ({
         return {
           worktreeBusy,
           worktreeErrors: { ...state.worktreeErrors, [sessionId]: null },
+          actionError: withoutActionError(state.actionError, 'worktree', sessionId),
           sessions: state.sessions.map((session) =>
             session.id === sessionId ? { ...session, ...response.session } : session,
           ),
@@ -1284,6 +1651,12 @@ export const useSessionsStore = create<SessionsState>((set, get) => ({
         return {
           worktreeBusy,
           worktreeErrors: { ...state.worktreeErrors, [sessionId]: message },
+          actionError: buildActionError(
+            error,
+            'Не удалось включить отдельную ветку (worktree)',
+            'worktree',
+            sessionId,
+          ),
         };
       });
       throw error;
@@ -1310,6 +1683,7 @@ export const useSessionsStore = create<SessionsState>((set, get) => ({
         return {
           worktreeBusy,
           worktreeErrors: { ...state.worktreeErrors, [sessionId]: null },
+          actionError: withoutActionError(state.actionError, 'worktree', sessionId),
           sessions: state.sessions.map((session) =>
             session.id === sessionId ? { ...session, ...response.session } : session,
           ),
@@ -1326,45 +1700,175 @@ export const useSessionsStore = create<SessionsState>((set, get) => ({
         return {
           worktreeBusy,
           worktreeErrors: { ...state.worktreeErrors, [sessionId]: message },
+          actionError: buildActionError(
+            error,
+            'Не удалось отменить отдельную ветку (worktree)',
+            'worktree',
+            sessionId,
+          ),
         };
       });
       throw error;
     }
   },
 
-  mergeWorktree: async (sessionId) => {
-    if (get().mergingWorktree) return;
-    set({ mergingWorktree: true, error: null, conflictError: null });
-    try {
-      const response = await api<{ session: Session; merge: SessionWorktreeMergeResult }>(
-        `/sessions/${sessionId}/worktree/merge`,
-        { method: 'POST' },
-      );
-      set((state) => ({
-        mergingWorktree: false,
-        error: null,
-        worktreeConflict: null,
-        conflictFile: null,
-        conflictError: null,
-        sessions: state.sessions.map((session) =>
-          session.id === sessionId ? { ...session, ...response.session } : session,
-        ),
-      }));
-    } catch (error) {
-      const apiError = error instanceof ApiError ? error : null;
-      if (apiError?.code === 'CONFLICT') {
-        set({ mergingWorktree: false, error: null, worktreeErrors: {} });
-        await get()
-          .loadWorktreeConflict(sessionId)
-          .catch(() => undefined);
-        throw error;
-      }
-      set({
-        mergingWorktree: false,
-        error: error instanceof Error ? error.message : 'Не удалось влить ветку worktree (squash)',
-      });
-      throw error;
+  mergeWorktree: (sessionId) => {
+    const existing = mergeRequests.get(sessionId);
+    if (existing) return existing;
+    if (get().mergingWorktreeBySession[sessionId]) {
+      // Мерж уже отслеживается (например, после reconnect) — не запускаем второй POST.
+      const watch = mergeStatusWatches.get(sessionId);
+      if (watch) return watch.then(() => undefined);
+      return startMergeStatusPolling(sessionId, 200).then(() => undefined);
     }
+
+    let request!: Promise<void>;
+    request = (async () => {
+      setSessionMerging(sessionId, true);
+      useSessionsStore.setState((state) => ({
+        actionError: withoutActionError(state.actionError, 'merge', sessionId),
+        ...(state.worktreeConflict?.sessionId === sessionId ? { conflictError: null } : {}),
+      }));
+      try {
+        const response = await api<{ session: Session; merge: SessionWorktreeMergeResult }>(
+          `/sessions/${sessionId}/worktree/merge`,
+          { method: 'POST' },
+        );
+        cancelMergePoll(sessionId);
+        useSessionsStore.setState((state) => ({
+          actionError: withoutActionError(state.actionError, 'merge', sessionId),
+          ...(state.worktreeConflict?.sessionId === sessionId
+            ? { worktreeConflict: null, conflictFile: null, conflictError: null }
+            : {}),
+          sessions: state.sessions.map((session) =>
+            session.id === sessionId ? { ...session, ...response.session } : session,
+          ),
+        }));
+        setSessionMerging(sessionId, false);
+      } catch (error) {
+        const apiError = error instanceof ApiError ? error : null;
+        const code = apiError?.code ?? null;
+        if (code === 'CONFLICT') {
+          cancelMergePoll(sessionId);
+          setSessionMerging(sessionId, false);
+          useSessionsStore.setState((state) => ({
+            worktreeErrors: { ...state.worktreeErrors, [sessionId]: null },
+            actionError: withoutActionError(state.actionError, 'merge', sessionId),
+          }));
+          await get()
+            .loadWorktreeConflict(sessionId)
+            .catch(() => undefined);
+          throw error;
+        }
+        if (code === 'MERGE_IN_PROGRESS') {
+          // 409: job уже выполняется — это не окончательная ошибка, опрашиваем статус.
+          setSessionMerging(sessionId, true);
+          const outcome = await startMergeStatusPolling(sessionId, 300);
+          if (outcome === 'cancelled') return;
+          if (outcome === 'conflict') {
+            throw makeConflictError(
+              'Обнаружен конфликт слияния — откройте экран разрешения конфликтов',
+            );
+          }
+          if (outcome === 'failed') {
+            const mergeError = get().actionError;
+            throw new Error(
+              mergeError && mergeError.scope === 'merge' && mergeError.sessionId === sessionId
+                ? mergeError.message
+                : apiError?.message || 'Не удалось влить ветку worktree (squash)',
+            );
+          }
+          if (outcome === 'idle') {
+            const message =
+              'Вмерживание уже выполняется другим процессом. Повторите попытку после его завершения.';
+            useSessionsStore.setState({
+              actionError: {
+                scope: 'merge',
+                sessionId,
+                code,
+                message,
+                details: apiError?.details ?? null,
+                jobId: apiError?.jobId ?? null,
+              },
+            });
+            setSessionMerging(sessionId, false);
+            throw new Error(message);
+          }
+          return;
+        }
+        if (code === 'ACTIVE_RUN') {
+          const message = 'Сессия ещё выполняется — мерж будет доступен после завершения';
+          cancelMergePoll(sessionId);
+          setSessionMerging(sessionId, false);
+          set({
+            actionError: {
+              scope: 'merge',
+              sessionId,
+              code,
+              message,
+              details: apiError?.details ?? null,
+              jobId: apiError?.jobId ?? null,
+            },
+          });
+          throw error;
+        }
+        // Сетевая ошибка/Failed to fetch/5xx (рестарт API, обрыв): не показываем сразу
+        // «не удалось влить», а перепроверяем фактическое состояние через merge-status.
+        const networkOrServerError = !apiError || apiError.status >= 500;
+        if (networkOrServerError) {
+          setSessionMerging(sessionId, true);
+          const outcome = await startMergeStatusPolling(sessionId, 800);
+          if (outcome === 'cancelled') return;
+          if (outcome === 'conflict') {
+            throw makeConflictError(
+              'Обнаружен конфликт слияния — откройте экран разрешения конфликтов',
+            );
+          }
+          if (outcome === 'failed') {
+            const mergeError = get().actionError;
+            throw new Error(
+              mergeError && mergeError.scope === 'merge' && mergeError.sessionId === sessionId
+                ? mergeError.message
+                : 'Не удалось влить ветку worktree (squash)',
+            );
+          }
+          if (outcome === 'idle') {
+            const message =
+              'Вмерживание не завершено: соединение с сервером было потеряно. Повторите попытку.';
+            useSessionsStore.setState({
+              actionError: {
+                scope: 'merge',
+                sessionId,
+                code: null,
+                message,
+                details: null,
+                jobId: null,
+              },
+            });
+            setSessionMerging(sessionId, false);
+            throw new Error(message);
+          }
+          return;
+        }
+        cancelMergePoll(sessionId);
+        setSessionMerging(sessionId, false);
+        set({
+          actionError: buildActionError(
+            error,
+            'Не удалось влить ветку worktree (squash)',
+            'merge',
+            sessionId,
+          ),
+        });
+        throw error;
+      } finally {
+        if (mergeRequests.get(sessionId) === request) {
+          mergeRequests.delete(sessionId);
+        }
+      }
+    })();
+    mergeRequests.set(sessionId, request);
+    return request;
   },
 
   loadWorktreeConflict: async (sessionId) => {
@@ -1460,11 +1964,14 @@ export const useSessionsStore = create<SessionsState>((set, get) => ({
         `/sessions/${sessionId}/worktree/conflict/complete`,
         { method: 'POST' },
       );
+      setSessionMerging(sessionId, false);
+      cancelMergePoll(sessionId);
       set((state) => ({
         conflictCompleting: false,
         conflictError: null,
         worktreeConflict: null,
         conflictFile: null,
+        actionError: withoutActionError(state.actionError, 'merge', sessionId),
         sessions: state.sessions.map((session) =>
           session.id === sessionId ? { ...session, ...response.session } : session,
         ),
@@ -1624,7 +2131,14 @@ export const useSessionsStore = create<SessionsState>((set, get) => ({
         ),
       }));
     } catch (error) {
-      set({ error: error instanceof Error ? error.message : 'Не удалось переключить harness' });
+      set({
+        actionError: buildActionError(
+          error,
+          'Не удалось переключить harness',
+          'session',
+          sessionId,
+        ),
+      });
     }
   },
 
@@ -1642,7 +2156,14 @@ export const useSessionsStore = create<SessionsState>((set, get) => ({
         ),
       }));
     } catch (error) {
-      set({ error: error instanceof Error ? error.message : 'Не удалось выбрать пресет harness' });
+      set({
+        actionError: buildActionError(
+          error,
+          'Не удалось выбрать пресет harness',
+          'session',
+          sessionId,
+        ),
+      });
     }
   },
 
@@ -1661,7 +2182,12 @@ export const useSessionsStore = create<SessionsState>((set, get) => ({
       }));
     } catch (error) {
       set({
-        error: error instanceof Error ? error.message : 'Не удалось переключить безопасный режим',
+        actionError: buildActionError(
+          error,
+          'Не удалось переключить безопасный режим',
+          'session',
+          sessionId,
+        ),
       });
     }
   },
@@ -1672,6 +2198,13 @@ export const useSessionsStore = create<SessionsState>((set, get) => ({
     visibleSessionId = null;
     markReadInFlight.clear();
     emitSessionVisibility(socket);
+    const pollIds = new Set<string>([
+      ...mergePollTimers.keys(),
+      ...mergePollTokens.keys(),
+      ...mergeStatusWatches.keys(),
+      ...mergeRequests.keys(),
+    ]);
+    for (const id of pollIds) cancelMergePoll(id);
     set({
       projectId: null,
       sessions: [],
@@ -1679,11 +2212,11 @@ export const useSessionsStore = create<SessionsState>((set, get) => ({
       messages: [],
       loading: false,
       messagesLoading: false,
-      error: null,
+      actionError: null,
       pending: false,
       worktreeBusy: {},
       worktreeErrors: {},
-      mergingWorktree: false,
+      mergingWorktreeBySession: {},
       worktreeConflict: null,
       conflictFile: null,
       conflictLoading: false,
@@ -1698,13 +2231,3 @@ export const useSessionsStore = create<SessionsState>((set, get) => ({
     });
   },
 }));
-
-// При входе в ожидание apply/отката убираем уже показанную connection-ошибку;
-// ошибки действий при этом не трогаем.
-useRuntimeStore.subscribe((state, previous) => {
-  if (isRuntimeApplyInProgress(state) && !isRuntimeApplyInProgress(previous)) {
-    if (isSessionsConnectionError(useSessionsStore.getState().error)) {
-      useSessionsStore.setState({ error: null });
-    }
-  }
-});

@@ -49,7 +49,8 @@
 | `web/src/app/layout/HelpMenu.tsx` | Кнопка Help и меню с пунктом About |
 | `web/src/app/layout/AboutDialog.tsx` | Текущий релиз, блок «Обновления», секция Changelog (история — см. `.spec/2-архитектура-и-запуск/2-1-changelog-и-релизные-заметки.md`) |
 | `web/src/app/layout/AppLayout.tsx` | Монтаж `HelpMenu`, `RuntimeConfirmDialog`, `RuntimeApplyOverlay`, `RuntimeErrorNotice`; единственный `useRuntimeStore.start()`; блокировка глобальных хоткеев на время apply |
-| `web/src/modules/sessions/store.ts` | Временное подавление connection-ошибок Socket.IO во время apply/отката |
+| `web/src/modules/sessions/store.ts` | Раздельные `connectionState`/`connectionError` и `actionError`; connection-ошибки не смешиваются с ошибками действий |
+| `web/src/modules/sessions/components/AiSessionsPanel.tsx` | Скрытие мягкого connection-баннера во время `isRuntimeApplyInProgress` (по `connectionState`/`connectionError`) |
 | `web/src/shared/api/config.ts` | Транспорт web/desktop: относительные URL через gateway в desktop-runtime |
 | `package.json` | Скрипты `release`, `runtime`/`dev:self`, `runtime:desk`/`dev:self:desk`, `runtime:desk:app` |
 | `.dev-brain/releases/<id>/` | Сгенерированные релизы (gitignored): `manifest.json`, `server/`, `web/` |
@@ -338,13 +339,13 @@
   - при `phase: "failed"` или `lastApply.ok === false` для этого pending он очищается без
     reload; при `idle` для другого релиза/устаревшего pending — тоже очищается без reload;
   - `reloadRequired` из статуса в этой логике не участвует.
-- Во время ожидания apply/отката (`isRuntimeApplyInProgress`) стор сессий подавляет
-  connection-ошибки Socket.IO (`CONNECTION_LOST_ERROR`/`CONNECTION_FAILED_ERROR`): при входе в
-  ожидание уже показанная connection-ошибка сбрасывается подпиской на `useRuntimeStore`, новые
-  connection-ошибки не записываются, action-ошибки не скрываются. После успешного reload стор
-  сессий поднимается заново из `GET /api/sessions`; при неудачном apply backend откатывается, и
-  reconnect очищает connection-ошибку. Временная механика — до разделения connection/action
-  ошибок (`t-20261230-224246-6`).
+- Во время ожидания apply/отката (`isRuntimeApplyInProgress`) стор сессий продолжает
+  фиксировать `connectionState`/`connectionError` (обрыв Socket.IO ожидаем и не является
+  ошибкой действия), но `AiSessionsPanel` не показывает мягкий connection-баннер
+  переподключения, пока идёт apply/откат; `actionError` (ошибки действий) при этом не
+  скрывается и не очищается. `connect` очищает только `connectionError`; после успешного
+  reload стор сессий поднимается заново из `GET /api/sessions`; при неудачном apply backend
+  откатывается, и reconnect очищает connection-ошибку.
 
 ### Desktop в runtime-режиме
 
@@ -416,7 +417,8 @@
   `components/RuntimeConfirmDialog.tsx`, `RuntimeApplyOverlay.tsx`, `RuntimeErrorNotice.tsx`,
   `index.ts`).
 - UI Help/About и монтаж/хоткеи: `web/src/app/layout/HelpMenu.tsx`, `AboutDialog.tsx`,
-  `AppLayout.tsx`; подавление connection-ошибок — `web/src/modules/sessions/store.ts`.
+  `AppLayout.tsx`; скрытие connection-баннера при apply/откате —
+  `web/src/modules/sessions/components/AiSessionsPanel.tsx` (по `connectionState`/`connectionError`).
 - Desktop-runtime: `scripts/runtime-desk.mjs`, `web/src-tauri/tauri.runtime.conf.json`,
   `web/src-tauri/src/lib.rs`; транспорт web/desktop — `web/src/shared/api/config.ts`.
 - Переменные запуска/таймауты (`API_PORT`, `WEB_PORT`, `RUNTIME_HEALTH_TIMEOUT_MS`,
