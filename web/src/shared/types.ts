@@ -397,6 +397,7 @@ export interface WorktreeConflictFileSummary {
   truncated: boolean;
   hasDraft?: boolean;
   draftSavedAt?: string | null;
+  draftDeleted?: boolean | null;
   resolvedChoice?: WorktreeConflictSide | 'delete' | null;
 }
 

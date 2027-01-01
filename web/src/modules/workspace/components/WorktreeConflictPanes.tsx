@@ -132,7 +132,7 @@ function editorOptions(
     fontLigatures: false,
     minimap: { enabled: false },
     scrollBeyondLastLine: false,
-    renderOverviewRuler: true,
+    overviewRulerLanes: 3,
     wordWrap: 'off',
     lineNumbersMinChars: 3,
     folding: false,

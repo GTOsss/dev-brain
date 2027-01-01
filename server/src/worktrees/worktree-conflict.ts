@@ -655,6 +655,7 @@ function buildStoredSummaryFields(
     truncated: file.truncated,
     hasDraft: Boolean(file.hasDraft),
     draftSavedAt: file.draftSavedAt ?? null,
+    draftDeleted: file.draftDeleted === true,
     resolvedChoice: file.resolvedChoice ?? null,
   };
 }

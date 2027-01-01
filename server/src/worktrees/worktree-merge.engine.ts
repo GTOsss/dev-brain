@@ -1014,7 +1014,7 @@ async function indexUpdateConflictFile(
   action: { deleted: true } | { content: Buffer; mode: string },
   env: NodeJS.ProcessEnv,
 ): Promise<void> {
-  if (action.deleted) {
+  if ('deleted' in action) {
     await execGit(
       ['update-index', '--force-remove', '--', filePath],
       repoRoot,

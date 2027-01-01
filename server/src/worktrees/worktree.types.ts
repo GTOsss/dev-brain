@@ -208,6 +208,7 @@ export interface WorktreeConflictFileSummary {
   truncated: boolean;
   hasDraft?: boolean;
   draftSavedAt?: string | null;
+  draftDeleted?: boolean | null;
   resolvedChoice?: WorktreeConflictSide | 'delete' | null;
 }
 
@@ -238,7 +239,6 @@ export interface WorktreeConflictFileDetails extends WorktreeConflictFileSummary
 export interface WorktreeConflictStoredFile extends WorktreeConflictFileDetails {
   /** Черновик результата, сохранённый пользователем (null — ещё не сохраняли). */
   draftContent?: string | null;
-  draftDeleted?: boolean | null;
 }
 
 export interface WorktreeConflictState {
