@@ -6,12 +6,24 @@ import {
   type SpecViewMode,
 } from '@/modules/spec/view';
 
-export type WorkspacePanel = 'explorer' | 'ai' | 'commit' | 'tasks';
+export type WorkspacePanel = 'explorer' | 'ai' | 'commit' | 'tasks' | 'history';
 export type TasksMainView = 'tasks' | 'spec';
 
-type RegularWorkspacePanel = 'explorer' | 'ai' | 'tasks';
+type RegularWorkspacePanel = 'explorer' | 'ai' | 'tasks' | 'history';
 
-const REGULAR_PANELS: readonly RegularWorkspacePanel[] = ['explorer', 'ai', 'tasks'];
+const REGULAR_PANELS: readonly RegularWorkspacePanel[] = [
+  'explorer',
+  'ai',
+  'tasks',
+  'history',
+];
+const SIDEBAR_PANELS: readonly WorkspacePanel[] = [
+  'explorer',
+  'ai',
+  'commit',
+  'tasks',
+  'history',
+];
 
 const AUTO_SCROLL_KEY = 'dev-brain:auto-scroll';
 const ACTIVE_PANEL_KEY = 'dev-brain:active-panel';
@@ -64,12 +76,13 @@ function readSidebarWidths(): Record<WorkspacePanel, number> {
     ai: DEFAULT_SIDEBAR_WIDTH,
     commit: DEFAULT_SIDEBAR_WIDTH,
     tasks: DEFAULT_SIDEBAR_WIDTH,
+    history: DEFAULT_SIDEBAR_WIDTH,
   };
   try {
     const raw = localStorage.getItem(SIDEBAR_WIDTHS_KEY);
     if (!raw) return defaults;
     const parsed = JSON.parse(raw) as Partial<Record<WorkspacePanel, unknown>>;
-    for (const panel of ['explorer', 'ai', 'commit', 'tasks'] as const) {
+    for (const panel of SIDEBAR_PANELS) {
       const value = parsed[panel];
       if (typeof value === 'number' && Number.isFinite(value)) {
         defaults[panel] = clampWidth(value, MIN_SIDEBAR_WIDTH, MAX_SIDEBAR_WIDTH);
@@ -301,7 +314,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     }
     if (settings.sidebarWidths) {
       const widths = { ...current.sidebarWidths };
-      for (const panel of ['explorer', 'ai', 'commit', 'tasks'] as const) {
+      for (const panel of SIDEBAR_PANELS) {
         const value = settings.sidebarWidths[panel];
         if (typeof value === 'number' && Number.isFinite(value)) {
           widths[panel] = clampWidth(value, MIN_SIDEBAR_WIDTH, MAX_SIDEBAR_WIDTH);

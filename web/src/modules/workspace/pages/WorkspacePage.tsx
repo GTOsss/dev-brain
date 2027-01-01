@@ -30,7 +30,7 @@ import { SpecPicker } from '@/modules/sessions/components/SpecPicker';
 import { SpecChip } from '@/modules/sessions/components/SpecChips';
 import { requestSessionContentFocus } from '@/modules/sessions/sessionFocus';
 import { describeSession } from '@/modules/sessions/sessionPresentation';
-import { CommitMainView } from '@/modules/git';
+import { CommitMainView, GitHistoryMainView } from '@/modules/git';
 import { TasksMainView } from '@/modules/tasks';
 import { SpecMainView } from '@/modules/spec';
 import { useWorkspaceStore } from '@/modules/workspace/store';
@@ -151,6 +151,7 @@ export function WorkspacePage() {
   const alwaysOpenActions = useWorkspaceStore((s) => s.alwaysOpenActions);
   const toggleAlwaysOpenActions = useWorkspaceStore((s) => s.toggleAlwaysOpenActions);
   const commitModeOpen = activePanel === 'commit' && sidebarVisible;
+  const historyModeOpen = activePanel === 'history' && sidebarVisible;
   const openedFilePath = useFileTreeStore((s) => s.openedFilePath);
   const [folderPickerOpen, setFolderPickerOpen] = useState(false);
   const [altHeld, setAltHeld] = useState(false);
@@ -450,6 +451,10 @@ export function WorkspacePage() {
 
   if (commitModeOpen) {
     return <CommitMainView />;
+  }
+
+  if (historyModeOpen) {
+    return <GitHistoryMainView />;
   }
 
   if (activePanel === 'tasks') {

@@ -282,6 +282,7 @@ const workspaceSettingsSchema = z
         ai: z.number().optional(),
         commit: z.number().optional(),
         tasks: z.number().optional(),
+        history: z.number().optional(),
       })
       .passthrough()
       .optional(),

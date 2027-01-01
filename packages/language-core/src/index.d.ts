@@ -263,6 +263,7 @@ export interface WorkspaceProjectSettings {
     ai?: number;
     commit?: number;
     tasks?: number;
+    history?: number;
   };
   specPickerWidth?: number;
   tasksSidebarView?: SpecViewMode;

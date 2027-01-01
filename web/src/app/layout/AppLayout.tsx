@@ -4,6 +4,7 @@ import {
   FolderTree,
   GitCommitHorizontal,
   Globe2,
+  History,
   ListTodo,
   LogOut,
   Settings,
@@ -19,7 +20,12 @@ import {
 import { AiSessionsPanel, useSessionsStore } from '@/modules/sessions';
 import { HARNESS_STEP_EVENT } from '@/modules/sessions/harnessNavigation';
 import { requestSessionContentFocus } from '@/modules/sessions/sessionFocus';
-import { CommitChangesPanel, useGitCommitStore } from '@/modules/git';
+import {
+  CommitChangesPanel,
+  GitHistoryPanel,
+  useGitCommitStore,
+  useGitHistoryStore,
+} from '@/modules/git';
 import { SpecViewSwitcher, TasksPanel, useTasksStore } from '@/modules/tasks';
 import {
   RuntimeApplyOverlay,
@@ -63,6 +69,7 @@ export function AppLayout() {
   const setTasksSidebarView = useWorkspaceStore((s) => s.setTasksSidebarView);
   const toggleLanguageSettings = useLanguageSettingsDialogStore((s) => s.toggle);
   const commitModeOpen = activePanel === 'commit' && sidebarVisible;
+  const historyModeOpen = activePanel === 'history' && sidebarVisible;
   const commitModeChangeCount = useGitCommitStore((s) =>
     commitModeOpen && s.status?.isGitRepository ? s.status.entries.length : null,
   );
@@ -222,6 +229,18 @@ export function AppLayout() {
     });
   };
 
+  const focusGitHistoryList = () => {
+    const focus = () => {
+      document
+        .querySelector<HTMLElement>('[data-git-history-list="true"]')
+        ?.focus({ preventScroll: true });
+    };
+    window.requestAnimationFrame(() => {
+      focus();
+      window.requestAnimationFrame(focus);
+    });
+  };
+
   useEffect(() => {
     if (activeProjectId) {
       void useSessionsStore.getState().load(activeProjectId);
@@ -240,7 +259,7 @@ export function AppLayout() {
 
   useEffect(() => {
     const panel = useWorkspaceStore.getState().activePanel;
-    if (!activeProjectId && (panel === 'commit' || panel === 'tasks')) {
+    if (!activeProjectId && (panel === 'commit' || panel === 'tasks' || panel === 'history')) {
       useWorkspaceStore.getState().setPanel('explorer');
     }
   }, [activeProjectId]);
@@ -255,6 +274,17 @@ export function AppLayout() {
       git.closeCommit();
     }
   }, [commitModeOpen, activeProjectId]);
+
+  useEffect(() => {
+    const history = useGitHistoryStore.getState();
+    if (historyModeOpen && activeProjectId) {
+      if (!history.open || history.projectId !== activeProjectId) {
+        history.openHistory(activeProjectId);
+      }
+    } else if (history.open) {
+      history.closeHistory();
+    }
+  }, [historyModeOpen, activeProjectId]);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -413,7 +443,7 @@ export function AppLayout() {
           );
           const inSidebarList = Boolean(
             activeElement?.closest(
-              '[data-session-list="true"], [data-commit-file-list="true"], [role="tree"][aria-label="Файлы проекта"], [data-tasks-list="true"]',
+              '[data-session-list="true"], [data-commit-file-list="true"], [data-git-history-list="true"], [role="tree"][aria-label="Файлы проекта"], [data-tasks-list="true"]',
             ),
           );
           const target: 'spec' | 'sidebar' | null = inSpec
@@ -603,6 +633,23 @@ export function AppLayout() {
           focusList();
           window.requestAnimationFrame(focusList);
         });
+      } else if (event.code === 'Digit9') {
+        event.preventDefault();
+        if (event.repeat) return;
+        if (!useProjectsStore.getState().activeProjectId) return;
+        const workspace = useWorkspaceStore.getState();
+        const list = document.querySelector<HTMLElement>('[data-git-history-list="true"]');
+        if (
+          workspace.activePanel === 'history' &&
+          workspace.sidebarVisible &&
+          list &&
+          list.contains(document.activeElement)
+        ) {
+          workspace.togglePanel('history');
+          return;
+        }
+        workspace.setPanel('history');
+        focusGitHistoryList();
       }
     };
     window.addEventListener('keydown', onKeyDown, true);
@@ -717,6 +764,37 @@ export function AppLayout() {
           )}
         </button>
 
+        <button
+          type="button"
+          title={
+            activeProjectId
+              ? 'История Git (Alt+9)'
+              : 'История Git (Alt+9) — сначала откройте проект'
+          }
+          aria-label="История Git"
+          aria-pressed={historyModeOpen}
+          disabled={!activeProjectId}
+          onClick={() => {
+            if (!activeProjectId) return;
+            const workspace = useWorkspaceStore.getState();
+            const wasOpen =
+              workspace.activePanel === 'history' && workspace.sidebarVisible;
+            workspace.togglePanel('history');
+            if (wasOpen) {
+              useGitHistoryStore.getState().closeHistory();
+            } else {
+              useGitHistoryStore.getState().openHistory(activeProjectId);
+              focusGitHistoryList();
+            }
+          }}
+          className={`${panelButtonClass(historyModeOpen)} disabled:cursor-default disabled:opacity-40 disabled:hover:bg-transparent disabled:hover:text-slate-400`}
+        >
+          {historyModeOpen && (
+            <span className="absolute left-[-2px] top-1/2 h-6 w-0.5 -translate-y-1/2 rounded-r bg-blue-400" />
+          )}
+          <History size={20} />
+        </button>
+
         <div className="mt-auto flex flex-col items-center gap-1">
           <HelpMenu />
           <button
@@ -793,6 +871,8 @@ export function AppLayout() {
                 <TasksPanel />
               </div>
             </div>
+          ) : activePanel === 'history' ? (
+            <GitHistoryPanel />
           ) : (
             <CommitChangesPanel />
           )}

@@ -78,6 +78,54 @@ export interface ProjectGitFileDiff {
   notice: string | null;
 }
 
+export interface ProjectGitHistoryCommit {
+  hash: string;
+  shortHash: string;
+  authorName: string;
+  authorEmail: string;
+  authorDate: string;
+  commitDate: string | null;
+  subject: string;
+  body: string;
+  parents: string[];
+  refs: string[];
+  isMerge: boolean;
+}
+
+export interface ProjectGitHistory {
+  isGitRepository: boolean;
+  hasHead: boolean;
+  branch: string | null;
+  detached: boolean;
+  commits: ProjectGitHistoryCommit[];
+  hasMore: boolean;
+  limit: number;
+  skip: number;
+}
+
+export interface ProjectGitCommitFileEntry {
+  path: string;
+  oldPath?: string;
+  status: GitFileStatus;
+}
+
+export interface ProjectGitCommitFiles {
+  isGitRepository: boolean;
+  hash: string;
+  files: ProjectGitCommitFileEntry[];
+}
+
+export interface ProjectGitCommitDiffContents {
+  path: string;
+  oldPath?: string;
+  status: GitFileStatus;
+  binary: boolean;
+  truncated: boolean;
+  oldContent: string;
+  newContent: string;
+  notice: string | null;
+}
+
 export interface GitCommitResult {
   ok: true;
   hash: string;
@@ -118,6 +166,10 @@ const MAX_GIT_OUTPUT_BYTES = 32 * 1024 * 1024;
 const MAX_UNTRACKED_DIFF_BYTES = 1024 * 1024;
 const MAX_UNTRACKED_DIFF_LINES = 5000;
 const MAX_DIFF_OUTPUT_CHARS = 2 * 1024 * 1024;
+const DEFAULT_HISTORY_LIMIT = 50;
+const MAX_HISTORY_LIMIT = 200;
+const MAX_COMMIT_FILE_CONTENTS_BYTES = 16 * 1024 * 1024;
+const MAX_COMMIT_CONTENTS_CHARS = 2 * 1024 * 1024;
 const CONFLICT_CODES = new Set(['DD', 'AU', 'UD', 'UA', 'DU', 'AA', 'UU']);
 
 function classifyStatus(code: string): GitFileStatus | null {
@@ -332,6 +384,119 @@ function parseUnifiedDiff(output: string): {
 
   if (current) hunks.push(current);
   return { hunks, additions, deletions, binary: false, truncated };
+}
+
+function normalizeCommitHash(input: string): string {
+  const raw = (input ?? '').trim();
+  if (!/^[0-9a-fA-F]{4,64}$/.test(raw)) {
+    throw new BadRequestException('Некорректный хеш коммита');
+  }
+  return raw.toLowerCase();
+}
+
+function mapCommitFileStatus(letter: string): GitFileStatus {
+  switch (letter.toUpperCase()) {
+    case 'A':
+      return 'added';
+    case 'D':
+      return 'deleted';
+    case 'R':
+      return 'renamed';
+    case 'C':
+      return 'added';
+    case 'U':
+      return 'conflict';
+    case 'M':
+    case 'T':
+    default:
+      return 'modified';
+  }
+}
+
+function parseHistoryLog(output: string): ProjectGitHistoryCommit[] {
+  const commits: ProjectGitHistoryCommit[] = [];
+  for (const rawRecord of output.split('\0')) {
+    const record = rawRecord.replace(/^\r?\n+/, '');
+    if (!record) continue;
+    const parts = record.split('\x1f');
+    if (parts.length < 9) continue;
+    const [
+      hash,
+      shortHash,
+      authorName,
+      authorEmail,
+      authorDate,
+      commitDate,
+      parentsRaw,
+      decorationsRaw,
+      subject,
+    ] = parts;
+    if (!hash) continue;
+    const body = parts.slice(9).join('\x1f').trim();
+    const parents = parentsRaw.trim() ? parentsRaw.trim().split(/\s+/) : [];
+    const refs = decorationsRaw
+      .split(',')
+      .map((item) => item.trim())
+      .filter(Boolean);
+    commits.push({
+      hash,
+      shortHash,
+      authorName,
+      authorEmail,
+      authorDate,
+      commitDate: commitDate || null,
+      subject,
+      body,
+      parents,
+      refs,
+      isMerge: parents.length > 1,
+    });
+  }
+  return commits;
+}
+
+interface ParsedCommitFileEntry extends ProjectGitCommitFileEntry {
+  repoPath: string;
+  repoOldPath?: string;
+}
+
+function parseNameStatusZ(output: string, projectPrefix: string): ParsedCommitFileEntry[] {
+  const tokens = output.split('\0');
+  const entries: ParsedCommitFileEntry[] = [];
+  let index = 0;
+  while (index < tokens.length) {
+    const statusToken = tokens[index];
+    index += 1;
+    if (!statusToken) continue;
+    const letter = statusToken[0];
+    let repoOldPath: string | undefined;
+    let repoPath: string | undefined;
+    if (letter === 'R' || letter === 'C') {
+      repoOldPath = tokens[index];
+      repoPath = tokens[index + 1];
+      index += 2;
+    } else {
+      repoPath = tokens[index];
+      index += 1;
+    }
+    if (!repoPath) continue;
+    const projectRelativePath = stripProjectPrefix(repoPath, projectPrefix);
+    if (!projectRelativePath) continue;
+    const oldPath = repoOldPath
+      ? stripProjectPrefix(repoOldPath, projectPrefix) ?? undefined
+      : undefined;
+    entries.push({
+      path: projectRelativePath,
+      ...(oldPath ? { oldPath } : {}),
+      status: mapCommitFileStatus(letter),
+      repoPath,
+      ...(repoOldPath ? { repoOldPath } : {}),
+    });
+  }
+  entries.sort((a, b) =>
+    a.path.localeCompare(b.path, undefined, { numeric: true, sensitivity: 'base' }),
+  );
+  return entries;
 }
 
 function isBinaryBuffer(buffer: Buffer): boolean {
@@ -711,6 +876,268 @@ export class ProjectGitService {
     };
   }
 
+  async getHistory(
+    ownerId: string,
+    projectId: string,
+    options: { limit?: number; skip?: number } = {},
+  ): Promise<ProjectGitHistory> {
+    const project = await this.projects.findOne(ownerId, projectId);
+    const limit =
+      typeof options.limit === 'number' && Number.isFinite(options.limit) && options.limit > 0
+        ? Math.min(Math.trunc(options.limit), MAX_HISTORY_LIMIT)
+        : DEFAULT_HISTORY_LIMIT;
+    const skip =
+      typeof options.skip === 'number' && Number.isFinite(options.skip) && options.skip > 0
+        ? Math.trunc(options.skip)
+        : 0;
+
+    let isGitRepository = false;
+    try {
+      const inside = await execGit(['rev-parse', '--is-inside-work-tree'], project.path);
+      isGitRepository = inside.trim() === 'true';
+    } catch {
+      isGitRepository = false;
+    }
+    if (!isGitRepository) {
+      return {
+        isGitRepository: false,
+        hasHead: false,
+        branch: null,
+        detached: false,
+        commits: [],
+        hasMore: false,
+        limit,
+        skip,
+      };
+    }
+
+    const hasHead = await hasHeadCommit(project.path);
+    let branch: string | null = null;
+    let detached = false;
+    const [symbolicRef, shortHash] = await Promise.allSettled([
+      execGit(['symbolic-ref', '--quiet', '--short', 'HEAD'], project.path),
+      execGit(['rev-parse', '--short', 'HEAD'], project.path),
+    ]);
+    if (symbolicRef.status === 'fulfilled') {
+      branch = symbolicRef.value.trim() || null;
+    }
+    if (!branch && shortHash.status === 'fulfilled') {
+      branch = shortHash.value.trim() || null;
+      detached = Boolean(branch);
+    }
+    if (!hasHead) {
+      return {
+        isGitRepository: true,
+        hasHead: false,
+        branch,
+        detached,
+        commits: [],
+        hasMore: false,
+        limit,
+        skip,
+      };
+    }
+
+    const format = '%H%x1f%h%x1f%an%x1f%ae%x1f%aI%x1f%cI%x1f%P%x1f%D%x1f%s%x1f%b';
+    let output: string;
+    try {
+      output = await execGit(
+        [
+          '-c',
+          'core.quotePath=false',
+          'log',
+          '-z',
+          `--skip=${skip}`,
+          '-n',
+          String(limit + 1),
+          `--format=${format}`,
+          'HEAD',
+        ],
+        project.path,
+      );
+    } catch (error) {
+      throw new BadRequestException(describeGitError(error));
+    }
+    const parsed = parseHistoryLog(output);
+    const hasMore = parsed.length > limit;
+    return {
+      isGitRepository: true,
+      hasHead: true,
+      branch,
+      detached,
+      commits: hasMore ? parsed.slice(0, limit) : parsed,
+      hasMore,
+      limit,
+      skip,
+    };
+  }
+
+  async getCommitFiles(
+    ownerId: string,
+    projectId: string,
+    rawHash: string,
+  ): Promise<ProjectGitCommitFiles> {
+    const project = await this.projects.findOne(ownerId, projectId);
+    const resolved = await this.resolveCommit(project.path, rawHash);
+    const entries = await this.listCommitFilesInternal(project.path, resolved);
+    return {
+      isGitRepository: true,
+      hash: resolved.hash,
+      files: entries.map((entry) => ({
+        path: entry.path,
+        ...(entry.oldPath ? { oldPath: entry.oldPath } : {}),
+        status: entry.status,
+      })),
+    };
+  }
+
+  async getCommitFileDiff(
+    ownerId: string,
+    projectId: string,
+    rawHash: string,
+    rawPath: string,
+  ): Promise<ProjectGitFileDiff> {
+    const relativePath = normalizeRelativePath(rawPath);
+    const project = await this.projects.findOne(ownerId, projectId);
+    const resolved = await this.resolveCommit(project.path, rawHash);
+    const entries = await this.listCommitFilesInternal(project.path, resolved);
+    const entry = entries.find((item) => item.path === relativePath);
+    if (!entry) {
+      throw new NotFoundException('Файл не найден в коммите');
+    }
+
+    const pathspec =
+      entry.oldPath && entry.repoOldPath
+        ? [entry.repoOldPath, entry.repoPath]
+        : [entry.repoPath];
+    const args =
+      resolved.parents.length > 0
+        ? [
+            '-c',
+            'core.quotePath=false',
+            '--literal-pathspecs',
+            'diff',
+            '--no-color',
+            '--no-ext-diff',
+            '--unified=3',
+            resolved.parents[0],
+            resolved.hash,
+            '--',
+            ...pathspec,
+          ]
+        : [
+            '-c',
+            'core.quotePath=false',
+            '--literal-pathspecs',
+            'show',
+            '--format=',
+            '--no-color',
+            '--no-ext-diff',
+            '--unified=3',
+            resolved.hash,
+            '--',
+            ...pathspec,
+          ];
+
+    let output: string;
+    try {
+      output = await execGit(args, project.path);
+    } catch (error) {
+      throw new BadRequestException(describeGitError(error));
+    }
+
+    const parsed = parseUnifiedDiff(output);
+    return {
+      path: entry.path,
+      ...(entry.oldPath ? { oldPath: entry.oldPath } : {}),
+      status: entry.status,
+      binary: parsed.binary,
+      truncated: parsed.truncated,
+      additions: parsed.additions,
+      deletions: parsed.deletions,
+      hunks: parsed.hunks,
+      notice: parsed.truncated
+        ? 'Diff слишком большой — показана только часть изменений.'
+        : null,
+    };
+  }
+
+  async getCommitFileDiffContents(
+    ownerId: string,
+    projectId: string,
+    rawHash: string,
+    rawPath: string,
+  ): Promise<ProjectGitCommitDiffContents> {
+    const relativePath = normalizeRelativePath(rawPath);
+    const project = await this.projects.findOne(ownerId, projectId);
+    const resolved = await this.resolveCommit(project.path, rawHash);
+    const entries = await this.listCommitFilesInternal(project.path, resolved);
+    const entry = entries.find((item) => item.path === relativePath);
+    if (!entry) {
+      throw new NotFoundException('Файл не найден в коммите');
+    }
+
+    const readRevision = async (
+      spec: string | null,
+    ): Promise<{ content: string; binary: boolean; truncated: boolean }> => {
+      if (!spec) return { content: '', binary: false, truncated: false };
+      try {
+        const size = Number(
+          (await execGit(['cat-file', '-s', spec], project.path)).trim(),
+        );
+        if (Number.isFinite(size) && size > MAX_COMMIT_FILE_CONTENTS_BYTES) {
+          return { content: '', binary: false, truncated: true };
+        }
+      } catch {
+        return { content: '', binary: false, truncated: false };
+      }
+      try {
+        const content = await execGit(
+          ['-c', 'core.quotePath=false', 'show', spec],
+          project.path,
+        );
+        if (content.includes('\u0000')) {
+          return { content: '', binary: true, truncated: false };
+        }
+        if (content.length > MAX_COMMIT_CONTENTS_CHARS) {
+          return {
+            content: content.slice(0, MAX_COMMIT_CONTENTS_CHARS),
+            binary: false,
+            truncated: true,
+          };
+        }
+        return { content, binary: false, truncated: false };
+      } catch {
+        return { content: '', binary: false, truncated: true };
+      }
+    };
+
+    const parent = resolved.parents.length > 0 ? resolved.parents[0] : null;
+    const oldRepoPath =
+      entry.repoOldPath && entry.oldPath ? entry.repoOldPath : entry.repoPath;
+    const [oldResult, newResult] = await Promise.all([
+      parent
+        ? readRevision(`${parent}:${oldRepoPath}`)
+        : Promise.resolve({ content: '', binary: false, truncated: false }),
+      readRevision(`${resolved.hash}:${entry.repoPath}`),
+    ]);
+    const binary = oldResult.binary || newResult.binary;
+    const truncated = oldResult.truncated || newResult.truncated;
+    return {
+      path: entry.path,
+      ...(entry.oldPath ? { oldPath: entry.oldPath } : {}),
+      status: entry.status,
+      binary,
+      truncated,
+      oldContent: binary ? '' : oldResult.content,
+      newContent: binary ? '' : newResult.content,
+      notice:
+        truncated && !binary
+          ? 'Файл слишком большой — показана только часть содержимого.'
+          : null,
+    };
+  }
+
   async commit(
     ownerId: string,
     projectId: string,
@@ -1041,6 +1468,77 @@ export class ProjectGitService {
 
     this.cache.delete(project.id);
     return this.runCommitStatus(project.path);
+  }
+
+  private async resolveCommit(
+    projectPath: string,
+    rawHash: string,
+  ): Promise<{ hash: string; parents: string[]; prefix: string }> {
+    const hashInput = normalizeCommitHash(rawHash);
+    let isGitRepository = false;
+    try {
+      const inside = await execGit(['rev-parse', '--is-inside-work-tree'], projectPath);
+      isGitRepository = inside.trim() === 'true';
+    } catch {
+      isGitRepository = false;
+    }
+    if (!isGitRepository) {
+      throw new BadRequestException('Проект не является Git-репозиторием');
+    }
+
+    let fullHash = '';
+    try {
+      fullHash = (
+        await execGit(
+          ['rev-parse', '--verify', '--quiet', `${hashInput}^{commit}`],
+          projectPath,
+        )
+      ).trim();
+    } catch {
+      throw new NotFoundException('Коммит не найден');
+    }
+    if (!fullHash) throw new NotFoundException('Коммит не найден');
+
+    const [parentsOutput, prefixOutput] = await Promise.all([
+      execGit(['rev-list', '--parents', '-n', '1', fullHash], projectPath),
+      execGit(['rev-parse', '--show-prefix'], projectPath),
+    ]);
+    const tokens = parentsOutput.trim().split(/\s+/).filter(Boolean);
+    return {
+      hash: fullHash,
+      parents: tokens.slice(1),
+      prefix: normalizePrefix(prefixOutput),
+    };
+  }
+
+  private async listCommitFilesInternal(
+    projectPath: string,
+    resolved: { hash: string; parents: string[]; prefix: string },
+  ): Promise<ParsedCommitFileEntry[]> {
+    const baseArgs = [
+      '-c',
+      'core.quotePath=false',
+      'diff-tree',
+      '--no-color',
+      '--no-ext-diff',
+      '--no-commit-id',
+      '-r',
+      '-M',
+      '--name-status',
+      '-z',
+    ];
+    // Merge-коммит показываем как diff с его первым родителем.
+    const args =
+      resolved.parents.length > 0
+        ? [...baseArgs, resolved.parents[0], resolved.hash]
+        : [...baseArgs, '--root', resolved.hash];
+    let output: string;
+    try {
+      output = await execGit(args, projectPath);
+    } catch (error) {
+      throw new BadRequestException(describeGitError(error));
+    }
+    return parseNameStatusZ(output, resolved.prefix);
   }
 
   private async buildUntrackedDiff(

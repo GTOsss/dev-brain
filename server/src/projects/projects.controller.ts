@@ -154,6 +154,64 @@ export class ProjectsController {
     return this.projectGit.getHeadFileContent(user.id, id, relativePath ?? '');
   }
 
+  @Get(':id/git-history')
+  gitHistory(
+    @CurrentUser() user: JwtUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Query('limit') limit?: string,
+    @Query('skip') skip?: string,
+  ) {
+    const parsedLimit = limit !== undefined ? Number(limit) : undefined;
+    const parsedSkip = skip !== undefined ? Number(skip) : undefined;
+    return this.projectGit.getHistory(user.id, id, {
+      limit:
+        parsedLimit !== undefined && Number.isFinite(parsedLimit)
+          ? parsedLimit
+          : undefined,
+      skip:
+        parsedSkip !== undefined && Number.isFinite(parsedSkip) ? parsedSkip : undefined,
+    });
+  }
+
+  @Get(':id/git-commit-files')
+  gitCommitFiles(
+    @CurrentUser() user: JwtUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Query('hash') hash?: string,
+  ) {
+    return this.projectGit.getCommitFiles(user.id, id, hash ?? '');
+  }
+
+  @Get(':id/git-commit-diff')
+  gitCommitDiff(
+    @CurrentUser() user: JwtUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Query('hash') hash?: string,
+    @Query('path') relativePath?: string,
+  ) {
+    return this.projectGit.getCommitFileDiff(
+      user.id,
+      id,
+      hash ?? '',
+      relativePath ?? '',
+    );
+  }
+
+  @Get(':id/git-commit-diff-contents')
+  gitCommitDiffContents(
+    @CurrentUser() user: JwtUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Query('hash') hash?: string,
+    @Query('path') relativePath?: string,
+  ) {
+    return this.projectGit.getCommitFileDiffContents(
+      user.id,
+      id,
+      hash ?? '',
+      relativePath ?? '',
+    );
+  }
+
   @Post(':id/git-commit')
   @HttpCode(200)
   gitCommit(

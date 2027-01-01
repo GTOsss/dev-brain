@@ -238,6 +238,54 @@ export interface ProjectGitHeadContent {
   content: string;
 }
 
+export interface ProjectGitHistoryCommit {
+  hash: string;
+  shortHash: string;
+  authorName: string;
+  authorEmail: string;
+  authorDate: string;
+  commitDate: string | null;
+  subject: string;
+  body: string;
+  parents: string[];
+  refs: string[];
+  isMerge: boolean;
+}
+
+export interface ProjectGitHistory {
+  isGitRepository: boolean;
+  hasHead: boolean;
+  branch: string | null;
+  detached: boolean;
+  commits: ProjectGitHistoryCommit[];
+  hasMore: boolean;
+  limit: number;
+  skip: number;
+}
+
+export interface ProjectGitCommitFileEntry {
+  path: string;
+  oldPath?: string;
+  status: GitFileStatus;
+}
+
+export interface ProjectGitCommitFiles {
+  isGitRepository: boolean;
+  hash: string;
+  files: ProjectGitCommitFileEntry[];
+}
+
+export interface ProjectGitCommitDiffContents {
+  path: string;
+  oldPath?: string;
+  status: GitFileStatus;
+  binary: boolean;
+  truncated: boolean;
+  oldContent: string;
+  newContent: string;
+  notice: string | null;
+}
+
 export interface GitCommitResult {
   ok: boolean;
   hash: string;

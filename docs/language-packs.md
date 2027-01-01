@@ -177,7 +177,7 @@ foo/
   },
   "workspace": {
     "autoScroll": true,
-    "sidebarWidths": { "explorer": 288, "ai": 288, "commit": 288, "tasks": 288 }
+    "sidebarWidths": { "explorer": 288, "ai": 288, "commit": 288, "tasks": 288, "history": 288 }
   },
   "tasks": {
     "sort": "created",

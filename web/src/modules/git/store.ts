@@ -9,6 +9,7 @@ import type {
   ProjectGitFileDiff,
 } from '@/shared/types';
 import { useFileTreeStore } from '@/modules/projects/fileTreeStore';
+import { useGitHistoryStore } from '@/modules/git/historyStore';
 
 export type CommitViewMode = 'tree' | 'flat';
 
@@ -509,6 +510,7 @@ export const useGitCommitStore = create<GitCommitState>((set, get) => ({
         set({ diff: null, diffLoading: false, diffError: null });
       }
       void useFileTreeStore.getState().refreshGitStatus();
+      useGitHistoryStore.getState().syncAfterCommit(projectId);
       return true;
     } catch (error) {
       if (get().projectId !== projectId) return false;
