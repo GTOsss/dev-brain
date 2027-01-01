@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { spawn, type ChildProcess } from 'child_process';
-import { randomUUID } from 'crypto';
+import { randomUUID, createHash } from 'crypto';
 import { existsSync, readFileSync, statSync } from 'fs';
 import { promises as fs } from 'fs';
 import { tmpdir } from 'os';
@@ -14,7 +14,11 @@ import {
   buildRoSessionPermissions,
 } from '../harness/ro-agent-config';
 import { stripNullChars } from '../common/sanitize';
-import { HARNESS_INSTRUCTIONS, HARNESS_INSTRUCTIONS_FILE_NAME } from './harness-instructions';
+import {
+  HARNESS_INSTRUCTIONS,
+  HARNESS_INSTRUCTIONS_FILE_NAME,
+  loadProjectHarnessInstructions,
+} from './harness-instructions';
 import {
   extractOpencodeSessionDirectory,
   isSameSessionDirectory,
@@ -378,7 +382,7 @@ export class OpencodeService {
     });
   }
 
-  private buildOpencodeConfig() {
+  private buildOpencodeConfig(instructionsPath: string = this.harnessInstructionsPath) {
     const model = (
       this.config.get<string>('OPENCODE_MODEL') ||
       this.harnessPresets.getDefaultPreset()?.model ||
@@ -403,7 +407,7 @@ export class OpencodeService {
       mcp,
       // Общие инструкции Dev Brain (в т.ч. hidden: true для glob в .spec/.task-manager)
       // подключаются ко всем сессиям harness без правки AGENTS.md проекта.
-      instructions: [this.harnessInstructionsPath],
+      instructions: [instructionsPath],
     };
     const providers = this.harnessPresets.buildOpencodeProviders();
     if (Object.keys(providers).length > 0) config.provider = providers;
@@ -445,9 +449,23 @@ export class OpencodeService {
     return binDir;
   }
 
+  /** Атомарная запись файла: временный файл рядом + rename (без частичного чтения). */
+  private async writeFileAtomic(file: string, content: string): Promise<void> {
+    await fs.mkdir(path.dirname(file), { recursive: true });
+    const temp = `${file}.${process.pid}.${randomUUID()}.tmp`;
+    await fs.writeFile(temp, content, 'utf8');
+    await fs.rename(temp, file);
+  }
+
   /**
    * Готовит изолированное окружение OpenCode: конфиг с провайдерами пресетов
    * и отдельные TMP/XDG-директории, не засоряющие проект пользователя.
+   *
+   * `userInstructionsProjectRoot` передаётся только для сессионных прогонов
+   * (основной каталог проекта, в т.ч. для worktree-прогона): из него читается
+   * пользовательский `.dev-brain/harness-instructions.md`. Служебные вызовы
+   * (`completeText`/`streamText`, `deleteSession`, `recoverSessionAnswer`) этот
+   * параметр не передают и всегда используют встроенные инструкции.
    */
   private async prepareEnvironment(
     projectPath: string,
@@ -455,6 +473,7 @@ export class OpencodeService {
       config?: Record<string, unknown>;
       configPath?: string;
       warmLocalModels?: boolean;
+      userInstructionsProjectRoot?: string | null;
     },
   ) {
     if (options?.warmLocalModels !== false) {
@@ -468,13 +487,26 @@ export class OpencodeService {
       fs.mkdir(this.persistentDataDir, { recursive: true }),
       ...tempSubdirs.map((sub) => fs.mkdir(path.join(this.tempDir, sub), { recursive: true })),
     ]);
-    await fs.writeFile(this.harnessInstructionsPath, HARNESS_INSTRUCTIONS, 'utf8');
+
+    const userInstructions = options?.userInstructionsProjectRoot
+      ? loadProjectHarnessInstructions(options.userInstructionsProjectRoot)
+      : null;
+    const instructionsText = userInstructions ?? HARNESS_INSTRUCTIONS;
+    // Пользовательские инструкции кладём в отдельный файл с хэшем текста:
+    // параллельные прогоны разных проектов не перезаписывают инструкции друг
+    // друга. Встроенный файл остаётся прежним `harness-instructions.md`.
+    const instructionsPath = userInstructions
+      ? path.join(
+          this.systemDir,
+          `harness-instructions-${createHash('sha256').update(userInstructions).digest('hex').slice(0, 16)}.md`,
+        )
+      : this.harnessInstructionsPath;
+    await this.writeFileAtomic(instructionsPath, instructionsText);
+
     const configPath = options?.configPath ?? path.join(this.systemDir, 'opencode.json');
-    await fs.mkdir(path.dirname(configPath), { recursive: true });
-    await fs.writeFile(
+    await this.writeFileAtomic(
       configPath,
-      JSON.stringify(options?.config ?? this.buildOpencodeConfig(), null, 2) + '\n',
-      'utf8',
+      JSON.stringify(options?.config ?? this.buildOpencodeConfig(instructionsPath), null, 2) + '\n',
     );
 
     const tmp = path.join(this.tempDir, 'tmp');
@@ -1628,8 +1660,15 @@ export class OpencodeService {
 
     let prepared: { configPath: string; env: NodeJS.ProcessEnv } | null = null;
     let prepareError: unknown = null;
+    // Свой opencode.json на каждый прогон: параллельные прогоны проектов (и
+    // служебные вызовы) не перезаписывают config/instructions друг друга.
+    const runConfigDir = path.join(this.systemDir, 'runs', randomUUID());
+    const runConfigPath = path.join(runConfigDir, 'opencode.json');
     try {
-      prepared = await this.prepareEnvironment(cwd);
+      prepared = await this.prepareEnvironment(cwd, {
+        configPath: runConfigPath,
+        userInstructionsProjectRoot: options.projectRoot ?? cwd,
+      });
     } catch (error) {
       prepareError = error;
     }
@@ -2888,6 +2927,7 @@ export class OpencodeService {
             }
           }
           cleanup();
+          await fs.rm(runConfigDir, { recursive: true, force: true }).catch(() => undefined);
           if (beforeManifest) {
             try {
               const afterManifest = await this.collectProjectManifest(cwd);

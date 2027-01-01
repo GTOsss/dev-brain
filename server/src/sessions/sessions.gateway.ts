@@ -1283,6 +1283,7 @@ export class SessionsGateway implements OnGatewayConnection, OnGatewayDisconnect
           sessionId,
           assistantMessageId: runRef.assistantMessageId,
           projectPath: runProjectPath,
+          projectRoot: project.path,
           prompt: opencodePrompt,
           opencodeSessionId: session.opencodeSessionId,
           model: model ?? null,

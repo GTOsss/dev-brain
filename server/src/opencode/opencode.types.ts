@@ -290,6 +290,12 @@ export interface OpencodeRunOptions {
   files?: OpencodePromptFile[];
   /** Режим только чтения (RO): прогон идёт с RO-агентом и запретами мутаций. */
   roMode?: boolean;
+  /**
+   * Корень основного проекта: из `.dev-brain/harness-instructions.md` берутся
+   * пользовательские инструкции harness (для worktree-прогона — основной каталог,
+   * а не каталог worktree, куда `.dev-brain/` не попадает).
+   */
+  projectRoot?: string | null;
   onEvent: (event: OpencodeEvent) => void;
   onSessionId?: (sessionId: string) => void;
   /** Вызывается, когда становится доступно управление формами запущенной сессии. */

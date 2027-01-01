@@ -239,6 +239,7 @@ const main = async () => {
       model: parsed.model ?? null,
       safeMode: parsed.safeMode === true,
       roMode: parsed.roMode === true,
+      projectRoot: parsed.projectRoot ?? parsed.projectPath ?? null,
       ...(parsed.files && parsed.files.length > 0 ? { files: parsed.files } : {}),
       onEvent: (event) => writeEvent(event),
       onSessionId: (sessionId) => {

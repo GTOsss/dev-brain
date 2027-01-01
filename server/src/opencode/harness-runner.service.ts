@@ -86,6 +86,8 @@ export class HarnessRunnerService {
     sessionId: string;
     assistantMessageId: string;
     projectPath: string;
+    /** Корень основного проекта (`.dev-brain/`), для worktree — основная папка. */
+    projectRoot?: string | null;
     prompt: string;
     opencodeSessionId: string | null;
     model: string | null;
@@ -109,6 +111,7 @@ export class HarnessRunnerService {
       sessionId: input.sessionId,
       assistantMessageId: input.assistantMessageId,
       projectPath: input.projectPath,
+      projectRoot: input.projectRoot ?? input.projectPath,
       prompt: input.prompt,
       opencodeSessionId: input.opencodeSessionId,
       model: input.model,

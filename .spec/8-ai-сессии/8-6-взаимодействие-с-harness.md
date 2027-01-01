@@ -71,10 +71,27 @@ UI панели и списка AI-сессий — в `.spec/8-ai-сессии/
   `<DATA_DIR>/opencode/_data` (старый `_temp/data` однократно мигрируется в `_data`). Для
   моделей `opencode-go/*` выполняется синхронизация глобальной авторизации (см. «Авторизация
   OpenCode (opencode-go)»).
-- Общие инструкции harness Dev Brain: `prepareEnvironment` пишет
-  `<DATA_DIR>/opencode/_system/harness-instructions.md` (`harness-instructions.ts`) и
-  подключает его через поле `instructions` сгенерированного `opencode.json`
-  (`OpencodeService.buildOpencodeConfig`). В секцию `agents` этого конфига попадает
+- Общие инструкции harness Dev Brain: текст по умолчанию захардкожен в
+  `server/src/opencode/harness-instructions.ts` (`HARNESS_INSTRUCTIONS`). Пользователь
+  проекта может заменить его своим файлом `.dev-brain/harness-instructions.md`
+  (`PROJECT_HARNESS_INSTRUCTIONS_RELATIVE_PATH`, читается
+  `loadProjectHarnessInstructions`): непустой текст файла **заменяет** встроенные
+  инструкции целиком; нет файла, пустой/пробельный текст или ошибка чтения/каталог вместо
+  файла → прежний встроенный текст. `prepareEnvironment` кладёт текст в
+  `<DATA_DIR>/opencode/_system/` — встроенный в `harness-instructions.md`,
+  пользовательский в `harness-instructions-<sha256[:16]>.md` (атомарная запись; разные
+  проекты/прогоны не перезаписывают инструкции друг друга) — и подключает файл через поле
+  `instructions` сгенерированного `opencode.json` (`OpencodeService.buildOpencodeConfig`).
+  Сессионный прогон (`OpencodeService.run` → `prepareEnvironment` с
+  `userInstructionsProjectRoot`) берёт `projectRoot` — корень основного проекта:
+  `SessionsGateway.onSend` передаёт `projectRoot: project.path` в
+  `HarnessRunnerService.startRun` → `HarnessJob.projectRoot` в `job.json` →
+  `harness-worker` → `OpencodeRunOptions.projectRoot`; восстановленный после рестарта
+  сервера прогон сохраняет `projectRoot` из `job.json`. Для каждого прогона `run` пишет
+  собственный `opencode.json` в `_system/runs/<uuid>/` (удаляется после прогона);
+  служебные вызовы (`completeText`/`streamText`, `deleteSession`,
+  `recoverSessionAnswer`) пользовательские инструкции не подключают — всегда
+  встроенные. В секцию `agents` этого конфига попадает
   переопределение скрытого агента `title` из `buildTitleAgentConfig` и собственный
   primary-агент RO `dev-brain-ro` из `server/src/harness/ro-agent-config.ts`: `mode: 'primary'`,
   системный промпт помощника только чтения (отвечает, объясняет, ищет и читает файлы,
@@ -307,19 +324,19 @@ UI панели и списка AI-сессий — в `.spec/8-ai-сессии/
 
 | Файл | Роль |
 | --- | --- |
-| `server/src/sessions/sessions.gateway.ts` | Socket.IO: send/form/permission, live-состояние, трансляция событий, фиксация результатов/ошибок, восстановление потерянных прогонов (`recoverOrFailRun`), broadcast комментариев, `notifyTasksChanged` (`tasks:changed`), гейт `in-progress` задач (`buildTaskInProgressMessage`); заголовок сессии и busy-статусы — в 8-8 |
+| `server/src/sessions/sessions.gateway.ts` | Socket.IO: send/form/permission, live-состояние, трансляция событий, фиксация результатов/ошибок, восстановление потерянных прогонов (`recoverOrFailRun`), broadcast комментариев, `notifyTasksChanged` (`tasks:changed`), гейт `in-progress` задач (`buildTaskInProgressMessage`), передача `projectRoot: project.path` в `startRun`; заголовок сессии и busy-статусы — в 8-8 |
 | `server/src/sessions/sessions.service.ts` | Сообщения/`session_runs`, `setActionComment` под pessimistic-блокировкой, `findSessionContext`, `updateMessage`/`upsertAssistantMessage` |
 | `server/src/sessions/sessions.controller.ts` | Endpoint комментария к действию (см. 8-3), REST вложений сессии (`POST/GET/DELETE /api/sessions/:id/attachments...`) с проверкой владельца через `findOwned` |
 | `server/src/sessions/session-attachments.service.ts` | Хранилище вложений в `<DATA_DIR>/session-attachments/<sessionId>/<attachmentId>/` (`content` + `meta.json`): загрузка base64, список, чтение, удаление, удаление вложений сессии, `resolveForSend` (метаданные + `file:` URL для OpenCode), `markSent`, TTL-очистка неотправленных старше 24 ч |
 | `server/src/sessions/session-attachment.rules.ts` | Чистые правила вложений: тип по MIME/расширению (`image|pdf|text|file`, без SVG), лимит 20 МиБ, санитизация имени, декодирование/проверка base64, `Content-Disposition` (inline только картинки/PDF), `Content-Type`, `formatAttachmentSize` |
 | `server/src/sessions/dto/upload-attachment.dto.ts` | DTO загрузки вложения `{ name, mime?, dataBase64 }` |
-| `server/src/opencode/opencode.service.ts` | Запуск OpenCode-сервера в проекте, обработка SSE, сборка результата (text/reasoning/timeline/usage/files/contextUsage/title/interrupted), `session.renamed` и чтение `title` из `GET /api/session/:id`, `interrupt` через `/api/session/:id/interrupt`, выбор агента прогона (`dev-brain-ro` при `roMode`, иначе `OPENCODE_AGENT`/`build`) и permissions сессии (`SAFE_MODE_PERMISSIONS`, RO-правила, связка safe+RO), `buildOpencodeConfig` с `agents.title` и `agents['dev-brain-ro']`, чтение `/context/usage` и лимита модели, `recoverSessionAnswer` (экспорт сессии OpenCode), `deleteSession` (`opencode session delete <id> --standalone` в подготовленном окружении), проверка/перенос `location.directory` сессии (`/api/session/:id/move`), диагностика cwd (`diagnostic`), `completeText`, `streamText`, окружение (`_data`/`_temp`/`_system`, `PWD`/`INIT_CWD`/`OPENCODE_WORKDIR`)/авторизация |
+| `server/src/opencode/opencode.service.ts` | Запуск OpenCode-сервера в проекте, обработка SSE, сборка результата (text/reasoning/timeline/usage/files/contextUsage/title/interrupted), `session.renamed` и чтение `title` из `GET /api/session/:id`, `interrupt` через `/api/session/:id/interrupt`, выбор агента прогона (`dev-brain-ro` при `roMode`, иначе `OPENCODE_AGENT`/`build`) и permissions сессии (`SAFE_MODE_PERMISSIONS`, RO-правила, связка safe+RO), `buildOpencodeConfig` с `agents.title` и `agents['dev-brain-ro']`, загрузка пользовательских инструкций `.dev-brain/harness-instructions.md` по `projectRoot` (fallback на встроенные, отдельный файл с хэшем и свой `opencode.json` на прогон), чтение `/context/usage` и лимита модели, `recoverSessionAnswer` (экспорт сессии OpenCode), `deleteSession` (`opencode session delete <id> --standalone` в подготовленном окружении), проверка/перенос `location.directory` сессии (`/api/session/:id/move`), диагностика cwd (`diagnostic`), `completeText`, `streamText`, окружение (`_data`/`_temp`/`_system`, `PWD`/`INIT_CWD`/`OPENCODE_WORKDIR`)/авторизация |
 | `server/src/opencode/opencode-session-location.ts` | Нормализация/сравнение каталогов прогона и извлечение `location.directory` из ответа OpenCode (`normalizeSessionDirectory`, `isSameSessionDirectory`, `extractOpencodeSessionDirectory`) |
-| `server/src/opencode/harness-instructions.ts` | Текст общих инструкций harness (`HARNESS_INSTRUCTIONS`, `HARNESS_INSTRUCTIONS_FILE_NAME`): правило про `glob`/`hidden: true` и `path` для скрытых каталогов `.spec`/`.task-manager`/`.opencode` |
-| `server/src/opencode/opencode.types.ts` | Контракт `OpencodeEvent/Action/Form/Permission/Result/ContextUsage/ActionComment/Assessment/RecoveredAnswer`, `OpencodePromptFile`, события `title`/`diagnostic`, `OpencodeResult.title`, `MessageMeta` (`contextUsage`, `interrupted`, `recoveredFrom`, `lost`, `error`, `attachments`) |
-| `server/src/opencode/harness-runner.service.ts` | Управление detached-прогонами на диске (`_runs/<sessionId>`), архивирование прогонов в `_history`, `followRun`, control-очередь (`stopRun`), `deleteSessionArtifacts` (best-effort удаление `_runs`/`_history` сессии при удалении чата), спавн воркера с `cwd = projectPath` и `PWD`/`INIT_CWD = projectPath`, проброс `files` вложений и `roMode` в `job.json` |
-| `server/src/opencode/harness-worker.ts` | Detached-воркер одного прогона: `events.jsonl` (включая `diagnostic` с cwd/env), `state.json`, `result.json`, `worker.pid`, опрос `control/*.json` (`stop`, `form-*`, `permission-reply`), проброс `job.files`/`job.roMode` в `OpencodeService.run` |
-| `server/src/opencode/harness-launcher.ts`, `harness-runner.types.ts`, `opencode.module.ts` | Запуск воркера-сироты, типы (`HarnessJob.safeMode`/`roMode`/`files`), модуль |
+| `server/src/opencode/harness-instructions.ts` | Встроенный текст общих инструкций harness (`HARNESS_INSTRUCTIONS`, правило про `glob`/`hidden: true` и `path` для `.spec`/`.task-manager`/`.opencode`) и чтение пользовательского `.dev-brain/harness-instructions.md` (`loadProjectHarnessInstructions`, `PROJECT_HARNESS_INSTRUCTIONS_*`) |
+| `server/src/opencode/opencode.types.ts` | Контракт `OpencodeEvent/Action/Form/Permission/Result/ContextUsage/ActionComment/Assessment/RecoveredAnswer`, `OpencodeRunOptions.projectRoot`, `OpencodePromptFile`, события `title`/`diagnostic`, `OpencodeResult.title`, `MessageMeta` (`contextUsage`, `interrupted`, `recoveredFrom`, `lost`, `error`, `attachments`) |
+| `server/src/opencode/harness-runner.service.ts` | Управление detached-прогонами на диске (`_runs/<sessionId>`), архивирование прогонов в `_history`, `followRun`, control-очередь (`stopRun`), `deleteSessionArtifacts` (best-effort удаление `_runs`/`_history` сессии при удалении чата), спавн воркера с `cwd = projectPath` и `PWD`/`INIT_CWD = projectPath`, проброс `files` вложений, `roMode` и `projectRoot` в `job.json` |
+| `server/src/opencode/harness-worker.ts` | Detached-воркер одного прогона: `events.jsonl` (включая `diagnostic` с cwd/env), `state.json`, `result.json`, `worker.pid`, опрос `control/*.json` (`stop`, `form-*`, `permission-reply`), проброс `job.files`/`job.roMode`/`job.projectRoot` в `OpencodeService.run` |
+| `server/src/opencode/harness-launcher.ts`, `harness-runner.types.ts`, `opencode.module.ts` | Запуск воркера-сироты, типы (`HarnessJob.projectPath`/`projectRoot`/`safeMode`/`roMode`/`files`), модуль |
 | `server/src/harness/ro-agent-config.ts` | RO-агент OpenCode `dev-brain-ro`: системный промпт, `permissions` (чтение/поиск `allow`, мутации `deny`), `RO_AGENT_PERMISSIONS` и `buildRoSessionPermissions(safeMode)` для связки с safe mode |
 | `server/src/harness/harness-presets.service.ts` | Модель пресета для запуска прогона (пресеты и `opencode.json` — см. 8-8) |
 | `server/src/entities/session.entity.ts`, `message.entity.ts`, `session-run.entity.ts` | Сущности БД |
@@ -548,7 +565,11 @@ forms[], permissions[], contextUsage, pendingFormAnswer, lastCommittedMessageId 
   содержимое `HARNESS_INSTRUCTIONS` (правило `hidden: true` + `path`, скрытые каталоги),
   наличие правила в шаблоне `AGENTS.md`, а также что `prepareEnvironment` генерирует
   `opencode.json` с `instructions: [<DATA_DIR>/opencode/_system/harness-instructions.md]` и
-  пишет сам файл инструкций.
+  пишет сам файл инструкций; пользовательский `.dev-brain/harness-instructions.md` заменяет
+  встроенный текст (отдельный файл с хэшем в `instructions`), при отсутствии/пустом/
+  нечитаемом файле используется встроенный, worktree-прогон читает файл из основного
+  проекта по `projectRoot`, а служебные вызовы с реальным `projectPath` пользовательские
+  инструкции не подключают.
 - RO-режим: `server/test/ro-mode.test.ts` (в `test:language`) проверяет конфиг RO-агента
   `dev-brain-ro` (правила `allow`/`deny` чтения и мутаций, `buildRoSessionPermissions` для
   RO и `safeMode + roMode`) и наличие агента в сгенерированном `opencode.json` рядом с `title`.
@@ -665,7 +686,9 @@ forms[], permissions[], contextUsage, pendingFormAnswer, lastCommittedMessageId 
 - Инструмент `glob` OpenCode по умолчанию не ищет в скрытых каталогах (`.spec`,
   `.task-manager`, `.opencode`): в каждой сессии harness получает инструкцию передавать
   `hidden: true` и каталог в `path` (см. выше и `harness-instructions.ts`), но жёстко изменить
-  поведение самого инструмента Dev Brain не может.
+  поведение самого инструмента Dev Brain не может. Пользователь проекта может заменить этот
+  (и любой другой) текст своим `.dev-brain/harness-instructions.md` в формате Markdown —
+  файл подключается вместо встроенного целиком (не дополняет его).
 - При отсутствии `opencodeSessionId` контекст — грубая склейка последних 10 сообщений, а не
   полноценная история.
 - Восстановление из OpenCode (`recoverSessionAnswer`) не восстанавливает `meta.files`, `usage`,
@@ -696,6 +719,12 @@ forms[], permissions[], contextUsage, pendingFormAnswer, lastCommittedMessageId 
   `context`-событие и `meta.contextUsage` в `sessions.gateway.ts`, `liveContextUsage`/событие
   `context:usage` в `store.ts`, `ContextUsageBadge.tsx`, `SessionComposer.tsx` и передача
   `contextUsage` из `WorkspacePage.tsx`.
+- Инструкции harness: `server/src/opencode/harness-instructions.ts`
+  (`HARNESS_INSTRUCTIONS`, `loadProjectHarnessInstructions`), `prepareEnvironment`/
+  `buildOpencodeConfig`/`run` в `opencode.service.ts`, передача `projectRoot` в
+  `sessions.gateway.ts` → `harness-runner.service.ts`/`harness-runner.types.ts` →
+  `harness-worker.ts`/`opencode.types.ts`; пользовательский файл —
+  `.dev-brain/harness-instructions.md`; тест — `server/test/harness-instructions.test.ts`.
 - Логика OpenCode/события/таймауты/файлы: `server/src/opencode/opencode.service.ts`
   (`run`, `handleEvent`, `collectProjectManifest`, `completeText`, `streamText`,
   `recoverSessionAnswer`, `deleteSession`, `prepareEnvironment`/`migrateLegacyDataDir`).

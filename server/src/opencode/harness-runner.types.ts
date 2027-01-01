@@ -24,6 +24,12 @@ export interface HarnessJob {
   /** Заранее выделенный id сообщения ассистента для идемпотентной записи. */
   assistantMessageId: string;
   projectPath: string;
+  /**
+   * Корень основного проекта (для `.dev-brain/harness-instructions.md`); для
+   * worktree-прогона `projectPath` указывает на worktree, а `projectRoot` — на
+   * основную папку. Сохраняется в `job.json` для восстановления после рестарта.
+   */
+  projectRoot?: string;
   prompt: string;
   opencodeSessionId: string | null;
   model: string | null;
