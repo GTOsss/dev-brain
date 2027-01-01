@@ -71,6 +71,8 @@ export type WorktreeMergeErrorCode =
   | 'BRANCH_MISMATCH'
   | 'BOARD_DIRTY_CONFLICT'
   | 'CONFLICT'
+  | 'CONFLICT_STALE'
+  | 'CONFLICT_NOT_RESOLVED'
   | 'GIT_ERROR'
   | 'MERGE_IN_PROGRESS'
   | 'INTERRUPTED'
@@ -105,6 +107,7 @@ export interface WorktreeMergeJob {
   jobId: string;
   sessionId: string;
   projectPath: string;
+  projectId?: string | null;
   branch: string;
   baseBranch: string | null;
   commitMessage: string;
@@ -122,6 +125,10 @@ export interface WorktreeMergeJob {
   steps: WorktreeMergeJobStep[];
   result: WorktreeMergeResult | null;
   error: WorktreeMergeErrorBody | null;
+  /** Режим job'а: обычный squash-мерж или завершение разрешения конфликта. */
+  mode?: 'merge' | 'complete' | null;
+  /** Id активного разрешения конфликта (для complete и для очистки после мержа). */
+  conflictId?: string | null;
 }
 
 export interface MergeProjectLock {
@@ -145,6 +152,139 @@ export interface WorktreeMergeStatus {
   recoverable: boolean;
   createdAt: string | null;
   updatedAt: string | null;
+  /** Активное разрешение конфликта (если есть) для восстановления экрана в UI. */
+  hasConflict?: boolean;
+  conflictId?: string | null;
+  conflict?: WorktreeConflictSummary | null;
+}
+
+export type WorktreeConflictType =
+  | 'content'
+  | 'add/add'
+  | 'modify/delete'
+  | 'delete/modify'
+  | 'binary';
+
+export type WorktreeConflictFileStatus = 'unresolved' | 'resolved';
+
+export type WorktreeConflictSide = 'ours' | 'theirs';
+
+export interface WorktreeConflictBlock {
+  id: string;
+  index: number;
+  /** Смещения символов в результате (включая строки маркеров конфликта). */
+  start: number;
+  end: number;
+  /** 1-based номера строк в результате. */
+  startLine: number;
+  endLine: number;
+  /** Вариант из текущей (основной) ветки — левая панель. */
+  ours: string;
+  /** Вариант из вливаемой ветки worktree — правая панель. */
+  theirs: string;
+  /** Общий предок (если доступен). */
+  base?: string;
+  /** Алиасы для UI/клиентов. */
+  left?: string;
+  right?: string;
+  our?: string;
+  their?: string;
+}
+
+export interface WorktreeConflictFileSummary {
+  path: string;
+  conflictType: WorktreeConflictType;
+  /** Файл без конфликтов, автоматически включённый в результат слияния. */
+  autoMerged: boolean;
+  status: WorktreeConflictFileStatus;
+  binary: boolean;
+  oursDeleted: boolean;
+  theirsDeleted: boolean;
+  baseDeleted?: boolean;
+  /** Сколько конфликтных блоков осталось (для бинарных/удалённых — 1/0). */
+  conflictCount: number;
+  totalConflicts?: number;
+  remainingConflicts?: number;
+  truncated: boolean;
+  hasDraft?: boolean;
+  draftSavedAt?: string | null;
+  resolvedChoice?: WorktreeConflictSide | 'delete' | null;
+}
+
+export interface WorktreeConflictFileDetails extends WorktreeConflictFileSummary {
+  base: string | null;
+  ours: string | null;
+  theirs: string | null;
+  result: string | null;
+  baseExists: boolean;
+  oursExists: boolean;
+  theirsExists: boolean;
+  resultExists: boolean;
+  baseBlob?: string | null;
+  oursBlob?: string | null;
+  theirsBlob?: string | null;
+  baseMode?: string | null;
+  oursMode?: string | null;
+  theirsMode?: string | null;
+  blocks: WorktreeConflictBlock[];
+  /** Полные тексты результата без конфликтных блоков выбранной стороны. */
+  nonConflicting?: {
+    ours: string | null;
+    theirs: string | null;
+  };
+  maxBytes?: number;
+}
+
+export interface WorktreeConflictStoredFile extends WorktreeConflictFileDetails {
+  /** Черновик результата, сохранённый пользователем (null — ещё не сохраняли). */
+  draftContent?: string | null;
+  draftDeleted?: boolean | null;
+}
+
+export interface WorktreeConflictState {
+  conflictId: string;
+  sessionId: string;
+  projectId: string | null;
+  projectPath: string;
+  branch: string;
+  baseBranch: string;
+  expectedHead: string;
+  branchHead: string;
+  mergeBase: string | null;
+  worktreePath?: string | null;
+  commitMessage: string;
+  createdAt: string;
+  updatedAt: string;
+  files: WorktreeConflictStoredFile[];
+}
+
+export interface WorktreeConflictSummary {
+  conflictId: string;
+  sessionId: string;
+  projectId: string | null;
+  branch: string;
+  baseBranch: string;
+  expectedHead: string;
+  branchHead: string;
+  createdAt: string;
+  updatedAt: string;
+  files: WorktreeConflictFileSummary[];
+  /** Сколько конфликтных блоков ещё не разрешено (суммарно). */
+  conflictCount: number;
+  totalConflicts: number;
+  totalFiles: number;
+  resolvedFiles: number;
+  unresolvedFiles: number;
+}
+
+export interface WorktreeConflictFileSaveInput {
+  path: string;
+  content?: string;
+  deleted?: boolean;
+  resolved?: boolean;
+  choice?: WorktreeConflictSide | 'delete';
+  side?: WorktreeConflictSide | 'delete';
+  take?: WorktreeConflictSide | 'delete';
 }
 
 /** Реальное состояние worktree/ветки в git, полученное сверкой. */

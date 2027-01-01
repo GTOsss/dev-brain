@@ -1,8 +1,11 @@
 import { execFile } from 'child_process';
 import { promises as fs } from 'fs';
+import * as os from 'os';
 import * as path from 'path';
 import { buildMergeErrorBody } from './worktree-merge.exception';
+import { ConflictStore, createWorktreeConflictState } from './worktree-conflict';
 import type {
+  WorktreeConflictState,
   WorktreeMergeErrorBody,
   WorktreeMergeErrorCode,
   WorktreeMergeJob,
@@ -36,6 +39,7 @@ export function execGit(
   args: string[],
   cwd: string,
   timeoutMs = GIT_TIMEOUT_MS,
+  extraEnv?: NodeJS.ProcessEnv,
 ): Promise<string> {
   return new Promise((resolve, reject) => {
     execFile(
@@ -48,6 +52,7 @@ export function execGit(
           ...process.env,
           GIT_TERMINAL_PROMPT: '0',
           GIT_OPTIONAL_LOCKS: '0',
+          ...(extraEnv ?? {}),
         },
         maxBuffer: MAX_GIT_OUTPUT_BYTES,
         timeout: timeoutMs,
@@ -64,6 +69,47 @@ export function execGit(
         resolve(String(stdout ?? ''));
       },
     );
+  });
+}
+
+export function execGitBuffer(
+  args: string[],
+  cwd: string,
+  input: Buffer | string,
+  timeoutMs = GIT_TIMEOUT_MS,
+  extraEnv?: NodeJS.ProcessEnv,
+): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    const child = execFile(
+      'git',
+      args,
+      {
+        cwd,
+        encoding: 'buffer',
+        env: {
+          ...process.env,
+          GIT_TERMINAL_PROMPT: '0',
+          GIT_OPTIONAL_LOCKS: '0',
+          ...(extraEnv ?? {}),
+        },
+        maxBuffer: MAX_GIT_OUTPUT_BYTES,
+        timeout: timeoutMs,
+        windowsHide: true,
+      },
+      (error, stdout, stderr) => {
+        if (error) {
+          const execError = error as GitExecError;
+          execError.stdout = String(stdout ?? '');
+          execError.stderr = String(stderr ?? '');
+          reject(execError);
+          return;
+        }
+        resolve(Buffer.isBuffer(stdout) ? stdout : Buffer.from(String(stdout ?? '')));
+      },
+    );
+    if (child.stdin) {
+      child.stdin.end(input);
+    }
   });
 }
 
@@ -344,6 +390,7 @@ interface MergeTreeConflict {
   kind: 'conflict';
   conflicts: string[];
   output: string;
+  tree?: string | null;
 }
 interface MergeTreeUnsupported {
   kind: 'unsupported';
@@ -377,9 +424,24 @@ async function tryMergeTree(
       return { kind: 'unsupported' };
     }
     if (code === 1 || stdout.length > 0) {
-      const tokens = parseNullSeparated(execError.stdout ?? '');
-      const conflicts = tokens.slice(1).map((item) => item.trim()).filter(Boolean);
-      return { kind: 'conflict', conflicts, output: [stderr, stdout].filter(Boolean).join('\n') };
+      // `git merge-tree --write-tree -z` выводит: <tree>\0<path1>\0<path2>\0\0<инфо...>.
+      // Список конфликтных путей заканчивается пустым токеном; дальше идут
+      // человекочитаемые сообщения Auto-merging/CONFLICT (не пути).
+      const rawTokens = (execError.stdout ?? '').split('\0');
+      const tree = rawTokens[0]?.trim() || null;
+      const conflicts: string[] = [];
+      for (let index = 1; index < rawTokens.length; index += 1) {
+        const token = rawTokens[index];
+        if (!token) break;
+        const value = token.trim();
+        if (value) conflicts.push(value);
+      }
+      return {
+        kind: 'conflict',
+        conflicts,
+        output: [stderr, stdout].filter(Boolean).join('\n'),
+        tree,
+      };
     }
     throw new MergeJobError(
       'GIT_ERROR',
@@ -396,6 +458,48 @@ async function tryMergeTree(
 export interface ExecuteMergeOptions {
   /** Писать ли итоговую запись в `.dev-brain/logs/worktree-merge.log`. */
   log?: boolean;
+  /** Хранилище активных разрешений конфликтов (есть в detached worker). */
+  conflictStore?: ConflictStore;
+}
+
+async function persistConflictOnConflict(
+  store: ConflictStore | undefined,
+  params: {
+    repoRoot: string;
+    projectPath: string;
+    projectId?: string | null;
+    sessionId: string;
+    branch: string;
+    baseBranch: string;
+    expectedHead: string;
+    branchHead?: string | null;
+    worktreePath?: string | null;
+    commitMessage: string;
+    conflicts: string[];
+    autoTree?: string | null;
+  },
+): Promise<string | null> {
+  if (!store || !params.expectedHead) return null;
+  try {
+    const { state } = await createWorktreeConflictState({
+      store,
+      repoRoot: params.repoRoot,
+      projectPath: params.projectPath,
+      projectId: params.projectId ?? null,
+      sessionId: params.sessionId,
+      branch: params.branch,
+      baseBranch: params.baseBranch,
+      expectedHead: params.expectedHead,
+      branchHead: params.branchHead ?? null,
+      worktreePath: params.worktreePath ?? null,
+      commitMessage: params.commitMessage,
+      conflicts: params.conflicts,
+      autoTree: params.autoTree ?? null,
+    });
+    return state.conflictId;
+  } catch {
+    return null;
+  }
 }
 
 function buildResult(
@@ -696,10 +800,33 @@ export async function executeMergeJob(
         );
       } catch (error) {
         const stderr = describeGitError(error);
+        const unmerged = await execGit(
+          ['diff', '--name-only', '--diff-filter=U', '-z', '--no-renames'],
+          repoRoot,
+        ).catch(() => '');
+        const conflicts = parseNullSeparated(unmerged);
+        const conflictId = await persistConflictOnConflict(options.conflictStore, {
+          repoRoot,
+          projectPath,
+          projectId: state.projectId ?? null,
+          sessionId: state.sessionId,
+          branch,
+          baseBranch,
+          expectedHead: expectedHead as string,
+          branchHead: await revParse(branchRef, repoRoot),
+          worktreePath: state.worktreePath,
+          commitMessage: state.commitMessage,
+          conflicts,
+          autoTree: null,
+        });
         throw new MergeJobError(
           'CONFLICT',
           `Не удалось вмержить ветку ${branch}: конфликт изменений с основной веткой (${stderr})`,
-          { stage: 'squashed', details: { stderr }, stderr },
+          {
+            stage: 'squashed',
+            details: { conflicts, ...(conflictId ? { conflictId } : {}), stderr },
+            stderr,
+          },
         );
       }
       const hasStagedChanges = await execGit(['diff', '--cached', '--quiet'], repoRoot)
@@ -717,12 +844,30 @@ export async function executeMergeJob(
       const conflictSuffix = mergeTree.conflicts.length
         ? ` (${formatPathList(mergeTree.conflicts)})`
         : '';
+      const conflictId = await persistConflictOnConflict(options.conflictStore, {
+        repoRoot,
+        projectPath,
+        projectId: state.projectId ?? null,
+        sessionId: state.sessionId,
+        branch,
+        baseBranch,
+        expectedHead,
+        branchHead: await revParse(branchRef, repoRoot),
+        worktreePath: state.worktreePath,
+        commitMessage: state.commitMessage,
+        conflicts: mergeTree.conflicts,
+        autoTree: mergeTree.tree ?? null,
+      });
       throw new MergeJobError(
         'CONFLICT',
         `Не удалось вмержить ветку ${branch}: конфликт изменений с основной веткой${conflictSuffix}`,
         {
           stage: 'squashed',
-          details: { conflicts: mergeTree.conflicts, stderr: mergeTree.output },
+          details: {
+            conflicts: mergeTree.conflicts,
+            ...(conflictId ? { conflictId } : {}),
+            stderr: mergeTree.output,
+          },
           stderr: mergeTree.output,
         },
       );
@@ -857,6 +1002,549 @@ export async function executeMergeJob(
       state.jobId,
     );
     await persist({ stage: 'failed', error: errorBody, result: null }, { stage: 'failed', detail: errorBody.code });
+    return await finishWithLog(mergeError.stderr ?? stashRestoreError ?? null);
+  }
+}
+
+export interface CompleteConflictOptions extends ExecuteMergeOptions {}
+
+async function indexUpdateConflictFile(
+  repoRoot: string,
+  filePath: string,
+  action: { deleted: true } | { content: Buffer; mode: string },
+  env: NodeJS.ProcessEnv,
+): Promise<void> {
+  if (action.deleted) {
+    await execGit(
+      ['update-index', '--force-remove', '--', filePath],
+      repoRoot,
+      MERGE_TIMEOUT_MS,
+      env,
+    ).catch(() => undefined);
+    return;
+  }
+  const hashBuffer = await execGitBuffer(
+    ['hash-object', '-w', '--stdin'],
+    repoRoot,
+    action.content,
+    MERGE_TIMEOUT_MS,
+  );
+  const hash = hashBuffer.toString('utf8').trim();
+  if (!hash) throw new Error('git hash-object не вернул идентификатор blob');
+  await execGit(
+    ['update-index', '--add', '--cacheinfo', `${action.mode},${hash},${filePath}`],
+    repoRoot,
+    MERGE_TIMEOUT_MS,
+    env,
+  );
+}
+
+/**
+ * Завершает разрешение конфликта: собирает итоговое дерево через временный
+ * индекс (`GIT_INDEX_FILE`), не меняя основную рабочую копию до CAS update-ref,
+ * затем тем же атомарным путём обновляет основную ветку, переводит рабочую
+ * копию и возвращает stash пользователя.
+ */
+export async function executeConflictCompletion(
+  job: WorktreeMergeJob,
+  onUpdate: (state: WorktreeMergeJob) => Promise<void>,
+  options: CompleteConflictOptions = {},
+): Promise<WorktreeMergeJob> {
+  const startedAt = Date.parse(job.createdAt) || Date.now();
+  const logEnabled = options.log !== false;
+  let state: WorktreeMergeJob = {
+    ...job,
+    steps: [...(job.steps ?? [])],
+  };
+  const projectPath = path.resolve(job.projectPath);
+  const branch = job.branch;
+  const branchRef = `refs/heads/${branch}`;
+
+  const persist = async (
+    patch: Partial<WorktreeMergeJob>,
+    step?: Omit<WorktreeMergeJobStep, 'at'>,
+  ): Promise<void> => {
+    const at = new Date().toISOString();
+    state = {
+      ...state,
+      ...patch,
+      updatedAt: at,
+      steps: step ? [...state.steps, { ...step, at }] : state.steps,
+    };
+    await onUpdate(state);
+  };
+
+  const finishWithLog = async (stderr?: string | null): Promise<WorktreeMergeJob> => {
+    if (logEnabled) {
+      await appendWorktreeMergeLog(
+        projectPath,
+        buildTerminalLogRecord(state, startedAt, stderr ?? null),
+      );
+    }
+    return state;
+  };
+
+  let committedApplied = false;
+  let usedFallback = false;
+  let expectedHead: string | null = state.expectedHead;
+  let stashRef: string | null = state.stashRef;
+  let stashMessage: string | null = state.stashMessage;
+  let committedChanges = state.committedChanges === true;
+  let repoRoot = projectPath;
+  let tempIndexDir: string | null = null;
+
+  try {
+    if (!options.conflictStore || !state.conflictId) {
+      throw new MergeJobError('NOT_FOUND', 'Активное разрешение конфликта не найдено', {
+        stage: 'prepared',
+        recoverable: false,
+      });
+    }
+    const conflictState = await options.conflictStore.read(projectPath, state.conflictId);
+    if (!conflictState) {
+      throw new MergeJobError('NOT_FOUND', 'Активное разрешение конфликта не найдено', {
+        stage: 'prepared',
+        recoverable: false,
+      });
+    }
+    if (!(await refExists(branchRef, projectPath))) {
+      throw new MergeJobError('BRANCH_NOT_FOUND', `Ветка worktree не найдена: ${branch}`, {
+        stage: 'prepared',
+      });
+    }
+
+    // Авто-коммит незакоммиченных изменений worktree (как в обычном мерже).
+    let worktreeRoot: string | null = null;
+    if (state.worktreePath) {
+      try {
+        worktreeRoot = (
+          await execGit(['rev-parse', '--show-toplevel'], state.worktreePath)
+        ).trim();
+      } catch {
+        worktreeRoot = null;
+      }
+    }
+    if (worktreeRoot) {
+      const statusOutput = await execGit(['status', '--porcelain'], worktreeRoot);
+      if (statusOutput.trim()) {
+        try {
+          await execGit(['add', '-A'], worktreeRoot);
+          await execGit(['commit', '-m', state.commitMessage], worktreeRoot, MERGE_TIMEOUT_MS);
+          committedChanges = true;
+          await persist({ committedChanges: true }, { stage: 'prepared', detail: 'worktree auto-commit' });
+        } catch (error) {
+          throw new MergeJobError(
+            'GIT_ERROR',
+            `Не удалось закоммитить изменения worktree: ${describeGitError(error)}`,
+            {
+              stage: 'prepared',
+              details: { stderr: describeGitError(error) },
+              stderr: describeGitError(error),
+            },
+          );
+        }
+      }
+    }
+
+    const baseBranch = state.baseBranch || conflictState.baseBranch;
+    const compareRef = `refs/heads/${baseBranch}`;
+    if (!(await refExists(compareRef, projectPath))) {
+      throw new MergeJobError(
+        'BRANCH_NOT_FOUND',
+        `Основная ветка «${baseBranch}» не найдена в репозитории`,
+        { stage: 'prepared' },
+      );
+    }
+    let currentBranch: string;
+    try {
+      currentBranch = (
+        await execGit(['symbolic-ref', '--quiet', '--short', 'HEAD'], projectPath)
+      ).trim();
+    } catch {
+      throw new MergeJobError(
+        'BRANCH_MISMATCH',
+        'Основной проект находится в detached HEAD — переключитесь на основную ветку',
+        { stage: 'prepared' },
+      );
+    }
+    if (currentBranch !== baseBranch) {
+      throw new MergeJobError(
+        'BRANCH_MISMATCH',
+        `В основной папке открыта ветка «${currentBranch}», а worktree создан от «${baseBranch}». Переключитесь на «${baseBranch}» и повторите вмерживание`,
+        { stage: 'prepared' },
+      );
+    }
+
+    const conflictFiles = conflictState.files.filter((file) => !file.autoMerged);
+    const unresolved = conflictFiles.filter((file) => file.status !== 'resolved');
+    if (unresolved.length > 0) {
+      throw new MergeJobError(
+        'CONFLICT_NOT_RESOLVED',
+        `Не все конфликтные файлы разрешены: ${formatPathList(unresolved.map((file) => file.path))}`,
+        {
+          stage: 'prepared',
+          details: { files: unresolved.map((file) => file.path) },
+          recoverable: true,
+        },
+      );
+    }
+
+    expectedHead = conflictState.expectedHead;
+    const currentHead = await revParse(compareRef, projectPath);
+    if (!currentHead || currentHead !== expectedHead) {
+      throw new MergeJobError(
+        'CONFLICT_STALE',
+        `Основная ветка «${baseBranch}» изменилась во время разрешения конфликта. Перезапустите вмерживание`,
+        {
+          stage: 'prepared',
+          details: {
+            reason: 'base_changed',
+            expectedHead,
+            currentHead,
+            baseBranch,
+          },
+          recoverable: true,
+        },
+      );
+    }
+    const currentBranchHead = await revParse(branchRef, projectPath);
+    if (!currentBranchHead || currentBranchHead !== conflictState.branchHead) {
+      throw new MergeJobError(
+        'CONFLICT_STALE',
+        `Ветка worktree «${branch}» изменилась во время разрешения конфликта. Перезапустите вмерживание`,
+        {
+          stage: 'prepared',
+          details: {
+            reason: 'branch_changed',
+            expectedBranchHead: conflictState.branchHead,
+            currentBranchHead,
+            branch,
+          },
+          recoverable: true,
+        },
+      );
+    }
+    repoRoot = await resolveRepoRoot(projectPath);
+    await persist(
+      { baseBranch, expectedHead },
+      { stage: 'prepared', detail: `resolve conflict ${conflictState.conflictId}` },
+    );
+
+    let userPaths: string[] = [];
+    try {
+      userPaths = await listWorkingTreePaths(repoRoot);
+    } catch (error) {
+      throw new MergeJobError(
+        'GIT_ERROR',
+        `Не удалось проверить состояние основной папки: ${describeGitError(error)}`,
+        {
+          stage: 'prepared',
+          details: { stderr: describeGitError(error) },
+          stderr: describeGitError(error),
+        },
+      );
+    }
+    if (userPaths.length > 0) {
+      const branchPaths = await listBranchChangedPaths(repoRoot, branchRef);
+      for (const file of conflictFiles) branchPaths.add(file.path);
+      const overlapping = userPaths.filter((filePath) => branchPaths.has(filePath));
+      if (overlapping.length > 0) {
+        throw new MergeJobError(
+          'BOARD_DIRTY_CONFLICT',
+          `Не удалось вмержить ветку ${branch}: незакоммиченные изменения в основной папке пересекаются с изменениями ветки (${formatPathList(overlapping)}). Закоммитьте, уберите или переименуйте эти изменения и повторите вмерживание`,
+          { stage: 'prepared', details: { paths: overlapping } },
+        );
+      }
+      const stash = await stashUserChanges(repoRoot, branch);
+      stashRef = stash.ref;
+      stashMessage = stash.message;
+      await persist({ stashRef, stashMessage }, { stage: 'prepared', detail: 'stash user changes' });
+    }
+
+    const mergeTree = await tryMergeTree(repoRoot, expectedHead, branchRef);
+    let autoTree: string | null = null;
+    if (mergeTree.kind === 'tree') autoTree = mergeTree.tree;
+    else if (mergeTree.kind === 'conflict') autoTree = mergeTree.tree ?? null;
+    else {
+      throw new MergeJobError(
+        'GIT_ERROR',
+        'git merge-tree недоступен для сборки результата слияния — обновите git',
+        { stage: 'squashed' },
+      );
+    }
+    if (!autoTree) {
+      throw new MergeJobError('GIT_ERROR', 'Не удалось получить дерево автоматического слияния', {
+        stage: 'squashed',
+      });
+    }
+
+    tempIndexDir = await fs.mkdtemp(path.join(os.tmpdir(), 'dev-brain-merge-index-'));
+    const indexEnv: NodeJS.ProcessEnv = {
+      GIT_INDEX_FILE: path.join(tempIndexDir, 'index'),
+    };
+    await execGit(['read-tree', autoTree], repoRoot, MERGE_TIMEOUT_MS, indexEnv);
+
+    for (const file of conflictFiles) {
+      if (file.binary) {
+        let choice = file.resolvedChoice ?? null;
+        if (file.draftDeleted === true) choice = 'delete';
+        if (!choice) {
+          throw new MergeJobError(
+            'CONFLICT_NOT_RESOLVED',
+            `Для бинарного файла ${file.path} не выбран вариант разрешения`,
+            {
+              stage: 'squashed',
+              details: { files: [file.path] },
+              recoverable: true,
+            },
+          );
+        }
+        if (choice === 'delete') {
+          await indexUpdateConflictFile(repoRoot, file.path, { deleted: true }, indexEnv);
+          continue;
+        }
+        const blob = choice === 'ours' ? file.oursBlob : file.theirsBlob;
+        const blobExists = choice === 'ours' ? file.oursExists : file.theirsExists;
+        if (!blob && !blobExists) {
+          await indexUpdateConflictFile(repoRoot, file.path, { deleted: true }, indexEnv);
+          continue;
+        }
+        if (!blob) {
+          throw new MergeJobError(
+            'CONFLICT_NOT_RESOLVED',
+            `Не удалось найти blob выбранной версии файла ${file.path}`,
+            { stage: 'squashed', details: { files: [file.path] }, recoverable: true },
+          );
+        }
+        const mode =
+          (choice === 'ours' ? file.oursMode : file.theirsMode) ||
+          file.oursMode ||
+          file.theirsMode ||
+          file.baseMode ||
+          '100644';
+        await indexUpdateConflictFile(
+          repoRoot,
+          file.path,
+          { content: await execGitBuffer(['cat-file', 'blob', blob], repoRoot, Buffer.alloc(0)), mode },
+          indexEnv,
+        );
+        continue;
+      }
+
+      let deleted = file.draftDeleted === true || file.resolvedChoice === 'delete';
+      let content: string | null = null;
+      if (!deleted) {
+        if (typeof file.draftContent === 'string') {
+          content = file.draftContent;
+        } else if (file.resolvedChoice === 'ours' || file.resolvedChoice === 'theirs') {
+          const sideExists = file.resolvedChoice === 'ours' ? file.oursExists : file.theirsExists;
+          if (!sideExists) {
+            deleted = true;
+          } else {
+            content =
+              (file.resolvedChoice === 'ours' ? file.ours : file.theirs) ?? '';
+          }
+        } else if (typeof file.result === 'string') {
+          content = file.result;
+        }
+      }
+      if (deleted) {
+        await indexUpdateConflictFile(repoRoot, file.path, { deleted: true }, indexEnv);
+        continue;
+      }
+      if (content === null) {
+        throw new MergeJobError(
+          'CONFLICT_NOT_RESOLVED',
+          `Для файла ${file.path} не передан итоговый результат разрешения`,
+          { stage: 'squashed', details: { files: [file.path] }, recoverable: true },
+        );
+      }
+      const mode =
+        file.oursMode || file.theirsMode || file.baseMode || '100644';
+      await indexUpdateConflictFile(
+        repoRoot,
+        file.path,
+        { content: Buffer.from(content, 'utf8'), mode },
+        indexEnv,
+      );
+    }
+
+    const tree = (await execGit(['write-tree'], repoRoot, MERGE_TIMEOUT_MS, indexEnv)).trim();
+    if (!tree) {
+      throw new MergeJobError('GIT_ERROR', 'git write-tree не вернул дерево результата', {
+        stage: 'squashed',
+      });
+    }
+    await fs.rm(tempIndexDir, { recursive: true, force: true }).catch(() => undefined);
+    tempIndexDir = null;
+
+    let newCommit: string;
+    try {
+      const output = await execGit(
+        ['commit-tree', tree, '-p', expectedHead, '-m', state.commitMessage],
+        repoRoot,
+        MERGE_TIMEOUT_MS,
+      );
+      newCommit = output.trim();
+      if (!newCommit) throw new Error('git commit-tree не вернул коммит');
+    } catch (error) {
+      throw new MergeJobError(
+        'GIT_ERROR',
+        `Не удалось создать squash-коммит: ${describeGitError(error)}`,
+        {
+          stage: 'squashed',
+          details: { stderr: describeGitError(error) },
+          stderr: describeGitError(error),
+        },
+      );
+    }
+    await persist(
+      { newCommit, stage: 'squashed' },
+      { stage: 'squashed', detail: 'resolved conflict tree' },
+    );
+
+    try {
+      await execGit(
+        ['update-ref', `refs/heads/${baseBranch}`, newCommit, expectedHead],
+        repoRoot,
+        MERGE_TIMEOUT_MS,
+      );
+    } catch (error) {
+      const currentNow = await revParse(`refs/heads/${baseBranch}`, repoRoot);
+      if (currentNow && currentNow !== expectedHead) {
+        throw new MergeJobError(
+          'CONFLICT_STALE',
+          `Основная ветка «${baseBranch}» изменилась во время разрешения конфликта. Перезапустите вмерживание`,
+          {
+            stage: 'squashed',
+            details: {
+              reason: 'base_changed',
+              expectedHead,
+              currentHead: currentNow,
+              baseBranch,
+            },
+            recoverable: true,
+          },
+        );
+      }
+      throw new MergeJobError(
+        'GIT_ERROR',
+        `Не удалось обновить ветку ${baseBranch}: ${describeGitError(error)}`,
+        {
+          stage: 'squashed',
+          details: { stderr: describeGitError(error) },
+          stderr: describeGitError(error),
+        },
+      );
+    }
+    committedApplied = true;
+    await persist({ stage: 'committed' }, { stage: 'committed', detail: newCommit.slice(0, 12) });
+
+    await execGit(['reset', '--hard', newCommit], repoRoot, MERGE_TIMEOUT_MS);
+    await clearSquashMessage(repoRoot);
+
+    let stashRestoreError: string | null = null;
+    if (stashRef) {
+      const restored = await restoreStashIfPresent(repoRoot, stashRef);
+      if (!restored.ok) stashRestoreError = restored.error;
+    }
+    const result = buildResult(state.jobId, branch, newCommit, committedChanges, false);
+    if (stashRestoreError) {
+      const message = `Ветка ${branch} вмержена (коммит ${newCommit}), но не удалось вернуть незакоммиченные изменения основной папки: ${stashRestoreError}. Изменения сохранены в git stash (${stashMessage ?? stashRef}) — разрешите конфликт и выполните git stash pop`;
+      const error = buildMergeErrorBody(
+        {
+          code: 'GIT_ERROR',
+          message,
+          details: { commitHash: newCommit, stashRef, stderr: stashRestoreError },
+          stage: 'stash_restored',
+          recoverable: true,
+        },
+        state.jobId,
+      );
+      await persist(
+        { stage: 'failed', result, error },
+        { stage: 'failed', detail: 'stash restore failed' },
+      );
+      return await finishWithLog(stashRestoreError);
+    }
+    if (stashRef) {
+      await persist({ stage: 'stash_restored' }, { stage: 'stash_restored' });
+    }
+    await persist({ stage: 'done', result, error: null }, { stage: 'done' });
+    return await finishWithLog(null);
+  } catch (error) {
+    if (tempIndexDir) {
+      await fs.rm(tempIndexDir, { recursive: true, force: true }).catch(() => undefined);
+    }
+    const mergeError =
+      error instanceof MergeJobError
+        ? error
+        : new MergeJobError(
+            'GIT_ERROR',
+            `Не удалось завершить вмерживание ветки ${branch}: ${describeGitError(error)}`,
+            {
+              stage: state.stage,
+              details: { stderr: describeGitError(error) },
+              stderr: describeGitError(error),
+            },
+          );
+
+    if (committedApplied) {
+      const errorBody = buildMergeErrorBody(
+        {
+          code: mergeError.code,
+          message: mergeError.message,
+          details: mergeError.details,
+          stage: 'committed',
+          recoverable: true,
+        },
+        state.jobId,
+      );
+      await persist(
+        { error: errorBody, stage: 'committed' },
+        { stage: 'committed', detail: 'completion retry needed', stderr: mergeError.stderr },
+      ).catch(() => undefined);
+      return state;
+    }
+
+    let restoreNote = '';
+    let stashRestoreError: string | null = null;
+    if (usedFallback && expectedHead) {
+      await execGit(['reset', '--hard', expectedHead], repoRoot).catch(() => undefined);
+      await clearSquashMessage(repoRoot).catch(() => undefined);
+    }
+    if (stashRef) {
+      const restored = await restoreStashIfPresent(repoRoot, stashRef);
+      if (!restored.ok) {
+        stashRestoreError = restored.error;
+        restoreNote = `. Не удалось вернуть незакоммиченные изменения основной папки (${restored.error}); они сохранены в git stash (${stashMessage ?? stashRef}) — выполните git stash pop вручную`;
+      }
+    }
+    const details =
+      stashRestoreError || mergeError.details !== undefined
+        ? {
+            ...(typeof mergeError.details === 'object' && mergeError.details !== null
+              ? (mergeError.details as Record<string, unknown>)
+              : mergeError.details !== undefined
+                ? { cause: mergeError.details }
+                : {}),
+            ...(stashRestoreError ? { stashRestoreError, stashRef } : {}),
+          }
+        : undefined;
+    const errorBody = buildMergeErrorBody(
+      {
+        code: mergeError.code,
+        message: `${mergeError.message}${restoreNote}`,
+        details,
+        stage: mergeError.stage ?? state.stage,
+        recoverable: mergeError.recoverable,
+      },
+      state.jobId,
+    );
+    await persist(
+      { stage: 'failed', error: errorBody, result: null },
+      { stage: 'failed', detail: errorBody.code },
+    );
     return await finishWithLog(mergeError.stderr ?? stashRestoreError ?? null);
   }
 }

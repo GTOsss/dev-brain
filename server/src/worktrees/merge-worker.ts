@@ -10,11 +10,13 @@
 import { promises as fs } from 'fs';
 import * as path from 'path';
 import {
+  executeConflictCompletion,
   executeMergeJob,
   isTerminalStage,
   readJsonFile,
   writeJsonAtomic,
 } from './worktree-merge.engine';
+import { conflictStoreFromJobPath } from './worktree-conflict';
 import type { MergeProjectLock, WorktreeMergeJob } from './worktree.types';
 
 async function updateLockPid(job: WorktreeMergeJob, pid: number): Promise<void> {
@@ -58,17 +60,18 @@ async function main(): Promise<void> {
     await new Promise((resolve) => setTimeout(resolve, Math.min(delayMs, 10000)));
   }
 
-  const state = await executeMergeJob(
-    initial,
-    async (next) => {
-      await writeJsonAtomic(jobPath, next);
-      if (crashAt && !crashed && next.stage === crashAt) {
-        crashed = true;
-        process.exit(137);
-      }
-    },
-    { log: true },
-  );
+  const conflictStore = conflictStoreFromJobPath(jobPath);
+  const onUpdate = async (next: WorktreeMergeJob): Promise<void> => {
+    await writeJsonAtomic(jobPath, next);
+    if (crashAt && !crashed && next.stage === crashAt) {
+      crashed = true;
+      process.exit(137);
+    }
+  };
+  const state =
+    initial.mode === 'complete'
+      ? await executeConflictCompletion(initial, onUpdate, { log: true, conflictStore })
+      : await executeMergeJob(initial, onUpdate, { log: true, conflictStore });
 
   if (isTerminalStage(state.stage)) {
     await releaseLock(state);

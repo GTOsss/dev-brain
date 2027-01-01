@@ -9,9 +9,12 @@ import {
   ParseUUIDPipe,
   Patch,
   Post,
+  Put,
   Query,
+  Res,
   UseGuards,
 } from '@nestjs/common';
+import type { Response } from 'express';
 import { AuthGuard } from '../auth/auth.guard';
 import { CurrentUser } from '../auth/current-user.decorator';
 import { JwtUser } from '../auth/jwt-user';
@@ -21,6 +24,7 @@ import { CreateSessionDto } from './dto/create-session.dto';
 import { UpdateSessionDto } from './dto/update-session.dto';
 import { EnableWorktreeDto } from './dto/enable-worktree.dto';
 import { CancelWorktreeDto } from './dto/cancel-worktree.dto';
+import { SaveConflictFileDto } from './dto/save-conflict-file.dto';
 import { ActionCommentsService } from '../action-comments/action-comments.service';
 import { HarnessPresetsService } from '../harness/harness-presets.service';
 import type { OpencodeActionComment } from '../opencode/opencode.types';
@@ -142,6 +146,55 @@ export class SessionsController {
     @Param('id', ParseUUIDPipe) id: string,
   ) {
     return this.sessions.mergeStatus(user.id, id);
+  }
+
+  @Get(':id/worktree/conflict')
+  async getWorktreeConflict(
+    @CurrentUser() user: JwtUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Res() response: Response,
+  ) {
+    const conflict = await this.sessions.getWorktreeConflict(user.id, id);
+    response.status(200).json(conflict ?? null);
+  }
+
+  @Get(':id/worktree/conflict/file')
+  async getWorktreeConflictFile(
+    @CurrentUser() user: JwtUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Query('path') filePath?: string,
+  ) {
+    return this.sessions.getWorktreeConflictFile(user.id, id, filePath ?? '');
+  }
+
+  @Put(':id/worktree/conflict/file')
+  async saveWorktreeConflictFile(
+    @CurrentUser() user: JwtUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: SaveConflictFileDto,
+  ) {
+    const saved = await this.sessions.saveWorktreeConflictFile(user.id, id, dto);
+    return saved;
+  }
+
+  @Post(':id/worktree/conflict/complete')
+  @HttpCode(200)
+  async completeWorktreeConflict(
+    @CurrentUser() user: JwtUser,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    const result = await this.sessions.completeWorktreeConflict(user.id, id);
+    this.gateway.notifySessionWorktree(user.id, id, result.session.worktree);
+    return result;
+  }
+
+  @Delete(':id/worktree/conflict')
+  @HttpCode(200)
+  async cancelWorktreeConflict(
+    @CurrentUser() user: JwtUser,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    return this.sessions.cancelWorktreeConflict(user.id, id);
   }
 
   @Post(':id/messages/:messageId/actions/:actionId/comment')

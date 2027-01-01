@@ -352,6 +352,111 @@ export interface SessionWorktreeMergeResult {
   committedChanges: boolean;
   /** Ветка уже была вмержена до вызова. */
   alreadyMerged: boolean;
+  jobId?: string | null;
+}
+
+export type WorktreeConflictType =
+  | 'content'
+  | 'add/add'
+  | 'modify/delete'
+  | 'delete/modify'
+  | 'binary';
+
+export type WorktreeConflictFileStatus = 'unresolved' | 'resolved';
+
+export type WorktreeConflictSide = 'ours' | 'theirs';
+
+export interface WorktreeConflictBlock {
+  id: string;
+  index: number;
+  start: number;
+  end: number;
+  startLine: number;
+  endLine: number;
+  ours: string;
+  theirs: string;
+  base?: string;
+  left?: string;
+  right?: string;
+  our?: string;
+  their?: string;
+}
+
+export interface WorktreeConflictFileSummary {
+  path: string;
+  conflictType: WorktreeConflictType;
+  autoMerged: boolean;
+  status: WorktreeConflictFileStatus;
+  binary: boolean;
+  oursDeleted: boolean;
+  theirsDeleted: boolean;
+  baseDeleted?: boolean;
+  conflictCount: number;
+  totalConflicts?: number;
+  remainingConflicts?: number;
+  truncated: boolean;
+  hasDraft?: boolean;
+  draftSavedAt?: string | null;
+  resolvedChoice?: WorktreeConflictSide | 'delete' | null;
+}
+
+export interface WorktreeConflictFileDetails extends WorktreeConflictFileSummary {
+  base: string | null;
+  ours: string | null;
+  theirs: string | null;
+  result: string | null;
+  baseExists: boolean;
+  oursExists: boolean;
+  theirsExists: boolean;
+  resultExists: boolean;
+  blocks: WorktreeConflictBlock[];
+  nonConflicting?: {
+    ours: string | null;
+    theirs: string | null;
+  };
+  maxBytes?: number;
+}
+
+export interface WorktreeConflictSummary {
+  conflictId: string;
+  sessionId: string;
+  projectId: string | null;
+  branch: string;
+  baseBranch: string;
+  expectedHead: string;
+  branchHead: string;
+  createdAt: string;
+  updatedAt: string;
+  files: WorktreeConflictFileSummary[];
+  conflictCount: number;
+  totalConflicts: number;
+  totalFiles: number;
+  resolvedFiles: number;
+  unresolvedFiles: number;
+}
+
+export interface WorktreeMergeStatus {
+  jobId: string | null;
+  sessionId: string;
+  status: 'idle' | 'pending' | 'done' | 'failed';
+  active: boolean;
+  stage: string | null;
+  branch: string | null;
+  result: SessionWorktreeMergeResult | null;
+  error: {
+    code: string;
+    message: string;
+    details?: any;
+    stage?: string;
+    recoverable: boolean;
+    jobId?: string | null;
+  } | null;
+  recoverable: boolean;
+  createdAt: string | null;
+  updatedAt: string | null;
+  hasConflict?: boolean;
+  conflictId?: string | null;
+  conflict?: WorktreeConflictSummary | null;
 }
 
 export interface Session {

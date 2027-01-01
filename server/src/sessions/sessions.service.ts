@@ -29,8 +29,17 @@ import {
   buildMergeErrorBody,
   mergeErrorException,
 } from '../worktrees/worktree-merge.exception';
+import {
+  saveConflictFile as saveConflictFileState,
+  toConflictSummary,
+  toFileDetails,
+} from '../worktrees/worktree-conflict';
 import type {
   SessionWorktree,
+  WorktreeConflictFileDetails,
+  WorktreeConflictFileSaveInput,
+  WorktreeConflictState,
+  WorktreeConflictSummary,
   WorktreeMergeErrorBody,
   WorktreeMergeJob,
   WorktreeMergeResult,
@@ -54,6 +63,8 @@ export class SessionsService implements OnModuleInit {
    * ветка ещё создаётся или отменяется. Операции одной сессии сериализуются.
    */
   private readonly pendingWorktreeCreations = new Map<string, Promise<unknown>>();
+  /** Очередь сохранений черновиков конфликта (read-modify-write одного файла состояния). */
+  private readonly conflictSaveQueues = new Map<string, Promise<unknown>>();
 
   constructor(
     @InjectRepository(Session) private readonly sessions: Repository<Session>,
@@ -416,6 +427,30 @@ export class SessionsService implements OnModuleInit {
       };
     }
 
+    const activeConflict = await this.mergeJobs
+      .findConflictByProject(project.path)
+      .catch(() => null);
+    if (activeConflict) {
+      if (activeConflict.sessionId === sessionId) {
+        throw this.conflictError(activeConflict);
+      }
+      throw mergeErrorException(
+        {
+          code: 'MERGE_IN_PROGRESS',
+          message: `В проекте уже разрешается конфликт вмерживания ветки ${activeConflict.branch} (сессия ${activeConflict.sessionId}). Дождитесь завершения или отмените разрешение`,
+          details: {
+            conflictId: activeConflict.conflictId,
+            jobId: null,
+            sessionId: activeConflict.sessionId,
+            branch: activeConflict.branch,
+          },
+          stage: 'squashed',
+          recoverable: true,
+        },
+        activeConflict.conflictId,
+      );
+    }
+
     let job = await this.mergeJobs.getActiveJob(project.path);
     if (job) {
       if (job.sessionId !== sessionId) {
@@ -426,6 +461,7 @@ export class SessionsService implements OnModuleInit {
       try {
         job = await this.mergeJobs.startJob({
           sessionId,
+          projectId: project.id,
           projectPath: project.path,
           worktree,
           commitMessage,
@@ -477,6 +513,318 @@ export class SessionsService implements OnModuleInit {
       }
     }
 
+    const finished = await this.mergeJobs.waitForJob(project.path, job.jobId);
+    return this.finalizeMergeJob(project.path, sessionId, finished);
+  }
+
+  private conflictError(state: WorktreeConflictState): WorktreeMergeException {
+    const conflictFiles = state.files.filter((file) => !file.autoMerged);
+    const unresolved = conflictFiles.filter((file) => file.status !== 'resolved');
+    const paths = conflictFiles.map((file) => file.path);
+    return mergeErrorException(
+      {
+        code: 'CONFLICT',
+        message: `Не удалось вмержить ветку ${state.branch}: конфликт изменений с основной веткой${
+          paths.length ? ` (${paths.slice(0, 5).join(', ')})` : ''
+        }`,
+        details: {
+          conflicts: paths,
+          unresolved: unresolved.map((file) => file.path),
+          conflictId: state.conflictId,
+        },
+        stage: 'squashed',
+        recoverable: true,
+      },
+      state.conflictId,
+    );
+  }
+
+  private async withConflictQueue<T>(conflictId: string, task: () => Promise<T>): Promise<T> {
+    const previous = this.conflictSaveQueues.get(conflictId);
+    const run = (previous ? previous.catch(() => undefined) : Promise.resolve()).then(task);
+    const tracked = run.catch(() => undefined);
+    this.conflictSaveQueues.set(conflictId, tracked);
+    void tracked.finally(() => {
+      if (this.conflictSaveQueues.get(conflictId) === tracked) {
+        this.conflictSaveQueues.delete(conflictId);
+      }
+    });
+    return run;
+  }
+
+  private async requireConflictContext(
+    ownerId: string,
+    sessionId: string,
+  ): Promise<{ session: Session; project: Project; state: WorktreeConflictState }> {
+    const { session, project } = await this.findOwnedWithProject(ownerId, sessionId).catch(
+      (error) => {
+        if (error instanceof NotFoundException) {
+          throw mergeErrorException({
+            code: 'NOT_FOUND',
+            message: 'Сессия или проект не найдены',
+            stage: 'prepared',
+            recoverable: false,
+          });
+        }
+        throw error;
+      },
+    );
+    const state = await this.mergeJobs
+      .findConflictBySession(project.path, sessionId)
+      .catch(() => null);
+    if (!state) {
+      throw mergeErrorException({
+        code: 'NOT_FOUND',
+        message: 'Активное разрешение конфликта не найдено',
+        stage: 'prepared',
+        recoverable: false,
+      });
+    }
+    return { session, project, state };
+  }
+
+  /** Активное разрешение конфликта этой сессии (для экрана разрешения). */
+  async getWorktreeConflict(
+    ownerId: string,
+    sessionId: string,
+  ): Promise<WorktreeConflictSummary | null> {
+    const { project } = await this.findOwnedWithProject(ownerId, sessionId).catch((error) => {
+      if (error instanceof NotFoundException) {
+        throw mergeErrorException({
+          code: 'NOT_FOUND',
+          message: 'Сессия или проект не найдены',
+          stage: 'prepared',
+          recoverable: false,
+        });
+      }
+      throw error;
+    });
+    const state = await this.mergeJobs
+      .findConflictBySession(project.path, sessionId)
+      .catch(() => null);
+    return state ? toConflictSummary(state) : null;
+  }
+
+  async getWorktreeConflictFile(
+    ownerId: string,
+    sessionId: string,
+    filePath: string,
+  ): Promise<WorktreeConflictFileDetails> {
+    const normalized = String(filePath ?? '').trim();
+    const { state } = await this.requireConflictContext(ownerId, sessionId);
+    const file = state.files.find((item) => item.path === normalized);
+    if (!file) {
+      throw mergeErrorException({
+        code: 'NOT_FOUND',
+        message: `Файл не найден в разрешении конфликта: ${normalized || '(пусто)'}`,
+        stage: 'prepared',
+        recoverable: false,
+      });
+    }
+    return toFileDetails(file);
+  }
+
+  async saveWorktreeConflictFile(
+    ownerId: string,
+    sessionId: string,
+    input: WorktreeConflictFileSaveInput,
+  ): Promise<WorktreeConflictFileDetails & { conflict: WorktreeConflictSummary }> {
+    const { state } = await this.requireConflictContext(ownerId, sessionId);
+    const normalizedPath = String(input?.path ?? '').trim();
+    if (!normalizedPath) {
+      throw mergeErrorException({
+        code: 'NOT_FOUND',
+        message: 'Не указан путь файла конфликта',
+        stage: 'prepared',
+        recoverable: false,
+      });
+    }
+    const rawChoice = input.choice ?? input.side ?? input.take;
+    const choice =
+      rawChoice === 'ours' || rawChoice === 'theirs' || rawChoice === 'delete'
+        ? rawChoice
+        : undefined;
+    const content = typeof input.content === 'string' ? input.content : undefined;
+    const deleted = typeof input.deleted === 'boolean' ? input.deleted : undefined;
+    const resolved = typeof input.resolved === 'boolean' ? input.resolved : undefined;
+    const result = await this.withConflictQueue(state.conflictId, async () => {
+      const fresh = await this.mergeJobs.readConflict(
+        path.resolve(state.projectPath),
+        state.conflictId,
+      );
+      if (!fresh) {
+        throw mergeErrorException({
+          code: 'NOT_FOUND',
+          message: 'Активное разрешение конфликта не найдено',
+          stage: 'prepared',
+          recoverable: false,
+        });
+      }
+      try {
+        const store = this.mergeJobs.conflictStore();
+        return await saveConflictFileState(store, fresh, {
+          path: normalizedPath,
+          content,
+          deleted,
+          resolved,
+          choice,
+        });
+      } catch (error) {
+        throw mergeErrorException({
+          code: 'NOT_FOUND',
+          message: error instanceof Error ? error.message : String(error),
+          stage: 'prepared',
+          recoverable: false,
+        });
+      }
+    });
+    return {
+      ...toFileDetails(result.file),
+      conflict: toConflictSummary(result.state),
+    };
+  }
+
+  /** Отменяет разрешение конфликта: удаляет состояние и черновики, ветки не трогает. */
+  async cancelWorktreeConflict(
+    ownerId: string,
+    sessionId: string,
+  ): Promise<{ canceled: boolean; conflictId: string | null }> {
+    const { project } = await this.findOwnedWithProject(ownerId, sessionId).catch((error) => {
+      if (error instanceof NotFoundException) {
+        throw mergeErrorException({
+          code: 'NOT_FOUND',
+          message: 'Сессия или проект не найдены',
+          stage: 'prepared',
+          recoverable: false,
+        });
+      }
+      throw error;
+    });
+    const state = await this.mergeJobs
+      .findConflictBySession(project.path, sessionId)
+      .catch(() => null);
+    if (state) {
+      await this.mergeJobs.removeConflict(project.path, state.conflictId);
+      return { canceled: true, conflictId: state.conflictId };
+    }
+    return { canceled: false, conflictId: null };
+  }
+
+  /** Завершает разрешение конфликта и вмерживает ветку squash-коммитом. */
+  async completeWorktreeConflict(
+    ownerId: string,
+    sessionId: string,
+  ): Promise<{ session: Session; merge: WorktreeMergeResult }> {
+    const { project } = await this.findOwnedWithProject(ownerId, sessionId).catch((error) => {
+      if (error instanceof NotFoundException) {
+        throw mergeErrorException({
+          code: 'NOT_FOUND',
+          message: 'Сессия или проект не найдены',
+          stage: 'prepared',
+          recoverable: false,
+        });
+      }
+      throw error;
+    });
+    const recovered = await this.mergeJobs
+      .recoverProjectJobs(project.path, { waitAlive: false })
+      .catch(() => []);
+    await this.applyRecoveredMergeJobs(project.path, recovered).catch(() => undefined);
+
+    const freshSession = await this.sessions.findOne({ where: { id: sessionId, ownerId } });
+    if (!freshSession) throw new NotFoundException('Сессия не найдена');
+    if (freshSession.worktree?.mergedAt) {
+      const staleConflict = await this.mergeJobs
+        .findConflictBySession(project.path, sessionId)
+        .catch(() => null);
+      if (staleConflict) {
+        await this.mergeJobs
+          .removeConflict(project.path, staleConflict.conflictId)
+          .catch(() => undefined);
+      }
+      return {
+        session: freshSession,
+        merge: this.alreadyMergedResult(freshSession.worktree.branch),
+      };
+    }
+
+    const state = await this.mergeJobs
+      .findConflictBySession(project.path, sessionId)
+      .catch(() => null);
+    if (!state) {
+      throw mergeErrorException({
+        code: 'NOT_FOUND',
+        message: 'Активное разрешение конфликта не найдено',
+        stage: 'prepared',
+        recoverable: false,
+      });
+    }
+    const conflictFiles = state.files.filter((file) => !file.autoMerged);
+    const unresolved = conflictFiles.filter((file) => file.status !== 'resolved');
+    if (unresolved.length > 0) {
+      throw mergeErrorException({
+        code: 'CONFLICT_NOT_RESOLVED',
+        message: `Не все конфликтные файлы разрешены: ${unresolved
+          .map((file) => file.path)
+          .slice(0, 5)
+          .join(', ')}`,
+        details: { files: unresolved.map((file) => file.path), conflictId: state.conflictId },
+        stage: 'prepared',
+        recoverable: true,
+      });
+    }
+
+    const worktree: SessionWorktree = freshSession.worktree ?? {
+      branch: state.branch,
+      path: state.worktreePath ?? null,
+      baseBranch: state.baseBranch,
+      baseCommit: null,
+      taskId: null,
+      createdAt: state.createdAt,
+      mergedAt: null,
+      missingAt: null,
+    };
+
+    let job: WorktreeMergeJob;
+    try {
+      job = await this.mergeJobs.startJob({
+        sessionId,
+        projectId: project.id,
+        projectPath: project.path,
+        worktree,
+        commitMessage: state.commitMessage,
+        mode: 'complete',
+        conflictId: state.conflictId,
+        expectedHead: state.expectedHead,
+      });
+    } catch (error) {
+      if (error instanceof MergeJobError && error.code === 'MERGE_IN_PROGRESS') {
+        const details = (error.details ?? {}) as {
+          jobId?: string;
+          sessionId?: string;
+          branch?: string;
+        };
+        throw this.mergeInProgressError(
+          details.jobId ?? error.jobId ?? null,
+          details.sessionId ?? null,
+          details.branch ?? state.branch,
+          error.stage,
+        );
+      }
+      if (error instanceof MergeJobError) {
+        throw mergeErrorException(
+          {
+            code: error.code,
+            message: error.message,
+            details: error.details,
+            stage: error.stage,
+            recoverable: error.recoverable,
+          },
+          error.jobId,
+        );
+      }
+      throw error;
+    }
     const finished = await this.mergeJobs.waitForJob(project.path, job.jobId);
     return this.finalizeMergeJob(project.path, sessionId, finished);
   }
@@ -575,6 +923,15 @@ export class SessionsService implements OnModuleInit {
         session.worktree = next;
         changed.push(session);
         await this.worktrees.cleanup(projectPath, original).catch(() => undefined);
+        if (job.conflictId) {
+          await this.mergeJobs
+            .removeConflict(projectPath, job.conflictId)
+            .catch(() => undefined);
+        } else {
+          await this.mergeJobs
+            .removeConflictsForSession(projectPath, job.sessionId)
+            .catch(() => undefined);
+        }
       } catch {
         // Не ломаем список сессий/старт приложения из-за сбоя БД.
       }
@@ -601,6 +958,11 @@ export class SessionsService implements OnModuleInit {
       await this.sessions.update({ id: sessionId }, { worktree: next });
       session.worktree = next;
       await this.worktrees.cleanup(projectPath, original).catch(() => undefined);
+      if (job.conflictId) {
+        await this.mergeJobs.removeConflict(projectPath, job.conflictId).catch(() => undefined);
+      } else {
+        await this.mergeJobs.removeConflictsForSession(projectPath, sessionId).catch(() => undefined);
+      }
     }
 
     const errorBody = job.error;
@@ -642,6 +1004,7 @@ export class SessionsService implements OnModuleInit {
       .findOne({ where: { id: session.projectId, ownerId } })
       .catch(() => null);
     let job: WorktreeMergeJob | null = null;
+    let conflictState: WorktreeConflictState | null = null;
     if (project) {
       const recovered = await this.mergeJobs
         .recoverProjectJobs(project.path, { waitAlive: false })
@@ -650,7 +1013,16 @@ export class SessionsService implements OnModuleInit {
       job = await this.mergeJobs
         .getLatestJobForSession(project.path, sessionId)
         .catch(() => null);
+      conflictState = await this.mergeJobs
+        .findConflictBySession(project.path, sessionId)
+        .catch(() => null);
     }
+    const conflict = conflictState ? toConflictSummary(conflictState) : null;
+    const conflictFields = {
+      hasConflict: Boolean(conflict),
+      conflictId: conflict?.conflictId ?? null,
+      conflict,
+    };
     if (!job) {
       return {
         jobId: null,
@@ -664,6 +1036,7 @@ export class SessionsService implements OnModuleInit {
         recoverable: false,
         createdAt: null,
         updatedAt: null,
+        ...conflictFields,
       };
     }
     const active = !isTerminalStage(job.stage);
@@ -679,6 +1052,7 @@ export class SessionsService implements OnModuleInit {
       recoverable: job.error?.recoverable ?? false,
       createdAt: job.createdAt,
       updatedAt: job.updatedAt,
+      ...conflictFields,
     };
   }
 
@@ -868,6 +1242,11 @@ export class SessionsService implements OnModuleInit {
         if (next.mergedAt) {
           await this.worktrees.cleanup(projectPath, worktree).catch(() => undefined);
         }
+        if (next.mergedAt || next.missingAt) {
+          await this.mergeJobs
+            .removeConflictsForSession(projectPath, session.id)
+            .catch(() => undefined);
+        }
       } catch {
         // Сверка не должна ломать список сессий — оставляем запись как была.
       }
@@ -1013,6 +1392,14 @@ export class SessionsService implements OnModuleInit {
   async remove(ownerId: string, id: string) {
     const session = await this.findOwned(ownerId, id);
     await this.sessions.remove(session);
+    const project = await this.projects
+      .findOne({ where: { id: session.projectId } })
+      .catch(() => null);
+    if (project?.path) {
+      await this.mergeJobs
+        .removeConflictsForSession(project.path, id)
+        .catch(() => undefined);
+    }
     return { ok: true };
   }
 

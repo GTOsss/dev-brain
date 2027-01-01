@@ -48,6 +48,7 @@ function extractErrorMessage(raw: string, fallback: string): string {
       message?: unknown;
       code?: unknown;
       jobId?: unknown;
+      details?: { conflictId?: unknown } | null;
     };
     let message = '';
     if (Array.isArray(parsed.message)) {
@@ -59,6 +60,8 @@ function extractErrorMessage(raw: string, fallback: string): string {
       const extra: string[] = [];
       if (typeof parsed.code === 'string' && parsed.code) extra.push(parsed.code);
       if (typeof parsed.jobId === 'string' && parsed.jobId) extra.push(`job ${parsed.jobId}`);
+      const conflictId = parsed.details?.conflictId;
+      if (typeof conflictId === 'string' && conflictId) extra.push(`conflict ${conflictId}`);
       return extra.length ? `${message} [${extra.join(', ')}]` : message;
     }
   } catch {

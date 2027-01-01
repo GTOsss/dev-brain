@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import { io, Socket } from 'socket.io-client';
-import { api } from '@/shared/api/client';
+import { api, ApiError } from '@/shared/api/client';
 import { getApiOrigin, isDesktopRuntime } from '@/shared/api/config';
 import { isRuntimeApplyInProgress, useRuntimeStore } from '@/modules/runtime/store';
 import { readSessionDraft, removeSessionDraft } from './drafts';
@@ -20,6 +20,9 @@ import type {
   SessionPermission,
   SessionWorktree,
   SessionWorktreeMergeResult,
+  WorktreeConflictFileDetails,
+  WorktreeConflictSide,
+  WorktreeConflictSummary,
 } from '@/shared/types';
 
 let socket: Socket | null = null;
@@ -248,6 +251,15 @@ interface SessionsState {
   /** Ошибка последней операции с worktree по сессии (показывается в композере). */
   worktreeErrors: Record<string, string | null>;
   mergingWorktree: boolean;
+  /** Активное разрешение конфликта выбранной сессии. */
+  worktreeConflict: WorktreeConflictSummary | null;
+  conflictFile: WorktreeConflictFileDetails | null;
+  conflictLoading: boolean;
+  conflictFileLoading: boolean;
+  conflictSaving: boolean;
+  conflictCompleting: boolean;
+  conflictCanceling: boolean;
+  conflictError: { message: string; code: string | null } | null;
   actionCommentStreaming: Record<string, string>;
   connected: boolean;
   connect: (token: string) => void;
@@ -282,6 +294,29 @@ interface SessionsState {
     options?: { disableAuto?: boolean },
   ) => Promise<void>;
   mergeWorktree: (sessionId: string) => Promise<void>;
+  loadWorktreeConflict: (sessionId: string) => Promise<WorktreeConflictSummary | null>;
+  loadWorktreeConflictFile: (
+    sessionId: string,
+    path: string,
+  ) => Promise<WorktreeConflictFileDetails | null>;
+  saveWorktreeConflictFile: (
+    sessionId: string,
+    input: {
+      path: string;
+      content?: string;
+      deleted?: boolean;
+      resolved?: boolean;
+      choice?: WorktreeConflictSide | 'delete';
+    },
+  ) => Promise<WorktreeConflictFileDetails | null>;
+  completeWorktreeConflict: (sessionId: string) => Promise<void>;
+  cancelWorktreeConflict: (sessionId: string) => Promise<void>;
+  restartWorktreeConflictMerge: (sessionId: string) => Promise<void>;
+  acceptAllConflictFiles: (
+    sessionId: string,
+    side: WorktreeConflictSide,
+  ) => Promise<void>;
+  clearWorktreeConflict: () => void;
   setHarness: (enabled: boolean) => Promise<void>;
   setHarnessPreset: (presetId: string) => Promise<void>;
   setSafeMode: (enabled: boolean) => Promise<void>;
@@ -313,6 +348,14 @@ export const useSessionsStore = create<SessionsState>((set, get) => ({
   worktreeBusy: {},
   worktreeErrors: {},
   mergingWorktree: false,
+  worktreeConflict: null,
+  conflictFile: null,
+  conflictLoading: false,
+  conflictFileLoading: false,
+  conflictSaving: false,
+  conflictCompleting: false,
+  conflictCanceling: false,
+  conflictError: null,
   actionCommentStreaming: {},
   connected: false,
 
@@ -747,6 +790,10 @@ export const useSessionsStore = create<SessionsState>((set, get) => ({
                 }
               : session,
           ),
+          ...(payload.sessionId === state.worktreeConflict?.sessionId &&
+          (payload.worktree?.mergedAt || payload.worktree?.missingAt)
+            ? { worktreeConflict: null, conflictFile: null }
+            : {}),
         }));
       },
     );
@@ -809,6 +856,14 @@ export const useSessionsStore = create<SessionsState>((set, get) => ({
       pending: false,
       worktreeBusy: {},
       worktreeErrors: {},
+      worktreeConflict: null,
+      conflictFile: null,
+      conflictError: null,
+      conflictLoading: false,
+      conflictFileLoading: false,
+      conflictSaving: false,
+      conflictCompleting: false,
+      conflictCanceling: false,
       ...EMPTY_LIVE,
       actionCommentStreaming: {},
     });
@@ -872,6 +927,9 @@ export const useSessionsStore = create<SessionsState>((set, get) => ({
         messages: [],
         messagesLoading: false,
         pending: false,
+        worktreeConflict: null,
+        conflictFile: null,
+        conflictError: null,
         ...EMPTY_LIVE,
         actionCommentStreaming: {},
       }));
@@ -903,6 +961,9 @@ export const useSessionsStore = create<SessionsState>((set, get) => ({
               messages: [],
               messagesLoading: false,
               pending: false,
+              worktreeConflict: null,
+              conflictFile: null,
+              conflictError: null,
               ...EMPTY_LIVE,
               actionCommentStreaming: {},
             }
@@ -926,11 +987,20 @@ export const useSessionsStore = create<SessionsState>((set, get) => ({
       messagesLoading: true,
       error: null,
       pending: false,
+      worktreeConflict: null,
+      conflictFile: null,
+      conflictError: null,
+      conflictLoading: false,
+      conflictFileLoading: false,
+      conflictSaving: false,
+      conflictCompleting: false,
+      conflictCanceling: false,
       ...EMPTY_LIVE,
       actionCommentStreaming: {},
     });
     if (options?.markRead !== false) void get().markSessionRead(id);
     if (socket?.connected) socket.emit('session:join', { sessionId: id });
+    void get().loadWorktreeConflict(id).catch(() => undefined);
     try {
       const messages = await api<Message[]>(`/sessions/${id}/messages`);
       if (get().activeSessionId !== id) return;
@@ -1252,7 +1322,7 @@ export const useSessionsStore = create<SessionsState>((set, get) => ({
 
   mergeWorktree: async (sessionId) => {
     if (get().mergingWorktree) return;
-    set({ mergingWorktree: true, error: null });
+    set({ mergingWorktree: true, error: null, conflictError: null });
     try {
       const response = await api<{ session: Session; merge: SessionWorktreeMergeResult }>(
         `/sessions/${sessionId}/worktree/merge`,
@@ -1261,17 +1331,271 @@ export const useSessionsStore = create<SessionsState>((set, get) => ({
       set((state) => ({
         mergingWorktree: false,
         error: null,
+        worktreeConflict: null,
+        conflictFile: null,
+        conflictError: null,
         sessions: state.sessions.map((session) =>
           session.id === sessionId ? { ...session, ...response.session } : session,
         ),
       }));
     } catch (error) {
+      const apiError = error instanceof ApiError ? error : null;
+      if (apiError?.code === 'CONFLICT') {
+        set({ mergingWorktree: false, error: null, worktreeErrors: {} });
+        await get()
+          .loadWorktreeConflict(sessionId)
+          .catch(() => undefined);
+        throw error;
+      }
       set({
         mergingWorktree: false,
         error: error instanceof Error ? error.message : 'Не удалось влить ветку worktree (squash)',
       });
       throw error;
     }
+  },
+
+  loadWorktreeConflict: async (sessionId) => {
+    set({ conflictLoading: true });
+    try {
+      const conflict = await api<WorktreeConflictSummary | null>(
+        `/sessions/${sessionId}/worktree/conflict`,
+      );
+      if (get().activeSessionId && get().activeSessionId !== sessionId) {
+        return conflict;
+      }
+      const nextConflict =
+        conflict && conflict.sessionId === sessionId ? conflict : null;
+      const previousConflictId = get().worktreeConflict?.conflictId ?? null;
+      set((state) => ({
+        conflictLoading: false,
+        worktreeConflict: nextConflict,
+        conflictFile:
+          nextConflict && nextConflict.conflictId === previousConflictId
+            ? state.conflictFile
+            : null,
+        ...(nextConflict ? {} : { conflictSaving: false }),
+      }));
+      return conflict;
+    } catch (error) {
+      set({ conflictLoading: false });
+      throw error;
+    }
+  },
+
+  loadWorktreeConflictFile: async (sessionId, path) => {
+    set({ conflictFileLoading: true, conflictError: null });
+    try {
+      const file = await api<WorktreeConflictFileDetails>(
+        `/sessions/${sessionId}/worktree/conflict/file?path=${encodeURIComponent(path)}`,
+      );
+      set({ conflictFileLoading: false, conflictFile: file });
+      return file;
+    } catch (error) {
+      set({
+        conflictFileLoading: false,
+        conflictError: {
+          message:
+            error instanceof Error ? error.message : 'Не удалось загрузить файл конфликта',
+          code: error instanceof ApiError ? error.code : null,
+        },
+      });
+      throw error;
+    }
+  },
+
+  saveWorktreeConflictFile: async (sessionId, input) => {
+    set({ conflictSaving: true });
+    try {
+      const saved = await api<WorktreeConflictFileDetails & { conflict?: WorktreeConflictSummary }>(
+        `/sessions/${sessionId}/worktree/conflict/file`,
+        {
+          method: 'PUT',
+          body: JSON.stringify(input),
+        },
+      );
+      set((state) => {
+        const { conflict, ...file } = saved;
+        return {
+          conflictSaving: false,
+          conflictFile:
+            state.conflictFile?.path === input.path ? { ...state.conflictFile, ...file } : state.conflictFile,
+          ...(conflict ? { worktreeConflict: conflict } : {}),
+        };
+      });
+      if (!(saved as { conflict?: WorktreeConflictSummary }).conflict) {
+        await get().loadWorktreeConflict(sessionId).catch(() => undefined);
+      }
+      return saved;
+    } catch (error) {
+      set({
+        conflictSaving: false,
+        conflictError: {
+          message:
+            error instanceof Error ? error.message : 'Не удалось сохранить файл конфликта',
+          code: error instanceof ApiError ? error.code : null,
+        },
+      });
+      throw error;
+    }
+  },
+
+  completeWorktreeConflict: async (sessionId) => {
+    if (get().conflictCompleting) return;
+    set({ conflictCompleting: true, conflictError: null });
+    try {
+      const response = await api<{ session: Session; merge: SessionWorktreeMergeResult }>(
+        `/sessions/${sessionId}/worktree/conflict/complete`,
+        { method: 'POST' },
+      );
+      set((state) => ({
+        conflictCompleting: false,
+        conflictError: null,
+        worktreeConflict: null,
+        conflictFile: null,
+        sessions: state.sessions.map((session) =>
+          session.id === sessionId ? { ...session, ...response.session } : session,
+        ),
+      }));
+    } catch (error) {
+      set({
+        conflictCompleting: false,
+        conflictError: {
+          message:
+            error instanceof Error ? error.message : 'Не удалось завершить слияние',
+          code: error instanceof ApiError ? error.code : null,
+        },
+        ...(error instanceof ApiError && error.code === 'CONFLICT_STALE'
+          ? {}
+          : {}),
+      });
+      await get().loadWorktreeConflict(sessionId).catch(() => undefined);
+      throw error;
+    }
+  },
+
+  cancelWorktreeConflict: async (sessionId) => {
+    if (get().conflictCanceling) return;
+    set({ conflictCanceling: true, conflictError: null });
+    try {
+      await api(`/sessions/${sessionId}/worktree/conflict`, { method: 'DELETE' });
+      set({
+        conflictCanceling: false,
+        worktreeConflict: null,
+        conflictFile: null,
+        conflictError: null,
+      });
+    } catch (error) {
+      set({
+        conflictCanceling: false,
+        conflictError: {
+          message: error instanceof Error ? error.message : 'Не удалось отменить разрешение',
+          code: error instanceof ApiError ? error.code : null,
+        },
+      });
+      throw error;
+    }
+  },
+
+  restartWorktreeConflictMerge: async (sessionId) => {
+    await api(`/sessions/${sessionId}/worktree/conflict`, { method: 'DELETE' }).catch(
+      () => undefined,
+    );
+    set({ worktreeConflict: null, conflictFile: null, conflictError: null });
+    await get().mergeWorktree(sessionId).catch(() => undefined);
+  },
+
+  acceptAllConflictFiles: async (sessionId, side) => {
+    const conflict = get().worktreeConflict;
+    if (!conflict) return;
+    set({ conflictSaving: true, conflictError: null });
+    try {
+      const files = conflict.files.filter((file) => !file.autoMerged);
+      for (const file of files) {
+        const details = await api<WorktreeConflictFileDetails>(
+          `/sessions/${sessionId}/worktree/conflict/file?path=${encodeURIComponent(file.path)}`,
+        );
+        let body: {
+          path: string;
+          content?: string;
+          deleted?: boolean;
+          resolved: boolean;
+          choice?: WorktreeConflictSide | 'delete';
+        };
+        if (details.binary) {
+          body = { path: details.path, resolved: true, choice: side };
+        } else if (
+          details.conflictType === 'modify/delete' ||
+          details.conflictType === 'delete/modify'
+        ) {
+          const sideExists = side === 'ours' ? details.oursExists : details.theirsExists;
+          if (sideExists) {
+            body = {
+              path: details.path,
+              content: (side === 'ours' ? details.ours : details.theirs) ?? '',
+              resolved: true,
+            };
+          } else {
+            body = { path: details.path, deleted: true, resolved: true };
+          }
+        } else {
+          const sideExists = side === 'ours' ? details.oursExists : details.theirsExists;
+          if (sideExists) {
+            body = {
+              path: details.path,
+              content: (side === 'ours' ? details.ours : details.theirs) ?? '',
+              resolved: true,
+            };
+          } else {
+            body = { path: details.path, deleted: true, resolved: true };
+          }
+        }
+        await api(`/sessions/${sessionId}/worktree/conflict/file`, {
+          method: 'PUT',
+          body: JSON.stringify(body),
+        });
+      }
+      const updated = await api<WorktreeConflictSummary | null>(
+        `/sessions/${sessionId}/worktree/conflict`,
+      );
+      set((state) => ({
+        conflictSaving: false,
+        worktreeConflict: updated,
+        conflictFile:
+          updated && state.conflictFile
+            ? {
+                ...state.conflictFile,
+                ...(updated.files.find((item) => item.path === state.conflictFile?.path) ?? {}),
+              }
+            : state.conflictFile,
+      }));
+      if (get().conflictFile?.path) {
+        await get().loadWorktreeConflictFile(sessionId, get().conflictFile!.path).catch(() => undefined);
+      }
+    } catch (error) {
+      set({
+        conflictSaving: false,
+        conflictError: {
+          message:
+            error instanceof Error ? error.message : 'Не удалось применить сторону для всех конфликтов',
+          code: error instanceof ApiError ? error.code : null,
+        },
+      });
+      throw error;
+    }
+  },
+
+  clearWorktreeConflict: () => {
+    set({
+      worktreeConflict: null,
+      conflictFile: null,
+      conflictError: null,
+      conflictLoading: false,
+      conflictFileLoading: false,
+      conflictSaving: false,
+      conflictCompleting: false,
+      conflictCanceling: false,
+    });
   },
 
   setHarness: async (enabled) => {
@@ -1348,6 +1672,14 @@ export const useSessionsStore = create<SessionsState>((set, get) => ({
       worktreeBusy: {},
       worktreeErrors: {},
       mergingWorktree: false,
+      worktreeConflict: null,
+      conflictFile: null,
+      conflictLoading: false,
+      conflictFileLoading: false,
+      conflictSaving: false,
+      conflictCompleting: false,
+      conflictCanceling: false,
+      conflictError: null,
       ...EMPTY_LIVE,
       busySessionIds: {},
       actionCommentStreaming: {},

@@ -41,6 +41,7 @@ import { CommitMainView, GitHistoryMainView } from '@/modules/git';
 import { TasksMainView, useTasksStore } from '@/modules/tasks';
 import { SpecMainView } from '@/modules/spec';
 import { useWorkspaceStore } from '@/modules/workspace/store';
+import { WorktreeConflictResolver } from '@/modules/workspace/components/WorktreeConflictResolver';
 import type { OpencodeContextUsage } from '@/shared/types';
 import {
   getSessionToolbarShortcut,
@@ -133,6 +134,8 @@ export function WorkspacePage() {
     worktreeBusy,
     worktreeErrors,
     mergingWorktree,
+    worktreeConflict,
+    loadWorktreeConflict,
     connected,
     error: sessionError,
     sendMessage,
@@ -264,6 +267,10 @@ export function WorkspacePage() {
   const activeProject = projects.find((p) => p.id === activeProjectId) ?? null;
   const activeSession =
     sessions.find((s) => s.id === activeSessionId && s.projectId === activeProject?.id) ?? null;
+  const activeConflict =
+    worktreeConflict && activeSession && worktreeConflict.sessionId === activeSession.id
+      ? worktreeConflict
+      : null;
   const dockFixed = Boolean(activeSession?.safeMode);
   const chatVisible = Boolean(activeSession) && activePanel === 'ai';
   const activeSessionSafeMode = Boolean(activeSession?.safeMode);
@@ -359,6 +366,14 @@ export function WorkspacePage() {
     enableWorktree,
     cancelWorktree,
   ]);
+
+  // Подхватываем активное разрешение конфликта при открытии/переключении сессии
+  // и после перезагрузки страницы (GET .../worktree/conflict).
+  useEffect(() => {
+    const sessionId = activeSession?.id ?? null;
+    if (!sessionId) return;
+    void loadWorktreeConflict(sessionId).catch(() => undefined);
+  }, [activeSession?.id, loadWorktreeConflict]);
 
   // Видимость открытого чата: панель `ai` активна, сайдбар видим, окно/вкладка
   // активны. Видимый чат помечает сессию прочитанной и не становится
@@ -673,41 +688,59 @@ export function WorkspacePage() {
               const isMerged = Boolean(worktree.mergedAt);
               const isMissing = !isMerged && Boolean(worktree.missingAt);
               const isActive = !isMerged && !isMissing;
+              const hasConflict = Boolean(activeConflict);
               const titleLines = [
                 `Отдельная ветка ${worktree.branch}${
                   worktree.baseBranch ? ` → ${worktree.baseBranch}` : ''
-                } · ${isMerged ? 'вмержена' : isMissing ? 'ветка потеряна' : 'не вмержена'}`,
+                } · ${
+                  hasConflict
+                    ? 'есть неразрешённый конфликт'
+                    : isMerged
+                      ? 'вмержена'
+                      : isMissing
+                        ? 'ветка потеряна'
+                        : 'не вмержена'
+                }`,
                 worktreeOriginTitle,
-                isMerged
-                  ? 'Ветка вмержена в основную squash-коммитом.'
-                  : isMissing
-                    ? 'Ветка или её worktree не найдены: возможно, удалены вручную. Вмерживание недоступно.'
-                    : `${
-                        worktree.baseBranch
-                          ? `Клик — влить ветку в основную ветку «${worktree.baseBranch}» одним squash-коммитом и удалить worktree`
-                          : 'Клик — влить ветку в основную ветку одним squash-коммитом и удалить worktree'
-                      }. Незакоммиченные изменения worktree будут автоматически закоммичены.`,
+                hasConflict
+                  ? `Есть активное разрешение конфликта слияния (${activeConflict?.conflictCount ?? 0} конфликтов). Клик — открыть экран разрешения конфликтов.`
+                  : isMerged
+                    ? 'Ветка вмержена в основную squash-коммитом.'
+                    : isMissing
+                      ? 'Ветка или её worktree не найдены: возможно, удалены вручную. Вмерживание недоступно.'
+                      : `${
+                          worktree.baseBranch
+                            ? `Клик — влить ветку в основную ветку «${worktree.baseBranch}» одним squash-коммитом и удалить worktree`
+                            : 'Клик — влить ветку в основную ветку одним squash-коммитом и удалить worktree'
+                        }. Незакоммиченные изменения worktree будут автоматически закоммичены.`,
               ].filter(Boolean) as string[];
               const title = titleLines.join('\n');
               const className = `flex shrink-0 items-center justify-center rounded-md border p-1.5 transition ${
-                isMerged
-                  ? 'cursor-default border-slate-700 bg-[#1e1f22] text-slate-500'
-                  : isMissing
-                    ? 'cursor-default border-rose-500/50 bg-rose-600/15 text-rose-200'
-                    : 'border-violet-500/50 bg-violet-600/20 text-violet-200 hover:bg-violet-600/35 disabled:cursor-default disabled:opacity-50'
+                hasConflict
+                  ? 'border-amber-500/60 bg-amber-600/20 text-amber-200 hover:bg-amber-600/35 disabled:cursor-default disabled:opacity-50'
+                  : isMerged
+                    ? 'cursor-default border-slate-700 bg-[#1e1f22] text-slate-500'
+                    : isMissing
+                      ? 'cursor-default border-rose-500/50 bg-rose-600/15 text-rose-200'
+                      : 'border-violet-500/50 bg-violet-600/20 text-violet-200 hover:bg-violet-600/35 disabled:cursor-default disabled:opacity-50'
               }`;
               const commonProps = {
                 'data-session-worktree-origin':
                   activeSessionPresentation.worktreeOrigin ?? undefined,
-                'data-session-worktree-state': isMerged
-                  ? 'merged'
-                  : isMissing
-                    ? 'missing'
-                    : 'active',
+                'data-session-worktree-state': hasConflict
+                  ? 'conflict'
+                  : isMerged
+                    ? 'merged'
+                    : isMissing
+                      ? 'missing'
+                      : 'active',
+                'data-session-worktree-conflict': hasConflict ? 'true' : undefined,
                 title,
               };
               const icon = mergingWorktree ? (
                 <Loader2 size={13} className="animate-spin" />
+              ) : hasConflict ? (
+                <AlertTriangle size={13} />
               ) : (
                 <GitBranch size={13} />
               );
@@ -722,9 +755,17 @@ export function WorkspacePage() {
                 <button
                   {...commonProps}
                   type="button"
-                  aria-label={`Отдельная ветка ${worktree.branch}: вмержить (squash)`}
-                  disabled={pending || mergingWorktree}
+                  aria-label={
+                    hasConflict
+                      ? `Разрешить конфликт отдельной ветки ${worktree.branch}`
+                      : `Отдельная ветка ${worktree.branch}: вмержить (squash)`
+                  }
+                  disabled={!hasConflict && (pending || mergingWorktree)}
                   onClick={() => {
+                    if (hasConflict) {
+                      void loadWorktreeConflict(activeSession.id).catch(() => undefined);
+                      return;
+                    }
                     if (
                       !window.confirm(
                         `Влить ветку «${worktree.branch}» обратно${
@@ -931,9 +972,15 @@ export function WorkspacePage() {
 
       <div
         data-session-content-area="true"
+        data-session-conflict-active={activeConflict ? 'true' : undefined}
         className="relative flex min-h-0 flex-1 flex-col overflow-hidden"
       >
-        {messagesLoading ? (
+        {activeConflict ? (
+          <WorktreeConflictResolver
+            sessionId={activeSession.id}
+            conflict={activeConflict}
+          />
+        ) : messagesLoading ? (
           <div
             data-chat-scroll="true"
             tabIndex={-1}
@@ -971,7 +1018,7 @@ export function WorkspacePage() {
             }
           />
         )}
-        {composerTaskWarnings.length > 0 && (
+        {!activeConflict && composerTaskWarnings.length > 0 && (
           <div
             data-composer-task-warnings="true"
             className="pointer-events-none absolute bottom-3 right-4 z-20 flex w-full max-w-md flex-col items-end gap-1.5"
@@ -1002,6 +1049,7 @@ export function WorkspacePage() {
         )}
       </div>
 
+      {!activeConflict && (
       <div
         data-session-dock="true"
         data-session-dock-fixed={dockFixed ? 'true' : undefined}
@@ -1073,6 +1121,7 @@ export function WorkspacePage() {
           />
         )}
       </div>
+      )}
     </div>
   );
 }

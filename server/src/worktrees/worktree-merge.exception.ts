@@ -5,7 +5,7 @@ import type {
 } from './worktree.types';
 
 export function statusForMergeErrorCode(code: WorktreeMergeErrorCode): number {
-  if (code === 'MERGE_IN_PROGRESS') return 409;
+  if (code === 'MERGE_IN_PROGRESS' || code === 'CONFLICT_STALE') return 409;
   if (code === 'NOT_FOUND') return 404;
   return 400;
 }

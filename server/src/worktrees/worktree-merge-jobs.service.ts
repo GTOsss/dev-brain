@@ -13,17 +13,23 @@ import {
   recoverInterruptedJob,
   writeJsonAtomic,
 } from './worktree-merge.engine';
+import { ConflictStore } from './worktree-conflict';
 import type {
   MergeProjectLock,
   SessionWorktree,
+  WorktreeConflictState,
   WorktreeMergeJob,
 } from './worktree.types';
 
 export interface StartMergeJobInput {
   sessionId: string;
+  projectId?: string | null;
   projectPath: string;
   worktree: SessionWorktree;
   commitMessage: string;
+  mode?: 'merge' | 'complete';
+  conflictId?: string | null;
+  expectedHead?: string | null;
 }
 
 const LOCK_TTL_MS = 15 * 60 * 1000;
@@ -64,6 +70,41 @@ export class WorktreeMergeJobsService {
 
   jobPath(projectPath: string, jobId: string): string {
     return path.join(this.projectDir(projectPath), `${jobId}.json`);
+  }
+
+  conflictStore(): ConflictStore {
+    return new ConflictStore(path.join(this.harnessPresets.getDataDir(), 'merge-conflicts'));
+  }
+
+  readConflict(projectPath: string, conflictId: string): Promise<WorktreeConflictState | null> {
+    return this.conflictStore().read(projectPath, conflictId);
+  }
+
+  saveConflict(state: WorktreeConflictState): Promise<void> {
+    return this.conflictStore().save(state);
+  }
+
+  listConflicts(projectPath: string): Promise<WorktreeConflictState[]> {
+    return this.conflictStore().list(projectPath);
+  }
+
+  findConflictBySession(
+    projectPath: string,
+    sessionId: string,
+  ): Promise<WorktreeConflictState | null> {
+    return this.conflictStore().findBySession(projectPath, sessionId);
+  }
+
+  findConflictByProject(projectPath: string): Promise<WorktreeConflictState | null> {
+    return this.conflictStore().findByProject(projectPath);
+  }
+
+  removeConflict(projectPath: string, conflictId: string): Promise<void> {
+    return this.conflictStore().remove(projectPath, conflictId);
+  }
+
+  removeConflictsForSession(projectPath: string, sessionId: string): Promise<void> {
+    return this.conflictStore().removeForSession(projectPath, sessionId);
   }
 
   async readLock(projectPath: string): Promise<MergeProjectLock | null> {
@@ -233,11 +274,12 @@ export class WorktreeMergeJobsService {
       jobId,
       sessionId: input.sessionId,
       projectPath,
+      projectId: input.projectId ?? null,
       branch: input.worktree.branch,
       baseBranch: input.worktree.baseBranch ?? null,
       commitMessage: input.commitMessage,
       worktreePath: input.worktree.path ?? null,
-      expectedHead: null,
+      expectedHead: input.expectedHead ?? null,
       newCommit: null,
       stashRef: null,
       stashMessage: null,
@@ -250,6 +292,8 @@ export class WorktreeMergeJobsService {
       steps: [{ stage: 'prepared', at: now, detail: 'created' }],
       result: null,
       error: null,
+      mode: input.mode ?? 'merge',
+      conflictId: input.conflictId ?? null,
     };
 
     const filePath = this.jobPath(projectPath, jobId);
