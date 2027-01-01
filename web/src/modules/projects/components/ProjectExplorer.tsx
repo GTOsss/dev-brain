@@ -1180,6 +1180,7 @@ export function ProjectExplorer() {
         <div className="relative min-w-0 flex-1" ref={projectMenuRef}>
           <button
             type="button"
+            data-project-menu-button="true"
             title={activeProject ? `${activeProject.name}\n${activeProject.path}` : 'Проект'}
             aria-label="Проект"
             aria-expanded={projectMenuOpen}

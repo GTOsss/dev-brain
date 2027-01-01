@@ -1,4 +1,10 @@
-import { useCallback, useEffect, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type SyntheticEvent as ReactSyntheticEvent,
+} from 'react';
 import { ArrowUp, Folder, FolderOpen, HardDrive, Loader2, X } from 'lucide-react';
 import { api } from '@/shared/api/client';
 
@@ -22,13 +28,25 @@ interface FolderPickerDialogProps {
 
 /**
  * Встроенный в WebUI выбор папки проекта: просматривает файловую систему
- * через API сервера, не открывая нативные диалоги ОС.
+ * через API сервера, не открывая нативные диалоги ОС. Регламент модальных окон
+ * (9-1.4): `Esc`/клик по фону — отмена, `Ctrl/Cmd+Enter` — «Выбрать папку»,
+ * фокус внутрь, `Tab`-ловушка и возврат фокуса после закрытия.
  */
 export function FolderPickerDialog({ initialPath, onClose, onSelect }: FolderPickerDialogProps) {
   const [data, setData] = useState<FolderBrowseResponse | null>(null);
   const [address, setAddress] = useState(initialPath ?? '');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  const cancelRef = useRef<HTMLButtonElement | null>(null);
+  const restoreFocusRef = useRef<HTMLElement | null>(null);
+  const onCloseRef = useRef(onClose);
+  const onSelectRef = useRef(onSelect);
+  const loadingRef = useRef(loading);
+  const currentPathRef = useRef<string | null>(null);
+  onCloseRef.current = onClose;
+  onSelectRef.current = onSelect;
+  loadingRef.current = loading;
 
   const load = useCallback(async (targetPath?: string) => {
     setLoading(true);
@@ -51,22 +69,80 @@ export function FolderPickerDialog({ initialPath, onClose, onSelect }: FolderPic
     void load(initialPath ?? undefined);
   }, [initialPath, load]);
 
-  useEffect(() => {
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        event.stopPropagation();
-        onClose();
-      }
-    };
-    document.addEventListener('keydown', handleKeyDown);
-    return () => document.removeEventListener('keydown', handleKeyDown);
-  }, [onClose]);
-
   const currentPath = data?.path ?? null;
   const parent = data?.parent ?? null;
   const roots = data?.roots ?? [];
   const entries = data?.entries ?? [];
+  currentPathRef.current = currentPath;
+
+  useEffect(() => {
+    restoreFocusRef.current =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    cancelRef.current?.focus({ preventScroll: true });
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.isComposing) return;
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
+        onCloseRef.current();
+        return;
+      }
+      if (
+        event.key === 'Enter' &&
+        (event.ctrlKey || event.metaKey) &&
+        !event.altKey &&
+        !event.shiftKey
+      ) {
+        event.preventDefault();
+        event.stopPropagation();
+        if (event.repeat || loadingRef.current) return;
+        const path = currentPathRef.current;
+        if (path !== null) onSelectRef.current(path);
+        return;
+      }
+      if (event.key === 'Tab') {
+        const focusables = dialogRef.current?.querySelectorAll<HTMLElement>(
+          'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+        );
+        if (!focusables || focusables.length === 0) {
+          event.preventDefault();
+          dialogRef.current?.focus({ preventScroll: true });
+          return;
+        }
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        const active = document.activeElement;
+        if (event.shiftKey) {
+          if (active === first || !dialogRef.current?.contains(active)) {
+            event.preventDefault();
+            last.focus();
+          }
+        } else if (active === last || !dialogRef.current?.contains(active)) {
+          event.preventDefault();
+          first.focus();
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown, true);
+      const restore = restoreFocusRef.current;
+      if (restore?.isConnected) {
+        restore.focus?.({ preventScroll: true });
+      } else {
+        (
+          document.querySelector<HTMLElement>('[data-project-menu-button="true"]') ??
+          document.querySelector<HTMLElement>('[role="tree"]')
+        )?.focus({ preventScroll: true });
+      }
+    };
+    // Фокус ставится и возвращается один раз за жизнь диалога.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const dismissOnBackdrop = (event: ReactSyntheticEvent<HTMLDivElement>) => {
+    if (event.target === event.currentTarget) onCloseRef.current();
+  };
 
   const goUp = () => {
     if (currentPath === null) return;
@@ -75,20 +151,28 @@ export function FolderPickerDialog({ initialPath, onClose, onSelect }: FolderPic
 
   return (
     <div
+      data-folder-picker-backdrop="true"
       className="fixed inset-0 z-[100] flex items-start justify-center bg-black/35 pt-28"
-      onMouseDown={(event) => {
-        if (event.target === event.currentTarget) onClose();
-      }}
+      onMouseDown={dismissOnBackdrop}
     >
-      <div className="flex w-[min(560px,92vw)] flex-col rounded-xl border border-slate-700 bg-[#2b2d30] p-4 shadow-2xl">
+      <div
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="folder-picker-title"
+        data-folder-picker-dialog="true"
+        tabIndex={-1}
+        className="flex w-[min(560px,92vw)] flex-col rounded-xl border border-slate-700 bg-[#2b2d30] p-4 shadow-2xl outline-none"
+        onMouseDown={(event) => event.stopPropagation()}
+      >
         <div className="mb-3 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 text-sm font-medium text-slate-100">
             <FolderOpen size={15} className="text-blue-400" />
-            Выбор папки проекта
+            <span id="folder-picker-title">Выбор папки проекта</span>
           </div>
           <button
             type="button"
-            title="Закрыть"
+            title="Закрыть (Esc)"
             aria-label="Закрыть"
             onClick={onClose}
             className="rounded p-1 text-slate-400 transition hover:bg-white/10 hover:text-white"
@@ -179,12 +263,22 @@ export function FolderPickerDialog({ initialPath, onClose, onSelect }: FolderPic
         </div>
 
         <div className="mt-3 flex items-center justify-between gap-2">
-          <div className="min-w-0 truncate font-mono text-[11px] text-slate-500" title={currentPath ?? undefined}>
-            {currentPath ?? 'Выберите диск'}
+          <div className="min-w-0 flex-1">
+            <div
+              className="truncate font-mono text-[11px] text-slate-500"
+              title={currentPath ?? undefined}
+            >
+              {currentPath ?? 'Выберите диск'}
+            </div>
+            <div className="truncate text-[11px] text-slate-500">
+              Ctrl+Enter — выбрать · Esc — отмена
+            </div>
           </div>
           <div className="flex shrink-0 items-center gap-2">
             <button
+              ref={cancelRef}
               type="button"
+              title="Отмена (Esc)"
               onClick={onClose}
               className="rounded-md px-3 py-1.5 text-xs text-slate-400 transition hover:bg-white/5 hover:text-slate-200"
             >
@@ -192,6 +286,7 @@ export function FolderPickerDialog({ initialPath, onClose, onSelect }: FolderPic
             </button>
             <button
               type="button"
+              title="Выбрать папку (Ctrl+Enter)"
               disabled={currentPath === null || loading}
               onClick={() => {
                 if (currentPath !== null) onSelect(currentPath);
