@@ -22,9 +22,9 @@
 
 ### Запуск harness и потоковый ответ
 
-- `session:send { sessionId, content }`: перед чтением сессии дожидается идущего ручного
-  создания worktree (`waitForWorktreeCreation`, чтобы не запустить прогон в основном каталоге
-  вместо создаваемой ветки, см. 8-7); сохраняется сообщение пользователя, создаётся запись
+- `session:send { sessionId, content }`: перед чтением сессии дожидается идущей операции с
+  worktree (`waitForWorktreeCreation` — пред-создание/отмена, чтобы не запустить прогон в
+  основном каталоге вместо создаваемой ветки, см. 8-7); сохраняется сообщение пользователя, создаётся запись
   `session_runs` (`id`, `assistantMessageId`, `opencodeSessionId`, `status`), запускается
   detached-воркер с `cwd = projectPath` (`project.path` или worktree-каталог сессии, см. 8-7),
   `PWD`/`INIT_CWD = projectPath`, моделью пресета, `safeMode` и `opencodeSessionId`.
@@ -255,6 +255,8 @@
 | --- | --- |
 | `GET /sessions/:id/messages` | История сообщений |
 | `POST /sessions/:id/messages/:messageId/actions/:actionId/comment` | Комментарий к действию (см. 8-3) |
+| `POST /sessions/:id/worktree` | Включить отдельную ветку: без тела — ручной worktree, `{ taskId }` — пред-создание по задаче черновика (подробно 8-7) |
+| `DELETE /sessions/:id/worktree` | Отменить пред-созданный worktree до отправки (`{ disableAuto? }`, флаг отказа `worktreeDisabled`; подробно 8-7) |
 | `POST /sessions/:id/worktree/merge` | Вмержить сессионную ветку worktree в основную через detached worker; ответ `{ session, merge }` с `merge.jobId`; ошибки структурированные `{ code, message, details?, stage?, recoverable, jobId? }` (см. 8-7) |
 | `GET /sessions/:id/worktree/merge-status` | Статус текущего/последнего merge-job'а сессии (см. 8-7) |
 | `POST /worktrees/merge` | Тот же мерж для CLI harness-агента (`dev-brain worktree merge`): выбор сессии по `sessionId`/`branch`/`cwd` (см. 8-7) |
@@ -426,9 +428,11 @@ reasoning → actions → content.
 
 ### Worktree: создание и вмерживание
 
-- Сессионный worktree создаётся в `SessionsGateway.onSend` (ссылка на задачу с
-  `worktree: true` в статусе `ready` из первого сообщения или сохранённого
-  `session.origin.tasks`) и
+- Сессионный worktree пред-создаётся из черновика до отправки (`POST /sessions/:id/worktree`
+  с `{ taskId }`), а `SessionsGateway.onSend` автоматически создаёт ветку по задаче
+  (`worktree: true`, см. 8-7) только если worktree ещё нет и пользователь не выключил
+  тумблер «Ветка» до отправки (`worktreeDisabled`); пред-созданный/ручной активный worktree
+  используется как есть. Ветка
   вмерживается через `POST /sessions/:id/worktree/merge`: git-мерж выполняет detached
   `merge-worker.ts` с атомарным `merge-tree`/`commit-tree`/`update-ref`, журналом job'а и
   восстановлением после перезапуска API; `POST /worktrees/merge` для CLI возвращает тот же

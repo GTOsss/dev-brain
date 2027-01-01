@@ -240,6 +240,15 @@ export class WorktreesService {
     };
   }
 
+  /**
+   * Перед первым запуском в уже пред-созданном worktree досинхронизирует
+   * `.task-manager/*.md` из основной папки (файл задачи могли поправить после
+   * создания ветки, до отправки сообщения). Best-effort.
+   */
+  async syncTaskFilesIntoWorktree(sourceProjectPath: string, worktreePath: string): Promise<void> {
+    await this.syncTaskFiles(sourceProjectPath, worktreePath).catch(() => undefined);
+  }
+
   /** Зеркалирует `.task-manager/*.md` основной папки в worktree. */
   private async syncTaskFiles(sourceProjectPath: string, targetWorkPath: string): Promise<void> {
     const sourceDir = path.join(sourceProjectPath, '.task-manager');

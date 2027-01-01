@@ -62,30 +62,77 @@
   `SessionWorktree`: `taskId` заполнен, если ветку создала задача, и `null`, если ветка
   создана вручную.
 
+### Пред-создание worktree по задаче из черновика (до отправки)
+
+- Как только в черновике композера появляется чип задачи `/.task-manager/<id>.md` с
+  `worktree: true` (через `SpecPicker`, вставку/удаление чипа, ручной ввод или paste),
+  клиент до отправки сообщения инициирует создание worktree для активной сессии, пока она
+  ещё не запускалась и у неё нет активного worktree: `POST /api/sessions/:id/worktree` с
+  телом `{ taskId }`. Сервер — единственный владелец проверок: находит задачу через
+  `TasksService.list`, требует `worktree: true` и статус `draft`/`ready`/`done`
+  (`isTaskEligibleForTaskWorktree`), создаёт worktree с метаданными задачи (`taskId`,
+  `taskTitle`, `taskType`, `taskScope`, `sessionTitle`), сохраняет в `sessions.worktree`,
+  сбрасывает `worktreeDisabled` и рассылает `session:updated`.
+- В одной сессии допускается один worktree: он создаётся для первой добавленной
+  worktree-задачи черновика; остальные worktree-задачи второй worktree не создают. Если
+  активный worktree уже есть (создан вручную или по другой задаче), запрос идемпотентно
+  возвращает текущую сессию без пересоздания; использованный (`mergedAt`/`missingAt`) —
+  `400`.
+- Пока идёт создание/отмена, на тумблере показывается `Loader2`, а композер блокирует
+  отправку (`worktreeBusy[sessionId]` входит в `busy`); после ошибки отправка снова
+  доступна. Ошибки создания/отмены (`проект не git`, detached HEAD, нет коммитов, активный
+  прогон, задача не найдена/без флага/в `in-progress`, сессия уже запускалась) приходят
+  `400`, хранятся в `worktreeErrors[sessionId]` и показываются в композере
+  (`data-session-worktree-error`); повторно автоматически не запрашиваются до изменения
+  набора задач черновика.
+- Если пользователь убрал из черновика последний чип worktree-задачи (и других
+  worktree-задач не осталось) до отправки первого сообщения, пред-созданный задачей
+  worktree отменяется: `DELETE /api/sessions/:id/worktree` с `{ disableAuto: false }` —
+  сервер best-effort удаляет worktree/ветку и сбрасывает `session.worktree`; при повторном
+  добавлении задачи ветка создаётся снова. При явном выключении тумблера (`disableAuto:
+  true`) запоминается отказ (`sessions.worktreeDisabled = true`), чтобы `onSend` не создал
+  ветку вопреки решению пользователя; удаление задачи из черновика (`disableAuto: false`)
+  сбрасывает отказ.
+- Отмена разрешена только до первого запуска сессии: при активном прогоне, заполненном
+  `opencodeSessionId` или наличии пользовательских сообщений сервер отвечает `400`.
+  Ошибки git при очистке не оставляют сессию с «залипшей» веткой (запись сбрасывается,
+  очистка best-effort).
+
 ### Ручное включение отдельной ветки
 
 - В композере (`SessionComposer`, рядом с тумблером безопасного режима) есть тумблер
   **«Ветка»** (`role="switch"`, `aria-label="Отдельная ветка (worktree)"`,
-  `data-session-worktree-toggle="off|active|merged|missing"`). Пока у сессии нет worktree,
-  он выключен и активен: клик вызывает `POST /api/sessions/:id/worktree`, сервер сразу
-  создаёт отдельную ветку с `taskId: null` по заголовку сессии
-  (`dev-brain/<slug-заголовка>-<sessionId[0..8]>`), сохраняет снимок метаданных
-  (`taskType: 'chore'`, `taskScope` = slug имени проекта, `taskTitle` = очищенный заголовок
-  сессии или читаемый текст первого сообщения, `sessionTitle`) в `sessions.worktree` и
-  рассылает `session:updated`; тумблер становится фиолетовым включённым и блокируется.
-  Пока идёт создание, на тумблере показывается `Loader2`, а композер блокирует отправку
-  сообщения (`enablingWorktree` входит в `busy`): `Enter`/кнопка не запускают отправку до
-  завершения создания ветки; после ошибки создания отправка снова доступна.
-- Если worktree у сессии уже есть (активен, вмержен или потерян), тумблер заблокирован:
-  активный — включён (фиолетовый), вмерженный/потерянный — выключен и приглушён. В одной
-  сессии повторное создание ветки не поддерживается.
+  `data-session-worktree-toggle="off|active|merged|missing"`,
+  `data-session-worktree-action="enable|disable"`). Пока у сессии нет worktree,
+  он выключен и активен: клик вызывает `POST /api/sessions/:id/worktree` (если в черновике
+  есть worktree-задача — с её `taskId`, иначе без тела — ручной worktree с `taskId: null`),
+  сервер сразу создаёт отдельную ветку (ручную — по заголовку сессии
+  `dev-brain/<slug-заголовка>-<sessionId[0..8]>`), сохраняет снимок метаданных в
+  `sessions.worktree`, сбрасывает `worktreeDisabled` и рассылает `session:updated`; тумблер
+  становится фиолетовым включённым. Пока идёт создание/отмена, на тумблере показывается
+  `Loader2`, а композер блокирует отправку сообщения (`enablingWorktree`/`worktreeBusy`
+  входит в `busy`): `Enter`/кнопка не запускают отправку до завершения операции; после
+  ошибки отправка снова доступна.
+- Активный worktree до отправки первого сообщения (в том числе пред-созданный по задаче)
+  можно **принудительно выключить** тумблером: клик вызывает
+  `DELETE /api/sessions/:id/worktree` с `{ disableAuto: true }`, сервер удаляет
+  ветку/worktree, сбрасывает `session.worktree` и сохраняет отказ `worktreeDisabled: true`.
+  Повторное включение тумблера снова создаёт worktree (привязанный к worktree-задаче
+  черновика, если она есть, иначе ручной).
+- После отправки первого сообщения (сессия запущена: есть `opencodeSessionId`, `origin`,
+  пользовательские сообщения или идёт прогон) поведение прежнее: активный worktree —
+  включён и заблокирован (`data-session-worktree-toggle="active"`, `title` объясняет
+  источник — задачу или ручное включение — и вмерживание); вмерженный/потерянный —
+  выключен и приглушён; отменить ветку из UI нельзя. В одной сессии повторное создание
+  ветки после использования не поддерживается.
 - Ручное включение запрещено при активном прогоне сессии (`400`) и при уже использованном
   worktree (`mergedAt`/`missingAt` заполнены, `400`). Если активный worktree уже есть,
   повторный запрос идемпотентно возвращает текущую сессию без создания второй ветки.
 - Ошибка создания (проект не Git-репозиторий, detached HEAD, нет коммитов, активный прогон,
-  ветка уже использовалась) возвращается как `400` и показывается в `error` сессии.
-- После ручного создания первое и последующие сообщения сессии выполняются в
-  `session.worktree.path` — той же веткой `onSend` пользуется и для задач.
+  ветка уже использовалась, задача не найдена/без флага/в `in-progress`) возвращается как
+  `400` и показывается в композере (`data-session-worktree-error`, `worktreeErrors`).
+- После ручного/пред-созданного создания первое и последующие сообщения сессии выполняются
+  в `session.worktree.path` — той же веткой `onSend` пользуется и для задач.
 - В тулбаре активной сессии (`WorkspacePage`) виден один компактный бейдж отдельной ветки —
   только иконка `GitBranch` (`data-session-worktree-state="active|merged|missing"`,
   `data-session-worktree-origin="task|manual"`); вся информация (ветка, основная ветка,
@@ -94,9 +141,16 @@
 
 ### Создание отдельной ветки (worktree) для сессии
 
-- `SessionsGateway.onSend` перед чтением сессии дожидается идущего ручного создания worktree
-  для этой сессии (`SessionsService.waitForWorktreeCreation`), чтобы не прочитать сессию без
-  ещё не сохранённой ветки и не запустить harness в основном каталоге.
+- `SessionsGateway.onSend` перед чтением сессии дожидается идущей операции с worktree
+  (создание/отмена) для этой сессии (`SessionsService.waitForWorktreeCreation`,
+  очередь `pendingWorktreeCreations`), чтобы не прочитать сессию без ещё не сохранённой
+  ветки и не запустить harness в основном каталоге.
+- `onSend` уважает решение UI из тумблера: если активный `session.worktree` уже есть
+  (пред-создан по задаче или вручную) — запускает harness в его `path` и не создаёт вторую
+  ветку; если `session.worktreeDisabled = true` (пользователь явно выключил автоветку до
+  отправки) — не создаёт worktree и запускает сессию в основном `project.path` даже при
+  `worktree: true` у задачи; иначе создаёт ветку по первой подходящей задаче из
+  `origin.tasks`/`session.origin.tasks` как раньше (`shouldAutoCreateWorktreeOnSend`).
 - `SessionsGateway.onSend` берёт токены задач из `origin.tasks` первого сообщения либо из
   сохранённого `session.origin.tasks` (последующие сообщения — чтобы worktree создался
   после причёсывания задачи), через `TasksService.list` находит задачи и проверяет их
@@ -113,8 +167,9 @@
   код проекта, а помочь пользователю изучить/перепроверить результат, ответить на вопрос по
   задаче и при необходимости актуализировать файл задачи/спецификацию, оставив задачу в
   `done`. Задача в `in-progress` от текущей сессии-исполнителя гейтом не блокируется.
-  Проверка статуса действует до первого запуска harness/создания ветки
-  (`!session.opencodeSessionId && !activeWorktree`). Пока у сессии активный прогон, её задачи
+  Проверка статуса действует до первого запуска harness (`!session.opencodeSessionId`);
+  пред-созданный из черновика worktree (активный, но без `opencodeSessionId`) гейт не
+  отключает. Пока у сессии активный прогон, её задачи
   на сервере имеют эффективный статус `in-progress` с `executingSession` (файл задачи не
   переписывается); после завершения прогона/`done` статус возвращается к актуальному, а
   клиенты получают `tasks:changed`.
@@ -132,7 +187,9 @@
   - размещает worktree вне проекта в
     `<DATA_DIR>/worktrees/<projectId>/<sessionId>`;
   - синхронизирует в worktree актуальные `.task-manager/*.md` из основной папки
-    (worktree создан от `baseBranch` и не видит незакоммиченных правок задач);
+    (worktree создан от `baseBranch` и не видит незакоммиченных правок задач); для
+    пред-созданного из черновика worktree файлы задач досинхронизируются из основной папки
+    перед первым запуском (`syncTaskFilesIntoWorktree`), пока `opencodeSessionId` пуст;
   - возвращает `SessionWorktree`: `branch`, `path` (рабочий каталог проекта внутри
     worktree с учётом префикса подпапки), `baseBranch`, `baseCommit` (HEAD основной
     ветки на момент создания), `taskId`, `taskTitle`, `taskType`, `taskScope`,
@@ -337,10 +394,12 @@
 | `server/src/worktrees/worktrees.controller.ts`, `dto/merge-worktree.dto.ts` | `POST /api/worktrees/merge` (`MergeWorktreeDto`: `sessionId`/`branch`/`cwd`) + broadcast `session:updated` |
 | `server/src/worktrees/worktrees.module.ts` | Модуль `WorktreesModule` (импортирует `HarnessModule`, провайдит/экспортирует `WorktreesService`, `WorktreeMergeJobsService`) |
 | `server/src/entities/session.entity.ts` | Колонка `sessions.worktree` (jsonb `SessionWorktree \| null`) |
-| `server/src/sessions/sessions.gateway.ts` | В `onSend`: ожидание идущего ручного создания worktree (`waitForWorktreeCreation`), `findReferencedTasks` + гейт статуса задачи (`ready` выполняется, `in-progress` от другой сессии сразу получает ответ `buildTaskInProgressMessage` через `replyWithoutRun` без запуска, `draft` и `done` помечают сессию `preparation: true` и получают промпт `buildPreparationPrompt` на каждый прогон независимо от флага worktree), `isTaskReadyForWorktree` (только `worktree: true` + `status === 'ready'`), создание worktree по `origin.tasks`/сохранённому `session.origin.tasks` (в том числе для `draft`/`done` с `worktree: true` в подготовительной сессии), выбор `runProjectPath`, `notifySessionWorktree`, `notifyTasksChanged` (`tasks:changed` после `createRun` и в `finally`), выпуск `cliToken`/`cliApiUrl` для harness; fallback path в `recoverOrFailRun` |
-| `server/src/sessions/sessions.service.ts` | `setSessionWorktree`, `enableWorktree`/`performEnableWorktree` (ручное создание worktree с `taskId: null`, снимок метаданных, проверки активного прогона и уже использованной ветки, `pendingWorktreeCreations` и `waitForWorktreeCreation` для сериализации с `onSend`), `mergeWorktree` (проверки `ACTIVE_RUN`/`NOT_FOUND`, идемпотентность, сообщение по шаблону настроек, single-flight/`MERGE_IN_PROGRESS`, запуск/ожидание detached job, `finalizeMergeJob`), `mergeStatus`, `mergeWorktreeByLocation`, `reconcileWorktrees`, `onModuleInit`/`recoverProjectMerges`/`applyRecoveredMergeJobs` (восстановление прерванных job'ов, `mergedAt`, cleanup) |
+| `server/src/sessions/sessions.gateway.ts` | В `onSend`: ожидание идущей операции с worktree (`waitForWorktreeCreation`), уважение пред-созданного worktree и отказа `worktreeDisabled` (`shouldAutoCreateWorktreeOnSend`), `findReferencedTasks` + гейт статуса задачи (`ready` выполняется, `in-progress` от другой сессии сразу получает ответ `buildTaskInProgressMessage` через `replyWithoutRun` без запуска, `draft` и `done` помечают сессию `preparation: true` и получают промпт `buildPreparationPrompt` на каждый прогон независимо от флага worktree), `isTaskReadyForWorktree` (только `worktree: true` + `status === 'ready'`), создание worktree по `origin.tasks`/сохранённому `session.origin.tasks` (в том числе для `draft`/`done` с `worktree: true` в подготовительной сессии), выбор `runProjectPath`, `notifySessionWorktree` (включая `worktreeDisabled`), `notifyTasksChanged` (`tasks:changed` после `createRun` и в `finally`), выпуск `cliToken`/`cliApiUrl` для harness; fallback path в `recoverOrFailRun` |
+| `server/src/sessions/sessions.service.ts` | `setSessionWorktree`, `enableWorktree`/`performEnableWorktree` (ручное `taskId: null` и пред-создание по задаче `{ taskId }` с проверкой `isTaskEligibleForTaskWorktree`, снимок метаданных задачи, проверки активного прогона/использованной ветки, сброс `worktreeDisabled`), `cancelWorktree`/`performCancelWorktree` (отмена пред-созданной ветки до первого запуска, удаление worktree/ветки, `disableAuto` → `worktreeDisabled`), очередь операций сессии `enqueueWorktreeOp`/`pendingWorktreeCreations` и `waitForWorktreeCreation`, `mergeWorktree` (проверки `ACTIVE_RUN`/`NOT_FOUND`, идемпотентность, сообщение по шаблону настроек, single-flight/`MERGE_IN_PROGRESS`, запуск/ожидание detached job, `finalizeMergeJob`), `mergeStatus`, `mergeWorktreeByLocation`, `reconcileWorktrees`, `onModuleInit`/`recoverProjectMerges`/`applyRecoveredMergeJobs` (восстановление прерванных job'ов, `mergedAt`, cleanup) |
+| `server/src/sessions/task-worktree.ts` | `isTaskEligibleForTaskWorktree` (`worktree: true` и статус `draft`/`ready`/`done`), `shouldAutoCreateWorktreeOnSend` (нет worktree и не включён `worktreeDisabled`) |
 | `server/src/sessions/session-title.ts` | Очистка заголовков сессий от токенов `/.spec/...` и `/.task-manager/...`, заголовок-заглушка, `taskTitle` ручного worktree |
-| `server/src/sessions/sessions.controller.ts` | `POST /api/sessions/:id/worktree` (ручное включение), `POST /api/sessions/:id/worktree/merge` + broadcast `session:updated`, `GET /api/sessions/:id/worktree/merge-status`; в `GET /sessions` — сверка worktree/восстановление job'ов и рассылка обновлений |
+| `server/src/sessions/sessions.controller.ts` | `POST /api/sessions/:id/worktree` (ручное включение или `{ taskId }`), `DELETE /api/sessions/:id/worktree` (`{ disableAuto? }` — отмена пред-созданной ветки/отказ), `POST /api/sessions/:id/worktree/merge` + broadcast `session:updated`, `GET /api/sessions/:id/worktree/merge-status`; в `GET /sessions` — сверка worktree/восстановление job'ов и рассылка обновлений |
+| `server/src/sessions/dto/enable-worktree.dto.ts`, `dto/cancel-worktree.dto.ts` | DTO тел `POST /sessions/:id/worktree` (`taskId?: string`) и `DELETE /sessions/:id/worktree` (`disableAuto?: boolean`) |
 | `server/src/sessions/sessions.module.ts` | Импорт `TasksModule` и `WorktreesModule`, регистрация `WorktreesController` |
 | `server/src/opencode/opencode.service.ts` | `prepareEnvironment`: генерация PATH-обёрток `dev-brain`/`dev-brain.cmd` в `<DATA_DIR>/opencode/bin`; `run`: проброс `DEV_BRAIN_API_URL`/`DEV_BRAIN_TOKEN`/`DEV_BRAIN_SESSION_ID` |
 | `server/src/opencode/opencode.types.ts` | `OpencodeRunOptions.appSessionId`/`cliApiUrl`/`cliToken` |
@@ -366,9 +425,10 @@
 | `web/src/modules/sessions/sessionPresentation.ts` | `SessionDotKind` с `worktree`, `getSessionWorktreeOrigin`, `describeSession`: `worktree`/`worktreeOrigin`/`worktreeActive`/`worktreeMerged`/`worktreeMissing`, точка `worktree` (фиолетовая/розовая) |
 | `web/src/modules/sessions/components/AiSessionsPanel.tsx` | Строка ветки/статуса в списке (`data-session-worktree`: `active`/`missing`/`merged`, `data-session-worktree-origin`: `task`/`manual`) |
 | `web/src/modules/sessions/components/SessionPreview.tsx` | Секция «Отдельная ветка (worktree)» в preview (включая «ветка потеряна» и источник включения) |
-| `web/src/modules/sessions/components/SessionComposer.tsx` | Тумблер ручного включения отдельной ветки «Ветка» (`data-session-worktree-toggle`: `off`/`active`/`merged`/`missing`) |
-| `web/src/modules/sessions/store.ts` | Обработка `session:updated.worktree`, состояния `enablingWorktree`/`mergingWorktree`, действия `enableWorktree`/`mergeWorktree` |
-| `web/src/modules/workspace/pages/WorkspacePage.tsx` | Единый компактный бейдж worktree в тулбаре (иконка `GitBranch`, `data-session-worktree-state`: `active`/`merged`/`missing`, `data-session-worktree-origin`: `task`/`manual`, все детали и действие мержа — в `title`; клик по активному — «Вмержить (squash)»), передача worktree-пропсов в `SessionComposer` |
+| `web/src/modules/sessions/composerTaskState.ts` | Чистые хелперы черновика: `extractComposerTaskIds`/`resolveDraftTasks`/`getDraftWorktreeTasks`, `buildComposerTaskWarnings` (предупреждения до отправки), `planAutoDraftWorktree` (план пред-создания/отмены/сброса отказа), `resolveWorktreeToggle` (состояние/действие/`title` тумблера «Ветка» до и после отправки) |
+| `web/src/modules/sessions/components/SessionComposer.tsx` | Тумблер отдельной ветки «Ветка» (`data-session-worktree-toggle`: `off`/`active`/`merged`/`missing`, `data-session-worktree-action`: `enable`/`disable`, `data-session-worktree-busy`), клик — включение или отключение пред-созданной ветки до отправки; ошибка операции `data-session-worktree-error` |
+| `web/src/modules/sessions/store.ts` | Обработка `session:updated.worktree`/`worktreeDisabled`, состояния `worktreeBusy[sessionId]`/`worktreeErrors[sessionId]`/`mergingWorktree`, действия `enableWorktree(sessionId, { taskId? })`/`cancelWorktree(sessionId, { disableAuto? })`/`mergeWorktree` |
+| `web/src/modules/workspace/pages/WorkspacePage.tsx` | Единый компактный бейдж worktree в тулбаре (иконка `GitBranch`, `data-session-worktree-state`: `active`/`merged`/`missing`, `data-session-worktree-origin`: `task`/`manual`, все детали и действие мержа — в `title`; клик по активному — «Вмержить (squash)»), автопред-создание/отмена worktree по `composerTaskPaths` (эффект `planAutoDraftWorktree`, `precreateAttemptsRef`), предупреждения по задачам черновика (`data-composer-task-warning`, `data-composer-task-status`, абсолютно над доком), передача worktree-пропсов и колбэков в `SessionComposer` |
 
 ## Контракты
 
@@ -390,6 +450,10 @@ interface SessionWorktree {
   mergedAt: string | null;    // ISO после вмерживания
   missingAt?: string | null;  // ISO, когда сверка не нашла ветку/worktree без мержа
 }
+
+// sessions.worktree_disabled (boolean, default false) и Session.worktreeDisabled
+// Явный отказ пользователя от автоветки (тумблер «Ветка» выключен до отправки):
+// onSend не создаёт worktree, включение тумблера или удаление задачи из черновика сбрасывает.
 
 // .task-manager/<id>.md (статус — поле status frontmatter) и ProjectTask
 worktree: boolean;   // по умолчанию false; в YAML: worktree: true|false
@@ -485,7 +549,8 @@ worktree без задачи: `type: chore`, `scope` = slug имени прое�
 | Метод и путь | Назначение |
 | --- | --- |
 | `PATCH /projects/:id/tasks/:taskId` | `{ status?: 'draft' \| 'ready' \| 'in-progress' \| 'done', worktree?: boolean, type?: string, scope?: string }` — обновить статус/флаг worktree/`type`/`scope` задачи; возвращает `ProjectTask` с эффективным статусом и `executingSession` |
-| `POST /sessions/:id/worktree` | Ручное включение отдельной ветки: создаёт worktree с `taskId: null` от текущей ветки проекта; возвращает `{ session: Session, worktree: SessionWorktree }`, рассылает `session:updated`. Для уже активного worktree — идемпотентно возвращает текущую сессию; `400` — активный прогон, ветка уже использовалась (`mergedAt`/`missingAt`), проект не Git-репозиторий, detached HEAD, нет коммитов, ошибка git |
+| `POST /sessions/:id/worktree` | Включение отдельной ветки: без тела — ручной worktree с `taskId: null`, с телом `{ taskId }` — пред-создание по задаче черновика (`worktree: true`, статус `draft`/`ready`/`done`; метаданные задачи в снимке `SessionWorktree`). Возвращает `{ session: Session, worktree: SessionWorktree }`, сбрасывает `worktreeDisabled`, рассылает `session:updated` (включая `worktreeDisabled`). Для уже активного worktree — идемпотентно возвращает текущую сессию без второй ветки; `400` — активный прогон, ветка уже использовалась (`mergedAt`/`missingAt`), задача не найдена/без флага/в `in-progress`, проект не Git-репозиторий, detached HEAD, нет коммитов, ошибка git |
+| `DELETE /sessions/:id/worktree` | Отмена пред-созданного worktree до отправки первого сообщения: тело `{ disableAuto?: boolean }`; удаляет ветку/worktree и сбрасывает `session.worktree: null`; `disableAuto: true` — явный отказ (`worktreeDisabled: true`), `false`/не задано — сброс отказа (удаление задачи из черновика). Возвращает `{ session: Session, worktree: null }`, рассылает `session:updated`. Без активного worktree идемпотентно применяет только `worktreeDisabled`; `400` — сессия уже запускалась (есть `opencodeSessionId`/пользовательские сообщения/активный прогон) или ветка вмержена/потеряна |
 | `POST /sessions/:id/worktree/merge` | Вмержить ветку worktree в основную ветку и удалить worktree/ветку; `{ session: Session, merge: { merged: true, branch, commitHash, committedChanges, alreadyMerged, jobId } }`. Для уже вмерженной (`mergedAt` заполнен) — идемпотентный успех с `alreadyMerged: true`. Мерж выполняет detached worker (`merge-worker.ts`) с журналом шагов и восстановлением (см. ниже); повторный запрос той же сессии во время активного job'а присоединяется к нему (single-flight), другой сессии того же проекта — `409 MERGE_IN_PROGRESS` с `jobId`. Вмерживание — squash-коммит (плоская история); незакоммиченные правки основной папки сохраняются stash-ем и возвращаются поверх нового коммита. Ошибки структурированные: `{ code, message, details?, stage?, recoverable, jobId? }`, коды `ACTIVE_RUN`, `BRANCH_NOT_FOUND`, `BRANCH_MISMATCH`, `BOARD_DIRTY_CONFLICT`, `CONFLICT`, `GIT_ERROR`, `MERGE_IN_PROGRESS` (409), `INTERRUPTED`, `NOT_FOUND` (нет worktree/сессии/проекта) |
 | `GET /sessions/:id/worktree/merge-status` | Статус текущего/последнего merge-job'а сессии (владелец сессии): `{ jobId, sessionId, status: 'idle' / 'pending' / 'done' / 'failed', active, stage, branch, result, error, recoverable, createdAt, updatedAt }` |
 | `POST /worktrees/merge` | `{ sessionId?: string, branch?: string, cwd?: string }` — тот же мерж для CLI harness-агента: сервер находит сессию владельца по id/ветке/вхождению `cwd` в `worktree.path` и возвращает тот же `{ session, merge }` (включая `merge.jobId`); ошибки — тот же структурированный формат (`400`/`404`/`409` с `code`) |
@@ -493,11 +558,12 @@ worktree без задачи: `type: chore`, `scope` = slug имени прое�
 
 ### Socket.IO
 
-- `session:updated { sessionId, worktree?: SessionWorktree | null }` — сервер рассылает
-  владельцу в комнату `user:<ownerId>` после создания worktree (`onSend` или ручной
-  `POST /sessions/:id/worktree`), после вмерживания (`POST /sessions/:id/worktree/merge` или
-  `POST /worktrees/merge`) и после сверки на `GET /sessions` (обнаружен мерж или потеря
-  ветки). Клиент обновляет сессию в списке, если поле `worktree` пришло.
+- `session:updated { sessionId, worktree?: SessionWorktree | null, worktreeDisabled?: boolean }`
+  — сервер рассылает владельцу в комнату `user:<ownerId>` после создания worktree (`onSend`,
+  ручной/по задаче `POST /sessions/:id/worktree`), после отмены/отказа
+  (`DELETE /sessions/:id/worktree`), после вмерживания (`POST /sessions/:id/worktree/merge`
+  или `POST /worktrees/merge`) и после сверки на `GET /sessions` (обнаружен мерж или потеря
+  ветки). Клиент обновляет сессию в списке, если поля `worktree`/`worktreeDisabled` пришли.
   `session:updated { sessionId, preparation?: boolean }` рассылается в комнату сессии при
   переводе сессии в подготовительный режим (черновик или выполненная задача).
 
@@ -546,8 +612,12 @@ worktree без задачи: `type: chore`, `scope` = slug имени прое�
 - Для worktree-задачи (`ready` с `worktree: true` либо `draft`/`done` с `worktree: true` в
   подготовительной сессии) вызывается `WorktreesService.createForSession({ sessionId,
   projectId, projectPath: project.path, taskId, taskTitle, taskType, taskScope,
-  sessionTitle, projectName })`. Результат со снимком метаданных пишется в БД, в
-  `session.worktree`, рассылается `session:updated`, и `job.projectPath` получает
+  sessionTitle, projectName })`, но только если у сессии ещё нет worktree и не установлен
+  `session.worktreeDisabled` (`shouldAutoCreateWorktreeOnSend`). Если worktree уже
+  пред-создан из черновика (по задаче или вручную) — используется его `path`, второй не
+  создаётся; если пользователь выключил тумблер до отправки (`worktreeDisabled = true`) —
+  сессия запускается в основном `project.path`. Результат со снимком метаданных пишется в
+  БД, в `session.worktree`, рассылается `session:updated`, и `job.projectPath` получает
   `worktree.path`.
 - Ветка создаётся от `symbolic-ref --short HEAD` в корне репозитория командой
   `git worktree add -b <branch> <worktreeRoot> <baseBranch>`; перед этим проверяются
@@ -577,25 +647,61 @@ worktree без задачи: `type: chore`, `scope` = slug имени прое�
 
 ### Ручное включение
 
-- `SessionsController.enableWorktree` (`POST /sessions/:id/worktree`, `HttpCode(200)`) вызывает
-  `SessionsService.enableWorktree` и рассылает `gateway.notifySessionWorktree(user.id, id,
-  session.worktree)`.
-- `SessionsService.enableWorktree` оборачивает создание в запись `pendingWorktreeCreations`
-  (Map `sessionId → Promise`): промис регистрируется синхронно до первого `await` и удаляется
-  в `finally`; `waitForWorktreeCreation(sessionId)` ждёт его завершения и глотает ошибку
-  создания. Его вызывает `SessionsGateway.onSend` до `findOwnedWithProject`, поэтому
-  сообщение, отправленное во время ручного включения ветки, после создания worktree
-  выполняется уже в `session.worktree.path` (а при ошибке создания — в основном каталоге без
-  гонки с параллельно создаваемым worktree).
+- `SessionsController.enableWorktree` (`POST /sessions/:id/worktree`, `HttpCode(200)`) принимает
+  опциональное тело `EnableWorktreeDto { taskId? }`, вызывает `SessionsService.enableWorktree`
+  и рассылает `gateway.notifySessionWorktree(user.id, id, session.worktree,
+  session.worktreeDisabled)`. `SessionsController.cancelWorktree`
+  (`DELETE /sessions/:id/worktree`, `HttpCode(200)`, тело `CancelWorktreeDto { disableAuto? }`)
+  вызывает `SessionsService.cancelWorktree` и рассылает то же обновление.
+- `SessionsService.enableWorktree`/`cancelWorktree` ставят операцию в очередь сессии
+  (`enqueueWorktreeOp` → `pendingWorktreeCreations`, Map `sessionId → Promise`): промис
+  регистрируется синхронно, операции одной сессии сериализуются, последний удаляется после
+  завершения; `waitForWorktreeCreation(sessionId)` ждёт его и глотает ошибку. Его вызывает
+  `SessionsGateway.onSend` до `findOwnedWithProject`, поэтому сообщение, отправленное во время
+  создания/отмены ветки, после завершения операции выполняется уже в актуальном
+  `session.worktree.path` (или в основном каталоге без гонки с параллельно создаваемой
+  веткой).
 - `SessionsService.performEnableWorktree` берёт сессию с проектом (`findOwnedWithProject`), для уже
   активного worktree возвращает текущую сессию без изменений, для вмерженного/потерянного
-  бросает `400`; при активном прогоне (`findActiveRunBySession`) бросает `400`; иначе вызывает
-  `WorktreesService.createForSession({ sessionId, projectId, projectPath, taskId: null,
-  sessionTitle: session.title, originText: session.origin?.text, projectName: project.name })`,
-  сохраняет `session.worktree` через `sessions.save` и возвращает `{ session, worktree }`.
-  Если worktree включён до первого сообщения (заголовок ещё «Новая сессия», `origin` пуст),
-  `taskTitle` временно равен «Изменения сессии»; после первого сообщения/заголовка OpenCode
-  снимок обновляется (`syncManualWorktreeMeta`), пока хранит заглушку.
+  бросает `400`; при активном прогоне (`findActiveRunBySession`) бросает `400`. При `taskId`
+  находит задачу через `TasksService.list` и проверяет `isTaskEligibleForTaskWorktree`
+  (`worktree: true` и статус `draft`/`ready`/`done`, иначе `400` с понятным текстом, для
+  `in-progress` — с заголовком/id сессии-исполнителя); затем вызывает
+  `WorktreesService.createForSession` с метаданными задачи (`taskId`, `taskTitle`, `taskType`,
+  `taskScope`, `sessionTitle`, `projectName`), для ручного — с `taskId: null`, сохраняет
+  `session.worktree` и `worktreeDisabled = false` через `sessions.save` и возвращает
+  `{ session, worktree }`. Если worktree включён до первого сообщения (заголовок ещё «Новая
+  сессия», `origin` пуст), `taskTitle` временно равен «Изменения сессии»; после первого
+  сообщения/заголовка OpenCode снимок обновляется (`syncManualWorktreeMeta`), пока хранит
+  заглушку.
+- `SessionsService.performCancelWorktree`: если есть активный `session.worktree` — проверяет,
+  что сессия не запускалась (`!session.opencodeSessionId`, нет пользовательских сообщений
+  `messages.count({ role: USER })`, нет активного прогона; иначе `400`), для
+  вмерженного/потерянного `400`, best-effort вызывает `WorktreesService.cleanup`, сбрасывает
+  `session.worktree = null`, ставит `session.worktreeDisabled = disableAuto === true` и
+  сохраняет. Если worktree нет — идемпотентно обновляет только флаг `worktreeDisabled`
+  (если передан `disableAuto`).
+- UI (`WorkspacePage`): `composerTaskPaths` из `SessionComposer` (с привязкой к id сессии)
+  даёт `draftTasks`/`draftWorktreeTasks` (`resolveDraftTasks`); эффект по
+  `planAutoDraftWorktree` вызывает `enableWorktree(sessionId, { taskId })` для первой
+  worktree-задачи черновика (попытки помнятся в `precreateAttemptsRef` по `sessionId:taskId`
+  и сбрасываются при удалении чипа), отменяет пред-созданную задачей ветку
+  (`cancelWorktree(sessionId, { disableAuto: false })`) при удалении последнего
+  worktree-чипа до отправки и сбрасывает `worktreeDisabled` при опустевшем наборе
+  worktree-задач. `sessionStarted` = есть `opencodeSessionId`/`origin`/сообщения/`pending`;
+  `worktreeBusy[sessionId]` и `worktreeErrors[sessionId]` из стора передаются в композер.
+  Тумблер (`resolveWorktreeToggle`): активный worktree до отправки —
+  `data-session-worktree-toggle="active"` и кликабелен (`action="disable"` →
+  `cancelWorktree(..., { disableAuto: true })`), после отправки — включён и заблокирован;
+  выключенный тумблер кликабелен
+  (`action="enable"` → `enableWorktree(sessionId, { taskId: первая worktree-задача черновика
+  ?? null })`); во время операции — `Loader2`/`data-session-worktree-busy` и блокировка
+  отправки. Предупреждения по задачам черновика (`buildComposerTaskWarnings`:
+  `preparation` для `draft`/`done`, `in-progress` другой сессии, `missing`) обновляются по
+  `useTasksStore` и `composerTaskPaths` и рендерятся абсолютно позиционированным слоем
+  (`data-composer-task-warnings`, элементы `data-composer-task-warning` / `data-composer-task-
+  status` / `data-composer-task-id`) в правом нижнем углу области контента над доком
+  композера — не участвуют в скролле ленты и не сдвигают layout.
 - `WorktreesService.createForSession` при `taskId: null` подставляет метаданные
   (`taskType: 'chore'`, `taskScope` = `slugifyWorktreePart(projectName)`, `taskTitle` =
   `resolveManualWorktreeTaskTitle` по очищенному `Session.title`/`origin.text`, иначе
@@ -729,18 +835,26 @@ worktree без задачи: `type: chore`, `scope` = slug имени прое�
   ветка»)» / «Включена вручную пользователем в композере», `data-session-worktree-origin`)
   и `baseBranch`; в списке задач добавляет пометку «отдельная ветка».
 - `SessionComposer`: тумблер «Ветка» (`role="switch"`, `aria-label="Отдельная ветка
-  (worktree)"`, `data-session-worktree-toggle="off|active|merged|missing"`, иконка
-  `GitBranch`/`Loader2`) рядом с safe mode; активен только когда `worktree` ещё нет,
-  `onEnableWorktree` передан и композер не занят (`!busy`); клик вызывает
-  `enableWorktree(activeSession.id)` в сторе. `busy = disabled || sending || enablingWorktree`:
-  пока идёт ручное создание worktree, поле и кнопка отправки disabled, `Enter`/клик не
-  отправляют сообщение (после ошибки создания `enablingWorktree` сбрасывается и отправка
-  снова доступна). `worktreeActive` — есть и `mergedAt`/`missingAt` пусты; при наличии
-  worktree любого статуса кнопка disabled; `title` объясняет состояние и источник (задача с
-  флагом или ручное включение).
-- `store.ts`: `enableWorktree(sessionId)` поднимает `enablingWorktree`, шлёт
-  `POST /sessions/:id/worktree`, заменяет сессию ответом (`{ ...session, ...response.session }`),
-  при ошибке пишет текст в `error` (показывается в ленте чата) и пробрасывает ошибку.
+  (worktree)"`, `data-session-worktree-toggle="off|active|merged|missing"`,
+  `data-session-worktree-action="enable|disable"`, `data-session-worktree-busy`, иконка
+  `GitBranch`/`Loader2`) рядом с safe mode; состояние/действие/`title` вычисляет
+  `resolveWorktreeToggle({ worktree, sessionStarted, busy, canEnable, worktreeDisabled })`.
+  До отправки активный (в т.ч. пред-созданный по задаче) worktree можно выключить кликом
+  (`onDisableWorktree` → `cancelWorktree(..., { disableAuto: true })`); выключенный тумблер
+  включает ветку (`onEnableWorktree` → `enableWorktree(sessionId, { taskId })`); после
+  отправки активный worktree disabled, вмерженный/потерянный disabled. `busy = disabled ||
+  sending || enablingWorktree` (`enablingWorktree` = `worktreeBusy[sessionId]`): пока идёт
+  создание/отмена, поле и кнопка отправки disabled, `Enter`/клик не отправляют сообщение
+  (после ошибки `worktreeBusy` сбрасывается и отправка снова доступна). Ошибка операции
+  показывается красным блоком `data-session-worktree-error` (`worktreeError` из
+  `worktreeErrors[sessionId]`).
+- `store.ts`: `enableWorktree(sessionId, { taskId? })`/`cancelWorktree(sessionId,
+  { disableAuto? })` поднимают `worktreeBusy[sessionId]`, шлют `POST` (с телом `{ taskId }`
+  при задаче) или `DELETE /sessions/:id/worktree` с `{ disableAuto }`, заменяют сессию
+  ответом (`{ ...session, ...response.session }`), сбрасывают флаг занятости; при ошибке
+  пишут текст в `worktreeErrors[sessionId]` (показывается в композере; не задевает другие
+  сессии) и пробрасывают ошибку. `session:updated` обновляет `worktree` и
+  `worktreeDisabled`.
 - `WorkspacePage`: в тулбаре активной сессии при наличии worktree — один компактный
   бейдж только с иконкой `GitBranch` (`data-session-worktree-state="active|merged|missing"`,
   `data-session-worktree-origin="task|manual"`); полный `title` (строки через `\n`) содержит
@@ -750,8 +864,9 @@ worktree без задачи: `type: chore`, `scope` = slug имени прое�
   правок основной папки и отказ при пересечении с изменениями ветки), disabled при
   `pending` или `mergingWorktree`, показывает `Loader2` при выполнении; при `mergedAt` —
   приглушённая иконка без клика; при `missingAt` — розовая иконка без клика. В
-  `SessionComposer` передаются `worktree={activeSession.worktree ?? null}`,
-  `onEnableWorktree`, `enablingWorktree`.
+  `SessionComposer` передаются `worktree`, `worktreeDisabled`, `sessionStarted`,
+  `onEnableWorktree` (с `taskId` первой worktree-задачи черновика), `onDisableWorktree`,
+  `enablingWorktree={Boolean(worktreeBusy[activeSession.id])}`, `worktreeError`.
 
 ## Ограничения и не реализовано
 
@@ -806,11 +921,13 @@ worktree без задачи: `type: chore`, `scope` = slug имени прое�
   которой создавался worktree. Если правки пользователя затрагивают те же пути, что и
   ветка, сервер возвращает `400` до изменений в основной папке; при неожиданном конфликте
   `stash pop` stash сохраняется, а ошибка содержит инструкцию по ручному возврату.
-- Ручное включение создаёт ветку/каталог сразу и необратимо до squash-мержа: выключить или
-  отменить worktree из UI нельзя, удалять/переключать ветки, выбирать базовую ветку или имя
-  ветки UI не умеет; Git-панель по-прежнему не управляет ветками (см. 7-1). Включение
-  вручную в сессии с уже открытыми сообщениями не переносит незакоммиченные изменения из
-  основной папки — дальнейшие прогоны просто идут в новом чистом worktree от текущей ветки.
+- До отправки первого сообщения пред-созданный worktree (ручной или по задаче) можно
+  отменить тумблером «Ветка» или удалением worktree-чипа из черновика; после отправки
+  созданная ветка/каталог живут до squash-мержа (отменить/переключить ветку из UI нельзя),
+  удалять/переключать ветки, выбирать базовую ветку или имя ветки UI не умеет; Git-панель
+  по-прежнему не управляет ветками (см. 7-1). Включение вручную в сессии с уже открытыми
+  сообщениями не переносит незакоммиченные изменения из основной папки — дальнейшие прогоны
+  просто идут в новом чистом worktree от текущей ветки.
 - При недоступном Git или отсутствии коммитов/ветки/DATA_DIR создание worktree
   завершается ошибкой, сессия остаётся в основном проекте без отдельной ветки.
 - Если OpenCode-сессию не удалось перенести в каталог worktree (ошибка `/api/session/:id/move`
@@ -843,9 +960,10 @@ worktree без задачи: `type: chore`, `scope` = slug имени прое�
   восстановление merge-job'ов при старте),
   шаблон мержа в настройках — `packages/language-core/src/index.cjs`,
   `server/src/languages/registry/project-settings.service.ts`,
-  `server/src/sessions/sessions.controller.ts` (маршруты `/sessions/:id/worktree`,
+  `server/src/sessions/sessions.controller.ts` (маршруты `POST`/`DELETE /sessions/:id/worktree`,
   `/sessions/:id/worktree/merge`, `/sessions/:id/worktree/merge-status` и сверка в
-  `GET /sessions`),
+  `GET /sessions`), `server/src/sessions/dto/enable-worktree.dto.ts`,
+  `server/src/sessions/dto/cancel-worktree.dto.ts`, `server/src/sessions/task-worktree.ts`,
   `server/src/worktrees/worktrees.controller.ts`,
   `server/src/worktrees/dto/merge-worktree.dto.ts` (`POST /worktrees/merge`),
   `server/src/entities/session.entity.ts` (`worktree`).
@@ -856,9 +974,12 @@ worktree без задачи: `type: chore`, `scope` = slug имени прое�
   (`startRun`: cwd = `projectPath`), `server/src/opencode/harness-worker.ts` (диагностика cwd),
   `server/test/opencode-session-directory.test.ts`, `AGENTS.md` (fast-команда `merge`).
 - Статус в списке/UI: `web/src/modules/sessions/sessionPresentation.ts` (`getSessionWorktreeOrigin`),
-  `AiSessionsPanel.tsx`, `SessionPreview.tsx`, `SessionComposer.tsx` (тумблер ручного
-  включения), `web/src/modules/workspace/pages/WorkspacePage.tsx` (бейдж-источник),
-  `web/src/modules/sessions/store.ts` (`enableWorktree`, `mergeWorktree`, `session:updated.worktree`),
+  `AiSessionsPanel.tsx`, `SessionPreview.tsx`, `SessionComposer.tsx` (тумблер включения/отмены),
+  `web/src/modules/sessions/composerTaskState.ts` (предупреждения, план автопред-создания,
+  состояние тумблера), `web/src/modules/workspace/pages/WorkspacePage.tsx` (бейдж-источник,
+  автопред-создание/отмена, предупреждения над доком),
+  `web/src/modules/sessions/store.ts` (`enableWorktree`, `cancelWorktree`, `worktreeBusy`,
+  `worktreeErrors`, `mergeWorktree`, `session:updated.worktree`/`worktreeDisabled`),
   `web/src/shared/types.ts` (`SessionWorktree`, `ProjectTask.type/scope/hasBody`),
   `web/src/shared/api/client.ts` (`ApiError` со структурированными полями ошибок).
 - Новая логика/команды Git — в `WorktreesService`; при изменении пути хранения или

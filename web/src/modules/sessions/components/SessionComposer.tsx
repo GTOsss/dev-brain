@@ -11,6 +11,7 @@ import {
 import { SESSION_SAFE_MODE_SHORTCUT } from '@/shared/ui/shortcuts';
 import { useWorkspaceStore } from '@/modules/workspace/store';
 import { readSessionDraft, writeSessionDraft } from '../drafts';
+import { resolveWorktreeToggle } from '../composerTaskState';
 import { ContextUsageBadge } from './ContextUsageBadge';
 import { SpecTokenInput, type SpecTokenInputHandle } from './SpecTokenInput';
 
@@ -31,8 +32,15 @@ interface SessionComposerProps {
   onToggleSafeMode?: () => void;
   /** Сессионный worktree: если ещё не создан, тумблер включает отдельную ветку вручную. */
   worktree?: SessionWorktree | null;
+  /** Пользователь явно выключил автоветку для задачи в черновике (до отправки). */
+  worktreeDisabled?: boolean;
+  /** Сессия уже запускалась/отправляла сообщения — отменить ветку тумблером нельзя. */
+  sessionStarted?: boolean;
   onEnableWorktree?: () => void;
+  onDisableWorktree?: () => void;
   enablingWorktree?: boolean;
+  /** Ошибка последней операции с worktree (создание/отмена). */
+  worktreeError?: string | null;
   /** true — показывать подсказку Alt-связки (пользователь удерживает Alt). */
   showAltShortcut?: boolean;
   /** Снимок контекстного окна активной сессии для компактного бейджа рядом с отправкой. */
@@ -56,8 +64,12 @@ export function SessionComposer({
   safeMode = false,
   onToggleSafeMode,
   worktree = null,
+  worktreeDisabled = false,
+  sessionStarted = false,
   onEnableWorktree,
+  onDisableWorktree,
   enablingWorktree = false,
+  worktreeError = null,
   showAltShortcut = false,
   contextUsage = null,
   docked = true,
@@ -139,26 +151,22 @@ export function SessionComposer({
       ?.focus({ preventScroll: true });
   }, [busy]);
 
-  const worktreeActive = Boolean(worktree && !worktree.mergedAt && !worktree.missingAt);
-  const worktreeState = worktreeActive
-    ? 'active'
-    : worktree?.mergedAt
-      ? 'merged'
-      : worktree
-        ? 'missing'
-        : 'off';
-  const canEnableWorktree = Boolean(onEnableWorktree) && !worktree && !busy;
-  const worktreeTitle = worktreeActive
-    ? worktree?.taskId
-      ? `Отдельная ветка включена задачей ${worktree.taskId} (флаг «Отдельная ветка»): ветка ${worktree?.branch} ещё не вмержена. Вмерживание — кнопкой в тулбаре.`
-      : `Отдельная ветка включена вручную: ветка ${worktree?.branch} ещё не вмержена. Вмерживание — кнопкой в тулбаре.`
-    : worktree?.mergedAt
-      ? `Отдельная ветка ${worktree.branch} уже вмержена. В одной сессии создаётся только один worktree — для новой ветки создайте новую сессию.`
-      : worktree?.missingAt
-        ? `Ветка ${worktree.branch} потеряна. В одной сессии создаётся только один worktree — для новой ветки создайте новую сессию.`
-        : enablingWorktree
-          ? 'Создаём отдельную ветку (worktree)…'
-          : 'Включить отдельную ветку (worktree): сессия будет выполняться в отдельной git-ветке от текущей ветки проекта. После работы ветку нужно вмержить обратно кнопкой в тулбаре.';
+  const worktreeToggle = resolveWorktreeToggle({
+    worktree,
+    sessionStarted,
+    busy,
+    canEnable: Boolean(onEnableWorktree),
+    worktreeDisabled,
+  });
+  const worktreeActive = worktreeToggle.active;
+  const worktreeState = worktreeToggle.state;
+  const handleWorktreeToggle = () => {
+    if (worktreeToggle.action === 'disable') {
+      onDisableWorktree?.();
+    } else if (worktreeToggle.action === 'enable') {
+      onEnableWorktree?.();
+    }
+  };
 
   const submit = async (e?: FormEvent) => {
     e?.preventDefault();
@@ -230,6 +238,14 @@ export function SessionComposer({
             {sendError}
           </div>
         )}
+        {worktreeError && (
+          <div
+            data-session-worktree-error="true"
+            className="mb-2 shrink-0 rounded-lg border border-red-500/40 bg-red-950/40 px-3 py-1.5 text-xs text-red-300"
+          >
+            {worktreeError}
+          </div>
+        )}
         <div className="flex shrink-0 items-end gap-3">
           <div
             data-session-composer-box="true"
@@ -291,9 +307,11 @@ export function SessionComposer({
             aria-checked={worktreeActive}
             aria-label="Отдельная ветка (worktree)"
             data-session-worktree-toggle={worktreeState}
-            title={worktreeTitle}
-            onClick={onEnableWorktree}
-            disabled={!canEnableWorktree}
+            data-session-worktree-action={worktreeToggle.action ?? undefined}
+            data-session-worktree-busy={enablingWorktree ? 'true' : undefined}
+            title={worktreeToggle.title}
+            onClick={handleWorktreeToggle}
+            disabled={!worktreeToggle.clickable}
             className={`relative mb-0.5 flex h-10 shrink-0 items-center gap-2 rounded-xl border px-2.5 transition disabled:cursor-default disabled:opacity-60 ${
               worktreeActive
                 ? 'border-violet-500/50 bg-violet-600/20 text-violet-200'
@@ -326,14 +344,16 @@ export function SessionComposer({
             disabled={!canSend}
             aria-label={
               enablingWorktree
-                ? 'Создаём отдельную ветку (worktree)…'
+                ? worktreeActive
+                  ? 'Отключаем отдельную ветку (worktree)…'
+                  : 'Создаём отдельную ветку (worktree)…'
                 : busy
                   ? 'Отправка…'
                   : 'Отправить сообщение'
             }
             title={
               enablingWorktree
-                ? 'Дождитесь создания отдельной ветки (worktree)'
+                ? 'Дождитесь завершения операции с отдельной веткой (worktree)'
                 : busy
                   ? 'Идёт отправка или генерация ответа'
                   : 'Отправить (Enter)'

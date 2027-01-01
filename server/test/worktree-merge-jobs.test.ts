@@ -486,6 +486,7 @@ test('SessionsService: структурированные ошибки ACTIVE_RU
         worktrees as any,
         jobs as any,
         { getEffective: async () => ({}) } as any,
+        { list: async () => ({ tasks: [] }) } as any,
       );
       return { service, jobs };
     };

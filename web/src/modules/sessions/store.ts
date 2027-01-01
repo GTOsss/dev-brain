@@ -243,7 +243,10 @@ interface SessionsState {
   permissions: SessionPermission[];
   liveContextUsage: OpencodeContextUsage | null;
   stopping: boolean;
-  enablingWorktree: boolean;
+  /** Идёт создание/отмена worktree по сессии (индикация на тумблере и блокировка отправки). */
+  worktreeBusy: Record<string, boolean>;
+  /** Ошибка последней операции с worktree по сессии (показывается в композере). */
+  worktreeErrors: Record<string, string | null>;
   mergingWorktree: boolean;
   actionCommentStreaming: Record<string, string>;
   connected: boolean;
@@ -270,7 +273,14 @@ interface SessionsState {
     decision: 'once' | 'reject',
     message?: string,
   ) => Promise<void>;
-  enableWorktree: (sessionId: string) => Promise<void>;
+  enableWorktree: (
+    sessionId: string,
+    options?: { taskId?: string | null },
+  ) => Promise<void>;
+  cancelWorktree: (
+    sessionId: string,
+    options?: { disableAuto?: boolean },
+  ) => Promise<void>;
   mergeWorktree: (sessionId: string) => Promise<void>;
   setHarness: (enabled: boolean) => Promise<void>;
   setHarnessPreset: (presetId: string) => Promise<void>;
@@ -300,7 +310,8 @@ export const useSessionsStore = create<SessionsState>((set, get) => ({
   permissions: [],
   liveContextUsage: null,
   stopping: false,
-  enablingWorktree: false,
+  worktreeBusy: {},
+  worktreeErrors: {},
   mergingWorktree: false,
   actionCommentStreaming: {},
   connected: false,
@@ -714,6 +725,7 @@ export const useSessionsStore = create<SessionsState>((set, get) => ({
         title?: string;
         origin?: SessionOrigin;
         worktree?: SessionWorktree | null;
+        worktreeDisabled?: boolean;
         preparation?: boolean;
         unread?: boolean;
       }) => {
@@ -725,6 +737,9 @@ export const useSessionsStore = create<SessionsState>((set, get) => ({
                   ...(typeof payload.title === 'string' ? { title: payload.title } : {}),
                   ...(payload.origin !== undefined ? { origin: payload.origin } : {}),
                   ...(payload.worktree !== undefined ? { worktree: payload.worktree } : {}),
+                  ...(typeof payload.worktreeDisabled === 'boolean'
+                    ? { worktreeDisabled: payload.worktreeDisabled }
+                    : {}),
                   ...(typeof payload.preparation === 'boolean'
                     ? { preparation: payload.preparation }
                     : {}),
@@ -792,6 +807,8 @@ export const useSessionsStore = create<SessionsState>((set, get) => ({
       messagesLoading: false,
       error: null,
       pending: false,
+      worktreeBusy: {},
+      worktreeErrors: {},
       ...EMPTY_LIVE,
       actionCommentStreaming: {},
     });
@@ -1147,28 +1164,87 @@ export const useSessionsStore = create<SessionsState>((set, get) => ({
     });
   },
 
-  enableWorktree: async (sessionId) => {
-    if (get().enablingWorktree) return;
-    set({ enablingWorktree: true, error: null });
+  enableWorktree: async (sessionId, options) => {
+    if (get().worktreeBusy[sessionId]) return;
+    set((state) => ({
+      worktreeBusy: { ...state.worktreeBusy, [sessionId]: true },
+      worktreeErrors: { ...state.worktreeErrors, [sessionId]: null },
+    }));
     try {
       const response = await api<{ session: Session; worktree: SessionWorktree }>(
         `/sessions/${sessionId}/worktree`,
-        { method: 'POST' },
+        {
+          method: 'POST',
+          ...(options?.taskId
+            ? { body: JSON.stringify({ taskId: options.taskId }) }
+            : {}),
+        },
       );
-      set((state) => ({
-        enablingWorktree: false,
-        error: null,
-        sessions: state.sessions.map((session) =>
-          session.id === sessionId ? { ...session, ...response.session } : session,
-        ),
-      }));
+      set((state) => {
+        const worktreeBusy = { ...state.worktreeBusy };
+        delete worktreeBusy[sessionId];
+        return {
+          worktreeBusy,
+          worktreeErrors: { ...state.worktreeErrors, [sessionId]: null },
+          sessions: state.sessions.map((session) =>
+            session.id === sessionId ? { ...session, ...response.session } : session,
+          ),
+        };
+      });
     } catch (error) {
-      set({
-        enablingWorktree: false,
-        error:
-          error instanceof Error
-            ? error.message
-            : 'Не удалось включить отдельную ветку (worktree)',
+      const message =
+        error instanceof Error
+          ? error.message
+          : 'Не удалось включить отдельную ветку (worktree)';
+      set((state) => {
+        const worktreeBusy = { ...state.worktreeBusy };
+        delete worktreeBusy[sessionId];
+        return {
+          worktreeBusy,
+          worktreeErrors: { ...state.worktreeErrors, [sessionId]: message },
+        };
+      });
+      throw error;
+    }
+  },
+
+  cancelWorktree: async (sessionId, options) => {
+    if (get().worktreeBusy[sessionId]) return;
+    set((state) => ({
+      worktreeBusy: { ...state.worktreeBusy, [sessionId]: true },
+      worktreeErrors: { ...state.worktreeErrors, [sessionId]: null },
+    }));
+    try {
+      const response = await api<{ session: Session; worktree: SessionWorktree | null }>(
+        `/sessions/${sessionId}/worktree`,
+        {
+          method: 'DELETE',
+          body: JSON.stringify({ disableAuto: options?.disableAuto === true }),
+        },
+      );
+      set((state) => {
+        const worktreeBusy = { ...state.worktreeBusy };
+        delete worktreeBusy[sessionId];
+        return {
+          worktreeBusy,
+          worktreeErrors: { ...state.worktreeErrors, [sessionId]: null },
+          sessions: state.sessions.map((session) =>
+            session.id === sessionId ? { ...session, ...response.session } : session,
+          ),
+        };
+      });
+    } catch (error) {
+      const message =
+        error instanceof Error
+          ? error.message
+          : 'Не удалось отменить отдельную ветку (worktree)';
+      set((state) => {
+        const worktreeBusy = { ...state.worktreeBusy };
+        delete worktreeBusy[sessionId];
+        return {
+          worktreeBusy,
+          worktreeErrors: { ...state.worktreeErrors, [sessionId]: message },
+        };
       });
       throw error;
     }
@@ -1269,7 +1345,8 @@ export const useSessionsStore = create<SessionsState>((set, get) => ({
       messagesLoading: false,
       error: null,
       pending: false,
-      enablingWorktree: false,
+      worktreeBusy: {},
+      worktreeErrors: {},
       mergingWorktree: false,
       ...EMPTY_LIVE,
       busySessionIds: {},

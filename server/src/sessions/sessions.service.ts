@@ -42,13 +42,16 @@ import {
   WORKTREE_COMMIT_MESSAGE_TEMPLATE,
 } from '../worktrees/worktree-commit-message';
 import { ProjectSettingsService } from '../languages/registry/project-settings.service';
+import { TasksService } from '../tasks/tasks.service';
+import type { ProjectTask } from '../tasks/task.types';
+import { isTaskEligibleForTaskWorktree } from './task-worktree';
 
 @Injectable()
 export class SessionsService implements OnModuleInit {
   /**
-   * Идущие ручные создания worktree по сессии: отправка сообщения ждёт их
-   * завершения, чтобы harness не стартовал в основном каталоге, пока ветка
-   * ещё создаётся.
+   * Идущие операции с worktree по сессии (создание/отмена): отправка сообщения
+   * ждёт их завершения, чтобы harness не стартовал в основном каталоге, пока
+   * ветка ещё создаётся или отменяется. Операции одной сессии сериализуются.
    */
   private readonly pendingWorktreeCreations = new Map<string, Promise<unknown>>();
 
@@ -62,6 +65,7 @@ export class SessionsService implements OnModuleInit {
     private readonly worktrees: WorktreesService,
     private readonly mergeJobs: WorktreeMergeJobsService,
     private readonly projectSettings: ProjectSettingsService,
+    private readonly tasks: TasksService,
   ) {}
 
   async onModuleInit(): Promise<void> {
@@ -131,37 +135,105 @@ export class SessionsService implements OnModuleInit {
     await this.sessions.update({ id: sessionId }, { preparation });
   }
 
+  /** Ставит операцию с worktree в очередь сессии (операции сериализуются). */
+  private enqueueWorktreeOp<T>(sessionId: string, task: () => Promise<T>): Promise<T> {
+    const previous = this.pendingWorktreeCreations.get(sessionId);
+    const run = (previous ? previous.catch(() => undefined) : Promise.resolve()).then(task);
+    const tracked = run.catch(() => undefined);
+    this.pendingWorktreeCreations.set(sessionId, tracked);
+    void tracked.finally(() => {
+      if (this.pendingWorktreeCreations.get(sessionId) === tracked) {
+        this.pendingWorktreeCreations.delete(sessionId);
+      }
+    });
+    return run;
+  }
+
   /**
-   * Включает режим отдельной ветки вручную (кнопка в композере), без привязки
-   * к задаче. Создаёт worktree сразу, чтобы пользователь видел ветку до первого
-   * сообщения. В одной сессии допускается один worktree: если он уже был
-   * (в том числе вмержен или потерян), повторное создание запрещено.
+   * Включает режим отдельной ветки: вручную (без `taskId`) или по задаче с
+   * флагом `worktree: true` (пред-создание из черновика композера, `taskId`).
+   * Создаёт worktree сразу, чтобы пользователь видел ветку до первого
+   * сообщения. В одной сессии допускается один worktree: если активный уже
+   * есть (вручную или по другой задаче), он идемпотентно возвращается как
+   * есть; если ветка уже использовалась (вмержена/потеряна), повторное
+   * создание запрещено.
    */
   async enableWorktree(
     ownerId: string,
     sessionId: string,
+    options?: { taskId?: string | null },
   ): Promise<{ session: Session; worktree: SessionWorktree }> {
-    const pending = this.performEnableWorktree(ownerId, sessionId);
-    this.pendingWorktreeCreations.set(sessionId, pending);
-    try {
-      return await pending;
-    } finally {
-      if (this.pendingWorktreeCreations.get(sessionId) === pending) {
-        this.pendingWorktreeCreations.delete(sessionId);
-      }
-    }
+    const taskId = options?.taskId?.trim() || null;
+    return this.enqueueWorktreeOp(sessionId, () =>
+      this.performEnableWorktree(ownerId, sessionId, taskId),
+    );
   }
 
-  /** Дожидается идущего ручного создания worktree сессии, если оно есть. */
+  /**
+   * Отменяет пред-созданный worktree до отправки первого сообщения (удаляет
+   * ветку/worktree и сбрасывает `session.worktree`). `disableAuto: true`
+   * запоминает явный отказ пользователя от автоматической ветки (тумблер
+   * выключен вручную); `disableAuto: false/undefined` — отмена из-за удаления
+   * задачи из черновика и сброс отказа. Без активного worktree идемпотентно
+   * применяет только флаг `worktreeDisabled`.
+   */
+  async cancelWorktree(
+    ownerId: string,
+    sessionId: string,
+    options?: { disableAuto?: boolean },
+  ): Promise<{ session: Session; worktree: null }> {
+    return this.enqueueWorktreeOp(sessionId, () =>
+      this.performCancelWorktree(ownerId, sessionId, options),
+    );
+  }
+
+  /** Дожидается идущей операции с worktree сессии (создание/отмена), если она есть. */
   async waitForWorktreeCreation(sessionId: string): Promise<void> {
     const pending = this.pendingWorktreeCreations.get(sessionId);
     if (!pending) return;
     await pending.catch(() => undefined);
   }
 
+  private async resolveTaskForWorktree(
+    ownerId: string,
+    projectId: string,
+    sessionId: string,
+    taskId: string,
+  ): Promise<ProjectTask> {
+    const { tasks } = await this.tasks.list(ownerId, projectId);
+    const task = tasks.find((item) => item.id === taskId);
+    if (!task) {
+      throw new BadRequestException(
+        `Задача ${taskId} не найдена в .task-manager — отдельную ветку создать нельзя`,
+      );
+    }
+    if (!task.worktree) {
+      throw new BadRequestException(
+        `У задачи «${task.title || task.id}» (${task.id}) не включён флаг «Отдельная ветка» (worktree: true)`,
+      );
+    }
+    if (!isTaskEligibleForTaskWorktree(task)) {
+      const executor = task.executingSession;
+      const executorId = executor?.id ?? null;
+      if (executorId === sessionId) {
+        throw new BadRequestException(
+          `Задача «${task.title || task.id}» (${task.id}) уже выполняется этой сессией`,
+        );
+      }
+      const who = executor
+        ? `AI-сессия «${executor.title || executor.id}» (${executor.id})`
+        : 'другая AI-сессия';
+      throw new BadRequestException(
+        `Задача «${task.title || task.id}» (${task.id}) уже находится в работе: её выполняет ${who}`,
+      );
+    }
+    return task;
+  }
+
   private async performEnableWorktree(
     ownerId: string,
     sessionId: string,
+    taskId: string | null,
   ): Promise<{ session: Session; worktree: SessionWorktree }> {
     const { session, project } = await this.findOwnedWithProject(ownerId, sessionId);
     if (session.worktree) {
@@ -180,18 +252,85 @@ export class SessionsService implements OnModuleInit {
       );
     }
 
+    const task = taskId
+      ? await this.resolveTaskForWorktree(ownerId, project.id, sessionId, taskId)
+      : null;
     const worktree = await this.worktrees.createForSession({
       sessionId,
       projectId: project.id,
       projectPath: project.path,
-      taskId: null,
+      taskId: task?.id ?? null,
+      taskTitle: task?.title ?? null,
+      taskType: task?.type ?? null,
+      taskScope: task?.scope ?? null,
       sessionTitle: session.title,
       originText: session.origin?.text ?? null,
       projectName: project.name,
     });
     session.worktree = worktree;
+    session.worktreeDisabled = false;
     const saved = await this.sessions.save(session);
     return { session: saved, worktree };
+  }
+
+  private async performCancelWorktree(
+    ownerId: string,
+    sessionId: string,
+    options?: { disableAuto?: boolean },
+  ): Promise<{ session: Session; worktree: null }> {
+    const { session, project } = await this.findOwnedWithProject(ownerId, sessionId);
+    const worktree = session.worktree;
+    if (worktree) {
+      if (worktree.mergedAt || worktree.missingAt) {
+        throw new BadRequestException(
+          'Отдельная ветка уже использовалась — отменить её нельзя',
+        );
+      }
+      if (session.opencodeSessionId) {
+        throw new BadRequestException(
+          'Отдельную ветку можно отменить только до отправки первого сообщения',
+        );
+      }
+      let userMessages = 0;
+      try {
+        userMessages = await this.messages.count({
+          where: { sessionId, role: MessageRole.USER },
+        });
+      } catch {
+        userMessages = 0;
+      }
+      if (userMessages > 0) {
+        throw new BadRequestException(
+          'Отдельную ветку можно отменить только до отправки первого сообщения',
+        );
+      }
+      const activeRun = await this.findActiveRunBySession(sessionId);
+      if (activeRun) {
+        throw new BadRequestException(
+          'Сессия ещё выполняется — дождитесь завершения или остановите генерацию',
+        );
+      }
+      try {
+        await this.worktrees.cleanup(project.path, worktree);
+      } catch {
+        // Ошибки git при отмене не должны оставлять сессию с «залипшей» веткой:
+        // запись сбрасываем, очистка best-effort.
+      }
+      session.worktree = null;
+      session.worktreeDisabled = options?.disableAuto === true;
+      const saved = await this.sessions.save(session);
+      return { session: saved, worktree: null };
+    }
+
+    if (options?.disableAuto !== undefined) {
+      const next = options.disableAuto === true;
+      if (session.worktreeDisabled !== next) {
+        session.worktreeDisabled = next;
+        const saved = await this.sessions.save(session);
+        return { session: saved, worktree: null };
+      }
+    }
+    return { session, worktree: null };
   }
 
   /**

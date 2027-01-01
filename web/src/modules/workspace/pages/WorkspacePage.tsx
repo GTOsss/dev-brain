@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import {
+  AlertTriangle,
   Check,
   FileCode2,
   FileText,
@@ -30,8 +31,14 @@ import { SpecPicker } from '@/modules/sessions/components/SpecPicker';
 import { SpecChip } from '@/modules/sessions/components/SpecChips';
 import { requestSessionContentFocus } from '@/modules/sessions/sessionFocus';
 import { describeSession } from '@/modules/sessions/sessionPresentation';
+import {
+  buildComposerTaskWarnings,
+  planAutoDraftWorktree,
+  resolveDraftTasks,
+  type ComposerTaskWarning,
+} from '@/modules/sessions/composerTaskState';
 import { CommitMainView, GitHistoryMainView } from '@/modules/git';
-import { TasksMainView } from '@/modules/tasks';
+import { TasksMainView, useTasksStore } from '@/modules/tasks';
 import { SpecMainView } from '@/modules/spec';
 import { useWorkspaceStore } from '@/modules/workspace/store';
 import type { OpencodeContextUsage } from '@/shared/types';
@@ -123,7 +130,8 @@ export function WorkspacePage() {
     permissions,
     liveContextUsage,
     stopping,
-    enablingWorktree,
+    worktreeBusy,
+    worktreeErrors,
     mergingWorktree,
     connected,
     error: sessionError,
@@ -133,6 +141,7 @@ export function WorkspacePage() {
     cancelForm,
     replyPermission,
     enableWorktree,
+    cancelWorktree,
     mergeWorktree,
     setHarnessPreset,
     setSafeMode,
@@ -160,11 +169,18 @@ export function WorkspacePage() {
     useState<ComposerInsertRequest | null>(null);
   const [composerSpecPaths, setComposerSpecPaths] = useState<string[]>([]);
   const [composerTaskPaths, setComposerTaskPaths] = useState<string[]>([]);
+  const [composerTaskPathsSessionId, setComposerTaskPathsSessionId] = useState<string | null>(
+    null,
+  );
   const tasksMainView = useWorkspaceStore((s) => s.tasksMainView);
+  const tasks = useTasksStore((s) => s.tasks);
+  const tasksLoading = useTasksStore((s) => s.loading);
   const presetMenuRef = useRef<HTMLDivElement | null>(null);
   const panelRef = useRef<HTMLDivElement | null>(null);
   const previousSessionRef = useRef<string | null>(null);
   const specInsertCounterRef = useRef(0);
+  const precreateAttemptsRef = useRef<Set<string>>(new Set());
+  const activeSessionIdRef = useRef<string | null>(null);
 
   useEffect(() => {
     if (!presetMenuOpen) return;
@@ -197,6 +213,7 @@ export function WorkspacePage() {
   }, []);
 
   const handleComposerTaskPathsChange = useCallback((taskPaths: string[]) => {
+    setComposerTaskPathsSessionId(activeSessionIdRef.current);
     setComposerTaskPaths((previous) => {
       if (
         previous.length === taskPaths.length &&
@@ -250,6 +267,98 @@ export function WorkspacePage() {
   const dockFixed = Boolean(activeSession?.safeMode);
   const chatVisible = Boolean(activeSession) && activePanel === 'ai';
   const activeSessionSafeMode = Boolean(activeSession?.safeMode);
+  const sessionStarted = Boolean(
+    activeSession &&
+      (activeSession.opencodeSessionId ||
+        activeSession.origin ||
+        messages.length > 0 ||
+        pending),
+  );
+  const activeSessionIdForTasks = activeSession?.id ?? null;
+  activeSessionIdRef.current = activeSessionIdForTasks;
+  const activeComposerTaskPaths = useMemo(
+    () =>
+      activeSessionIdForTasks && composerTaskPathsSessionId === activeSessionIdForTasks
+        ? composerTaskPaths
+        : [],
+    [activeSessionIdForTasks, composerTaskPathsSessionId, composerTaskPaths],
+  );
+  const draftTasks = useMemo(
+    () => resolveDraftTasks(tasks, activeComposerTaskPaths),
+    [tasks, activeComposerTaskPaths],
+  );
+  const draftTaskIds = useMemo(
+    () => draftTasks.map((task) => task.id),
+    [draftTasks],
+  );
+  const draftWorktreeTasks = useMemo(
+    () => draftTasks.filter((task) => task.worktree === true),
+    [draftTasks],
+  );
+  const composerTaskWarnings = useMemo<ComposerTaskWarning[]>(
+    () =>
+      buildComposerTaskWarnings(tasks, activeComposerTaskPaths, activeSession?.id ?? null, {
+        tasksLoading,
+      }),
+    [tasks, activeComposerTaskPaths, activeSession?.id, tasksLoading],
+  );
+
+  // Автоматическое пред-создание worktree по задаче из черновика и его отмена
+  // при удалении чипа/смене набора задач — до отправки первого сообщения.
+  useEffect(() => {
+    if (!activeSession) return;
+    const sessionId = activeSession.id;
+    const sessionPrefix = `${sessionId}:`;
+    const activeWorktree = activeSession.worktree;
+    for (const key of Array.from(precreateAttemptsRef.current)) {
+      if (!key.startsWith(sessionPrefix)) continue;
+      const rest = key.slice(sessionPrefix.length);
+      if (rest.startsWith('cancel:')) {
+        const branch = rest.slice('cancel:'.length);
+        const wt = activeWorktree;
+        const stillActive = Boolean(
+          wt && !wt.mergedAt && !wt.missingAt && wt.branch === branch,
+        );
+        if (!stillActive || draftWorktreeTasks.length > 0) {
+          precreateAttemptsRef.current.delete(key);
+        }
+      } else if (rest === 'clear-disable') {
+        if (
+          activeSession.worktreeDisabled !== true ||
+          draftWorktreeTasks.length > 0
+        ) {
+          precreateAttemptsRef.current.delete(key);
+        }
+      } else if (!draftTaskIds.includes(rest)) {
+        precreateAttemptsRef.current.delete(key);
+      }
+    }
+    const plan = planAutoDraftWorktree({
+      sessionId,
+      worktree: activeSession.worktree ?? null,
+      worktreeDisabled: activeSession.worktreeDisabled === true,
+      sessionStarted,
+      busy: Boolean(worktreeBusy[sessionId]),
+      draftTaskIds,
+      draftWorktreeTasks,
+      attemptedKeys: precreateAttemptsRef.current,
+    });
+    if (!plan) return;
+    precreateAttemptsRef.current.add(plan.key);
+    if (plan.type === 'create') {
+      void enableWorktree(sessionId, { taskId: plan.taskId }).catch(() => undefined);
+    } else {
+      void cancelWorktree(sessionId, { disableAuto: plan.disableAuto }).catch(() => undefined);
+    }
+  }, [
+    activeSession,
+    sessionStarted,
+    worktreeBusy,
+    draftTaskIds,
+    draftWorktreeTasks,
+    enableWorktree,
+    cancelWorktree,
+  ]);
 
   // Видимость открытого чата: панель `ai` активна, сайдбар видим, окно/вкладка
   // активны. Видимый чат помечает сессию прочитанной и не становится
@@ -820,44 +929,78 @@ export function WorkspacePage() {
         </div>
       </div>
 
-      {messagesLoading ? (
-        <div
-          data-chat-scroll="true"
-          tabIndex={-1}
-          className="min-h-0 flex-1 overflow-y-auto p-5 text-sm text-slate-500 outline-none"
-        >
-          Загрузка сообщений…
-        </div>
-      ) : hasChatContent ? (
-        <SessionMessageList
-          sessionId={activeSession.id}
-          messages={messages}
-          streaming={streaming}
-          reasoningStreaming={reasoningStreaming}
-          liveStatus={liveStatus}
-          pending={pending}
-          liveActions={liveActions}
-          liveTimeline={liveTimeline}
-          error={sessionError}
-          projectPath={activeProject.path}
-          rawTools={rawTools}
-        />
-      ) : (
-        <SpecPicker
-          key={`${activeProject.id}:${activeSession.id}`}
-          projectId={activeProject.id}
-          projectPath={activeProject.path}
-          fullWidth={fullWidth}
-          selectedPaths={composerSpecPaths}
-          selectedTaskPaths={composerTaskPaths}
-          onInsertPaths={(relativePaths) =>
-            requestSpecChange({ insert: relativePaths })
-          }
-          onRemovePaths={(relativePaths) =>
-            requestSpecChange({ remove: relativePaths })
-          }
-        />
-      )}
+      <div
+        data-session-content-area="true"
+        className="relative flex min-h-0 flex-1 flex-col overflow-hidden"
+      >
+        {messagesLoading ? (
+          <div
+            data-chat-scroll="true"
+            tabIndex={-1}
+            className="min-h-0 flex-1 overflow-y-auto p-5 text-sm text-slate-500 outline-none"
+          >
+            Загрузка сообщений…
+          </div>
+        ) : hasChatContent ? (
+          <SessionMessageList
+            sessionId={activeSession.id}
+            messages={messages}
+            streaming={streaming}
+            reasoningStreaming={reasoningStreaming}
+            liveStatus={liveStatus}
+            pending={pending}
+            liveActions={liveActions}
+            liveTimeline={liveTimeline}
+            error={sessionError}
+            projectPath={activeProject.path}
+            rawTools={rawTools}
+          />
+        ) : (
+          <SpecPicker
+            key={`${activeProject.id}:${activeSession.id}`}
+            projectId={activeProject.id}
+            projectPath={activeProject.path}
+            fullWidth={fullWidth}
+            selectedPaths={composerSpecPaths}
+            selectedTaskPaths={activeComposerTaskPaths}
+            onInsertPaths={(relativePaths) =>
+              requestSpecChange({ insert: relativePaths })
+            }
+            onRemovePaths={(relativePaths) =>
+              requestSpecChange({ remove: relativePaths })
+            }
+          />
+        )}
+        {composerTaskWarnings.length > 0 && (
+          <div
+            data-composer-task-warnings="true"
+            className="pointer-events-none absolute bottom-3 right-4 z-20 flex w-full max-w-md flex-col items-end gap-1.5"
+          >
+            {composerTaskWarnings.map((warning) => (
+              <div
+                key={`${warning.kind}:${warning.taskId}`}
+                data-composer-task-warning={warning.kind}
+                data-composer-task-status={warning.status}
+                data-composer-task-id={warning.taskId}
+                data-composer-task-executing-session={
+                  warning.executingSessionId ?? undefined
+                }
+                title={warning.message}
+                className={`flex max-w-full items-start gap-1.5 rounded-lg border px-2.5 py-1.5 text-[11px] leading-snug shadow-lg ${
+                  warning.kind === 'preparation'
+                    ? 'border-amber-500/50 bg-amber-950/85 text-amber-100'
+                    : warning.kind === 'in-progress'
+                      ? 'border-orange-500/50 bg-orange-950/85 text-orange-100'
+                      : 'border-rose-500/50 bg-rose-950/85 text-rose-100'
+                }`}
+              >
+                <AlertTriangle size={13} className="mt-0.5 shrink-0" />
+                <span className="min-w-0 break-words">{warning.message}</span>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
 
       <div
         data-session-dock="true"
@@ -901,10 +1044,20 @@ export function WorkspacePage() {
             safeMode={Boolean(activeSession.safeMode)}
             onToggleSafeMode={() => void setSafeMode(!activeSession.safeMode)}
             worktree={activeSession.worktree ?? null}
+            worktreeDisabled={activeSession.worktreeDisabled === true}
+            sessionStarted={sessionStarted}
             onEnableWorktree={() => {
-              void enableWorktree(activeSession.id).catch(() => undefined);
+              void enableWorktree(activeSession.id, {
+                taskId: draftWorktreeTasks[0]?.id ?? null,
+              }).catch(() => undefined);
             }}
-            enablingWorktree={enablingWorktree}
+            onDisableWorktree={() => {
+              void cancelWorktree(activeSession.id, { disableAuto: true }).catch(
+                () => undefined,
+              );
+            }}
+            enablingWorktree={Boolean(worktreeBusy[activeSession.id])}
+            worktreeError={worktreeErrors[activeSession.id] ?? null}
             showAltShortcut={altHeld}
             contextUsage={contextUsage}
             onSend={sendMessage}

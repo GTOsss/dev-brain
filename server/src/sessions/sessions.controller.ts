@@ -19,6 +19,8 @@ import { SessionsService } from './sessions.service';
 import { SessionsGateway } from './sessions.gateway';
 import { CreateSessionDto } from './dto/create-session.dto';
 import { UpdateSessionDto } from './dto/update-session.dto';
+import { EnableWorktreeDto } from './dto/enable-worktree.dto';
+import { CancelWorktreeDto } from './dto/cancel-worktree.dto';
 import { ActionCommentsService } from '../action-comments/action-comments.service';
 import { HarnessPresetsService } from '../harness/harness-presets.service';
 import type { OpencodeActionComment } from '../opencode/opencode.types';
@@ -47,7 +49,12 @@ export class SessionsController {
     const sessions = await this.sessions.findAll(user.id, projectId);
     const changed = await this.sessions.reconcileWorktrees(sessions);
     for (const session of changed) {
-      this.gateway.notifySessionWorktree(user.id, session.id, session.worktree);
+      this.gateway.notifySessionWorktree(
+        user.id,
+        session.id,
+        session.worktree,
+        session.worktreeDisabled === true,
+      );
     }
     return sessions;
   }
@@ -85,9 +92,36 @@ export class SessionsController {
   async enableWorktree(
     @CurrentUser() user: JwtUser,
     @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto?: EnableWorktreeDto,
   ) {
-    const result = await this.sessions.enableWorktree(user.id, id);
-    this.gateway.notifySessionWorktree(user.id, id, result.session.worktree);
+    const result = await this.sessions.enableWorktree(user.id, id, {
+      taskId: dto?.taskId ?? null,
+    });
+    this.gateway.notifySessionWorktree(
+      user.id,
+      id,
+      result.session.worktree,
+      result.session.worktreeDisabled === true,
+    );
+    return result;
+  }
+
+  @Delete(':id/worktree')
+  @HttpCode(200)
+  async cancelWorktree(
+    @CurrentUser() user: JwtUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto?: CancelWorktreeDto,
+  ) {
+    const result = await this.sessions.cancelWorktree(user.id, id, {
+      disableAuto: dto?.disableAuto,
+    });
+    this.gateway.notifySessionWorktree(
+      user.id,
+      id,
+      result.session.worktree,
+      result.session.worktreeDisabled === true,
+    );
     return result;
   }
 

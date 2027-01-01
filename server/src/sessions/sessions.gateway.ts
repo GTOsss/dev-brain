@@ -30,6 +30,7 @@ import { ActionCommentsService, resolveCliAction } from '../action-comments/acti
 import { TasksService } from '../tasks/tasks.service';
 import { WorktreesService } from '../worktrees/worktrees.service';
 import type { SessionWorktree } from '../worktrees/worktree.types';
+import { shouldAutoCreateWorktreeOnSend } from './task-worktree';
 import { existsSync } from 'fs';
 import { MessageRole } from '../entities/message.entity';
 import { UserRole } from '../entities/user.entity';
@@ -330,10 +331,12 @@ export class SessionsGateway implements OnGatewayConnection, OnGatewayDisconnect
     ownerId: string,
     sessionId: string,
     worktree: SessionWorktree | null,
+    worktreeDisabled?: boolean,
   ): void {
     this.server?.to(this.userRoom(ownerId)).emit('session:updated', {
       sessionId,
       worktree,
+      ...(typeof worktreeDisabled === 'boolean' ? { worktreeDisabled } : {}),
     });
   }
 
@@ -456,7 +459,14 @@ export class SessionsGateway implements OnGatewayConnection, OnGatewayDisconnect
     worktree: SessionWorktree,
     session: { title: string; origin?: SessionOrigin | null },
   ): SessionWorktree | null {
-    if (worktree.taskId || worktree.mergedAt || worktree.missingAt) return null;
+    if (worktree.mergedAt || worktree.missingAt) return null;
+    const sessionTitle = cleanSessionTitle(session.title) || null;
+    if (worktree.taskId) {
+      // Задачный worktree мог быть пред-создан до первого сообщения:
+      // дозаполняем только заголовок сессии, метаданные задачи не трогаем.
+      if ((worktree.sessionTitle ?? null) === sessionTitle) return null;
+      return { ...worktree, sessionTitle };
+    }
     const storedTaskTitle = (worktree.taskTitle ?? '').trim();
     const storedSessionTitle = cleanSessionTitle(worktree.sessionTitle);
     const unresolved =
@@ -468,7 +478,6 @@ export class SessionsGateway implements OnGatewayConnection, OnGatewayDisconnect
       title: session.title,
       originText: session.origin?.text ?? '',
     });
-    const sessionTitle = cleanSessionTitle(session.title) || null;
     if (
       (worktree.taskTitle ?? null) === taskTitle &&
       (worktree.sessionTitle ?? null) === sessionTitle
@@ -939,9 +948,10 @@ export class SessionsGateway implements OnGatewayConnection, OnGatewayDisconnect
           originTasks.length > 0
             ? await this.findReferencedTasks(user.id, project.id, originTasks)
             : [];
-        // Проверка статуса задачи действует до первого запуска harness / создания
-        // ветки: повторные сообщения в уже идущей сессии продолжают диалог.
-        const gateTaskStatus = !session.opencodeSessionId && !activeWorktree;
+        // Проверка статуса задачи действует до первого запуска harness: повторные
+        // сообщения в уже идущей сессии продолжают диалог. Пред-созданный из
+        // черновика worktree (activeWorktree без opencodeSessionId) гейт не отключает.
+        const gateTaskStatus = !session.opencodeSessionId;
         if (gateTaskStatus && referencedTasks.length > 0) {
           // Задача в статусе «В работе» выполняется другой AI-сессией — не даём
           // запустить её повторно. Активная сессия-исполнитель продолжает работу.
@@ -1002,8 +1012,19 @@ export class SessionsGateway implements OnGatewayConnection, OnGatewayDisconnect
               `Каталог worktree сессии не найден: ${activeWorktree.path ?? '—'}`,
             );
           }
+          if (!session.opencodeSessionId) {
+            await this.worktrees
+              .syncTaskFilesIntoWorktree(project.path, activeWorktree.path)
+              .catch(() => undefined);
+          }
           runProjectPath = activeWorktree.path;
-        } else if (!session.worktree && originTasks.length > 0) {
+        } else if (
+          shouldAutoCreateWorktreeOnSend({
+            worktree: session.worktree,
+            worktreeDisabled: session.worktreeDisabled,
+          }) &&
+          originTasks.length > 0
+        ) {
           const worktreeTask = session.preparation
             ? referencedTasks.find(
                 (task) =>
@@ -1025,7 +1046,7 @@ export class SessionsGateway implements OnGatewayConnection, OnGatewayDisconnect
             });
             await this.sessions.setSessionWorktree(sessionId, worktree);
             session.worktree = worktree;
-            this.notifySessionWorktree(user.id, sessionId, worktree);
+            this.notifySessionWorktree(user.id, sessionId, worktree, false);
             runProjectPath = worktree.path ?? project.path;
           }
         }
