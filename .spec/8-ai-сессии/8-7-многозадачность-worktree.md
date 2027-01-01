@@ -410,7 +410,12 @@
   mutex проекта. Запись журнала идёт через temp+rename (`writeJsonAtomic`), но на Windows
   при ошибке `rename` целевой файл предварительно удаляется (`fs.rm`) и `rename`
   повторяется — в этот момент читатель может увидеть отсутствие файла; `readJsonFile`
-  трактует любую ошибку чтения/парсинга как `null`. Worker пишет стадию до/после
+  трактует любую ошибку чтения/парсинга как `null`. Если `DATA_DIR` находится внутри
+  вмерживаемого репозитория, файлы `merge-jobs`/`merge-batches`/`merge-conflicts` могут
+  попасть в `git stash push --include-untracked` legacy-пути (без `baseSnapshot`), если не
+  игнорируются git, — на время stash job-файл исчезает с диска (в этом репозитории
+  `data/merge-jobs/`, `data/merge-batches/`, `data/merge-conflicts/` добавлены в
+  `.gitignore`). Worker пишет стадию до/после
   необратимого шага (write-ahead). Поля job'а:
   `jobId`, `sessionId`, `projectPath`, `branch`, `baseBranch`, `commitMessage`,
   `worktreePath`, `expectedHead`, `newCommit`, `stashRef`, `stashMessage`,
@@ -1287,8 +1292,14 @@ worktree без задачи: `type: chore`, `scope` = slug имени прое�
   `.dev-brain/logs/worktree-merge.log` копят файлы/строки по всем попыткам (очистка
   старых записей не автоматизирована). Если API упал, а worker ещё жив, на
   `GET /sessions`/повторном запросе сервер ждёт его завершения; `worktree/merge-status`,
-  наоборот, не блокируется на живом worker'е. Ложный `NOT_FOUND` при чтении только что
-  созданного/перезаписываемого job-файла — задача `t-20261231-024927`.
+  наоборот, не блокируется на живом worker'е. `waitForJob` трактует первый же
+  `readJob === null` как `NOT_FOUND` для активного job'а (`readJsonFile` возвращает `null`
+  на любую ошибку чтения/парсинга), поэтому ложный `NOT_FOUND` возможен при временном
+  исчезновении job-файла: окно `fs.rm`+`rename` в `writeJsonAtomic` на Windows или удаление
+  `data/merge-jobs/**` через `git stash push --include-untracked` legacy-пути, когда
+  `DATA_DIR` лежит внутри вмерживаемого репозитория без игнора (инцидент
+  `job-1798685292494-717c6afc`). Устойчивость `waitForJob` и защита `DATA_DIR` от stash —
+  задача `t-20261231-024927`.
 - Сверка с git на `GET /sessions` ленивая (при чтении списка), фонового watcher нет.
   Если ветку удалили вручную уже после того, как её коммиты были вмержены, отличить это
   от потери ветки нельзя: запись получает `missingAt` («ветка потеряна»), а не `mergedAt`.
