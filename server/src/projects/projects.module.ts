@@ -8,9 +8,11 @@ import { FolderBrowserService } from './folder-browser.service';
 import { ProjectFilesService } from './project-files.service';
 import { ProjectGitService } from './project-git.service';
 import { ProjectSystemFilesService } from './project-system-files.service';
+import { HarnessModule } from '../harness/harness.module';
+import { OpencodeModule } from '../opencode/opencode.module';
 
 @Module({
-  imports: [TypeOrmModule.forFeature([Project]), AuthModule],
+  imports: [TypeOrmModule.forFeature([Project]), AuthModule, HarnessModule, OpencodeModule],
   controllers: [ProjectsController],
   providers: [
     ProjectsService,

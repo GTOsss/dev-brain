@@ -295,6 +295,11 @@ export interface GitCommitResult {
   status: ProjectGitCommitStatus;
 }
 
+export interface GitCommitMessageResult {
+  message: string;
+  model?: string;
+}
+
 export interface GitRollbackResult {
   ok: boolean;
   rolledBack: string[];

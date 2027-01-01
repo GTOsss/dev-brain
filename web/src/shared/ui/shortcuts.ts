@@ -30,6 +30,20 @@ export function isCopyRelativePathShortcut(event: KeyboardEvent): boolean {
   return key === 'c' || key === 'с';
 }
 
+export const COMMIT_MESSAGE_GENERATE_SHORTCUT = 'Ctrl+Alt+G';
+
+/**
+ * Ctrl/Cmd+Alt+G — сгенерировать сообщение коммита через LLM в режиме коммита.
+ * Основной критерий — физический code (`KeyG`), без Shift и AltGraph.
+ */
+export function isGenerateCommitMessageShortcut(event: KeyboardEvent): boolean {
+  if (event.getModifierState('AltGraph')) return false;
+  if (!(event.ctrlKey || event.metaKey) || !event.altKey || event.shiftKey) {
+    return false;
+  }
+  return event.code === 'KeyG';
+}
+
 export type PanelResizeDirection = 'shrink' | 'grow';
 
 /**

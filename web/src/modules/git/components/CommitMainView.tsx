@@ -7,6 +7,7 @@ import {
   History,
   Loader2,
   RefreshCw,
+  Sparkles,
   Undo2,
   X,
 } from 'lucide-react';
@@ -15,6 +16,10 @@ import type { ProjectGitChangeEntry } from '@/shared/types';
 import { useWorkspaceStore } from '@/modules/workspace/store';
 import { useGitCommitStore } from '@/modules/git/store';
 import { CommitDiffViewer } from '@/modules/git/components/CommitDiffViewer';
+import {
+  COMMIT_MESSAGE_GENERATE_SHORTCUT,
+  isGenerateCommitMessageShortcut,
+} from '@/shared/ui/shortcuts';
 
 const ROLLBACK_PREVIEW_LIMIT = 8;
 const EMPTY_ENTRIES: ProjectGitChangeEntry[] = [];
@@ -31,12 +36,14 @@ export function CommitMainView() {
     committing,
     rollingBack,
     staging,
+    generatingMessage,
     actionError,
     notice,
     ensureProject,
     loadStatus,
     setMessage,
     setAmend,
+    generateMessage,
     commit,
     rollback,
     initRepository,
@@ -56,7 +63,7 @@ export function CommitMainView() {
   const commitMenuRef = useRef<HTMLDivElement | null>(null);
 
   const entries = status?.entries ?? EMPTY_ENTRIES;
-  const busy = committing || rollingBack || staging;
+  const busy = committing || rollingBack || staging || generatingMessage;
 
   const selectedPaths = useMemo(
     () => entries.filter((entry) => checked[entry.path]).map((entry) => entry.path),
@@ -89,6 +96,7 @@ export function CommitMainView() {
         !current.open ||
         current.committing ||
         current.rollingBack ||
+        current.generatingMessage ||
         current.statusLoading ||
         current.statusRefreshing
       ) {
@@ -129,6 +137,23 @@ export function CommitMainView() {
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
+      if (isGenerateCommitMessageShortcut(event)) {
+        if (confirmRollback || historyOpen || commitMenuOpen) return;
+        event.preventDefault();
+        if (event.repeat) return;
+        const current = useGitCommitStore.getState();
+        if (
+          current.committing ||
+          current.rollingBack ||
+          current.staging ||
+          current.generatingMessage
+        ) {
+          return;
+        }
+        void current.generateMessage();
+        return;
+      }
+
       if (event.key === 'Escape') {
         if (confirmRollback) {
           event.preventDefault();
@@ -155,7 +180,7 @@ export function CommitMainView() {
           return;
         }
         const current = useGitCommitStore.getState();
-        if (current.committing || current.rollingBack) return;
+        if (current.committing || current.rollingBack || current.generatingMessage) return;
         event.preventDefault();
         closeCommitPanel();
         return;
@@ -164,7 +189,7 @@ export function CommitMainView() {
       if (event.key === 'F5' && !confirmRollback) {
         event.preventDefault();
         const current = useGitCommitStore.getState();
-        if (!current.committing && !current.rollingBack) {
+        if (!current.committing && !current.rollingBack && !current.generatingMessage) {
           void current.loadStatus();
         }
         return;
@@ -179,7 +204,7 @@ export function CommitMainView() {
         event.preventDefault();
         if (confirmRollback) return;
         const current = useGitCommitStore.getState();
-        if (current.committing || current.rollingBack) return;
+        if (current.committing || current.rollingBack || current.generatingMessage) return;
         void current.commit({ push: false });
       }
     };
@@ -320,59 +345,79 @@ export function CommitMainView() {
               placeholder="Сообщение коммита…"
               rows={3}
               disabled={busy}
-              className="max-h-[220px] min-h-[88px] w-full resize-y rounded-lg border border-slate-700 bg-[#1e1f22] px-3 py-2 pr-10 text-sm leading-6 text-slate-200 outline-none transition placeholder:text-slate-500 focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 disabled:cursor-default disabled:opacity-60"
+              className="max-h-[220px] min-h-[88px] w-full resize-y rounded-lg border border-slate-700 bg-[#1e1f22] px-3 py-2 pr-16 text-sm leading-6 text-slate-200 outline-none transition placeholder:text-slate-500 focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 disabled:cursor-default disabled:opacity-60"
             />
 
-            <div ref={historyRef} className="absolute right-1.5 top-1.5">
+            <div className="absolute right-1.5 top-1.5 flex items-center gap-0.5">
               <button
                 type="button"
-                title="История сообщений коммита"
-                aria-label="История сообщений коммита"
-                aria-expanded={historyOpen}
+                title={`Сгенерировать сообщение коммита (${COMMIT_MESSAGE_GENERATE_SHORTCUT})`}
+                aria-label="Сгенерировать сообщение коммита"
                 disabled={busy}
                 onClick={() => {
-                  setHistoryOpen((open) => !open);
-                  setCommitMenuOpen(false);
+                  setHistoryOpen(false);
+                  void generateMessage();
                 }}
-                className={`rounded p-1 transition disabled:cursor-default disabled:opacity-40 ${
-                  historyOpen
-                    ? 'bg-blue-600/20 text-blue-300'
-                    : 'text-slate-400 hover:bg-white/10 hover:text-white'
-                }`}
+                className="rounded p-1 text-slate-400 transition hover:bg-white/10 hover:text-white disabled:cursor-default disabled:opacity-40"
               >
-                <History size={14} />
+                {generatingMessage ? (
+                  <Loader2 size={14} className="animate-spin" />
+                ) : (
+                  <Sparkles size={14} />
+                )}
               </button>
 
-              {historyOpen && (
-                <div className="absolute right-0 top-full z-30 mt-1 max-h-64 w-80 overflow-y-auto rounded-lg border border-slate-700 bg-[#2b2d30] p-1 shadow-2xl">
-                  <div className="px-2 pb-1 pt-0.5 text-[10px] font-semibold uppercase tracking-wider text-slate-500">
-                    Последние сообщения
+              <div ref={historyRef} className="relative">
+                <button
+                  type="button"
+                  title="История сообщений коммита"
+                  aria-label="История сообщений коммита"
+                  aria-expanded={historyOpen}
+                  disabled={busy}
+                  onClick={() => {
+                    setHistoryOpen((open) => !open);
+                    setCommitMenuOpen(false);
+                  }}
+                  className={`rounded p-1 transition disabled:cursor-default disabled:opacity-40 ${
+                    historyOpen
+                      ? 'bg-blue-600/20 text-blue-300'
+                      : 'text-slate-400 hover:bg-white/10 hover:text-white'
+                  }`}
+                >
+                  <History size={14} />
+                </button>
+
+                {historyOpen && (
+                  <div className="absolute right-0 top-full z-30 mt-1 max-h-64 w-80 overflow-y-auto rounded-lg border border-slate-700 bg-[#2b2d30] p-1 shadow-2xl">
+                    <div className="px-2 pb-1 pt-0.5 text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+                      Последние сообщения
+                    </div>
+                    {recentMessages.length === 0 ? (
+                      <div className="px-2 py-1.5 text-xs text-slate-500">
+                        История сообщений пуста
+                      </div>
+                    ) : (
+                      <div className="flex flex-col gap-0.5">
+                        {recentMessages.map((recent) => (
+                          <button
+                            key={recent}
+                            type="button"
+                            title={recent}
+                            onClick={() => {
+                              setMessage(recent);
+                              setHistoryOpen(false);
+                              textareaRef.current?.focus({ preventScroll: true });
+                            }}
+                            className="w-full truncate rounded px-2 py-1.5 text-left text-xs text-slate-300 transition hover:bg-white/10 hover:text-white"
+                          >
+                            {recent}
+                          </button>
+                        ))}
+                      </div>
+                    )}
                   </div>
-                  {recentMessages.length === 0 ? (
-                    <div className="px-2 py-1.5 text-xs text-slate-500">
-                      История сообщений пуста
-                    </div>
-                  ) : (
-                    <div className="flex flex-col gap-0.5">
-                      {recentMessages.map((recent) => (
-                        <button
-                          key={recent}
-                          type="button"
-                          title={recent}
-                          onClick={() => {
-                            setMessage(recent);
-                            setHistoryOpen(false);
-                            textareaRef.current?.focus({ preventScroll: true });
-                          }}
-                          className="w-full truncate rounded px-2 py-1.5 text-left text-xs text-slate-300 transition hover:bg-white/10 hover:text-white"
-                        >
-                          {recent}
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              )}
+                )}
+              </div>
             </div>
           </div>
 

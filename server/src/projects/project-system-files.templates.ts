@@ -368,7 +368,7 @@ spec:
 - Не удалять выполненные задачи и не оставлять их в \`draft\`/\`ready\` после успешного
   выполнения — для этого есть поле \`status: done\`.`;
 
-const COMMIT_SKILL = `---
+export const COMMIT_SKILL = `---
 name: Commit
 description: Как коммитить изменения — Conventional Commits, описание на русском
 ---

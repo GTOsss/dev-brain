@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import type { GitProjectSettings } from '@dev-brain/language-core';
 import { api } from '@/shared/api/client';
 import type {
+  GitCommitMessageResult,
   GitCommitResult,
   GitRollbackResult,
   GitStageResult,
@@ -73,6 +74,7 @@ interface GitCommitState {
   committing: boolean;
   rollingBack: boolean;
   staging: boolean;
+  generatingMessage: boolean;
   actionError: string | null;
   notice: GitCommitNotice | null;
   viewMode: CommitViewMode;
@@ -91,6 +93,7 @@ interface GitCommitState {
   toggleViewMode: () => void;
   setMessage: (message: string) => void;
   setAmend: (amend: boolean) => void;
+  generateMessage: () => Promise<void>;
   refresh: () => Promise<void>;
   commit: (options?: CommitOptions) => Promise<boolean>;
   rollback: () => Promise<boolean>;
@@ -145,6 +148,7 @@ function resetProjectState(projectId: string) {
     committing: false,
     rollingBack: false,
     staging: false,
+    generatingMessage: false,
     actionError: null,
     notice: null,
   };
@@ -190,6 +194,7 @@ export const useGitCommitStore = create<GitCommitState>((set, get) => ({
   committing: false,
   rollingBack: false,
   staging: false,
+  generatingMessage: false,
   actionError: null,
   notice: null,
   viewMode: readViewMode(),
@@ -213,6 +218,7 @@ export const useGitCommitStore = create<GitCommitState>((set, get) => ({
       statusRefreshing: false,
       diffLoading: false,
       staging: false,
+      generatingMessage: false,
       actionError: null,
       notice: null,
     });
@@ -432,6 +438,53 @@ export const useGitCommitStore = create<GitCommitState>((set, get) => ({
     }
   },
 
+  generateMessage: async () => {
+    const state = get();
+    const projectId = state.projectId;
+    if (
+      !projectId ||
+      state.generatingMessage ||
+      state.committing ||
+      state.rollingBack ||
+      state.staging
+    ) {
+      return;
+    }
+
+    const selected = state.status
+      ? state.status.entries
+          .filter((entry) => state.checked[entry.path])
+          .map((entry) => entry.path)
+      : [];
+    if (selected.length === 0) {
+      set({ actionError: 'Выберите файлы для генерации сообщения коммита' });
+      return;
+    }
+
+    set({ generatingMessage: true, actionError: null, notice: null });
+    try {
+      const result = await api<GitCommitMessageResult>(
+        `/projects/${projectId}/git-commit-message`,
+        {
+          method: 'POST',
+          body: JSON.stringify({ files: selected }),
+        },
+      );
+      if (get().projectId !== projectId) return;
+      set({ generatingMessage: false });
+      get().setMessage(result.message);
+    } catch (error) {
+      if (get().projectId !== projectId) return;
+      set({
+        generatingMessage: false,
+        actionError:
+          error instanceof Error
+            ? error.message
+            : 'Не удалось сгенерировать сообщение коммита',
+      });
+    }
+  },
+
   refresh: async () => {
     set({ actionError: null, notice: null });
     await get().loadStatus();
@@ -440,7 +493,15 @@ export const useGitCommitStore = create<GitCommitState>((set, get) => ({
   commit: async (options = {}) => {
     const state = get();
     const projectId = state.projectId;
-    if (!projectId || state.committing || state.rollingBack || state.staging) return false;
+    if (
+      !projectId ||
+      state.committing ||
+      state.rollingBack ||
+      state.staging ||
+      state.generatingMessage
+    ) {
+      return false;
+    }
 
     const message = state.message.trim();
     const selected = state.status
@@ -526,7 +587,14 @@ export const useGitCommitStore = create<GitCommitState>((set, get) => ({
   rollback: async () => {
     const state = get();
     const projectId = state.projectId;
-    if (!projectId || state.committing || state.rollingBack || state.staging || !state.status) {
+    if (
+      !projectId ||
+      state.committing ||
+      state.rollingBack ||
+      state.staging ||
+      state.generatingMessage ||
+      !state.status
+    ) {
       return false;
     }
 
@@ -604,7 +672,7 @@ export const useGitCommitStore = create<GitCommitState>((set, get) => ({
     const state = get();
     const affectsCommitPanel = state.open && state.projectId === projectId;
     if (affectsCommitPanel) {
-      if (state.staging || state.committing || state.rollingBack) {
+      if (state.staging || state.committing || state.rollingBack || state.generatingMessage) {
         return { ok: false, staged: [] };
       }
       set({ staging: true, actionError: null, notice: null });

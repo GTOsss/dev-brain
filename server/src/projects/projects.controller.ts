@@ -20,6 +20,7 @@ import { ProjectFilesService } from './project-files.service';
 import { ProjectGitService } from './project-git.service';
 import { CreateProjectDto } from './dto/create-project.dto';
 import { GitCommitDto } from './dto/git-commit.dto';
+import { GitCommitMessageDto } from './dto/git-commit-message.dto';
 import { GitRollbackDto } from './dto/git-rollback.dto';
 import { GitStageDto } from './dto/git-stage.dto';
 import { SaveFileDto } from './dto/save-file.dto';
@@ -220,6 +221,16 @@ export class ProjectsController {
     @Body() dto: GitCommitDto,
   ) {
     return this.projectGit.commit(user.id, id, dto);
+  }
+
+  @Post(':id/git-commit-message')
+  @HttpCode(200)
+  gitCommitMessage(
+    @CurrentUser() user: JwtUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: GitCommitMessageDto,
+  ) {
+    return this.projectGit.generateCommitMessage(user.id, id, dto);
   }
 
   @Post(':id/git-stage')
