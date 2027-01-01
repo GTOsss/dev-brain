@@ -100,13 +100,15 @@ export type SessionToolbarShortcut =
   | 'auto-scroll'
   | 'unlimited-height'
   | 'always-open-actions'
-  | 'worktree';
+  | 'worktree'
+  | 'worktree-merge';
 
 export const SESSION_SAFE_MODE_SHORTCUT = 'Alt+S';
 export const SESSION_AUTO_SCROLL_SHORTCUT = 'Alt+A';
 export const SESSION_UNLIMITED_HEIGHT_SHORTCUT = 'Alt+H';
 export const SESSION_ALWAYS_OPEN_ACTIONS_SHORTCUT = 'Alt+R';
 export const SESSION_WORKTREE_SHORTCUT = 'Alt+W';
+export const SESSION_WORKTREE_MERGE_SHORTCUT = 'Alt+M';
 
 /**
  * Alt-связки панели AI-сессий. Клавиши определяем по физическому коду,
@@ -126,6 +128,8 @@ export function getSessionToolbarShortcut(event: KeyboardEvent): SessionToolbarS
       return 'always-open-actions';
     case 'KeyW':
       return 'worktree';
+    case 'KeyM':
+      return 'worktree-merge';
     default:
       return null;
   }

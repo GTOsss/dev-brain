@@ -53,6 +53,7 @@ import {
   SESSION_AUTO_SCROLL_SHORTCUT,
   SESSION_SAFE_MODE_SHORTCUT,
   SESSION_UNLIMITED_HEIGHT_SHORTCUT,
+  SESSION_WORKTREE_MERGE_SHORTCUT,
 } from '@/shared/ui/shortcuts';
 
 /** Единая фиксированная высота нижнего дока AI-сессии (не зависит от содержимого). */
@@ -533,6 +534,28 @@ export function WorkspacePage() {
           }
           break;
         }
+        case 'worktree-merge': {
+          if (!activeSession || mergeModalOpen) break;
+          const wt = activeSession.worktree ?? null;
+          if (!wt) break;
+          const isMerged = Boolean(wt.mergedAt);
+          const isMissing = !isMerged && Boolean(wt.missingAt);
+          if (isMerged || isMissing) break;
+          if (activeConflict) {
+            // Экран разрешения конфликта уже открыт (activeConflict рендерит
+            // WorktreeConflictResolver): повторно не запрашиваем конфликт.
+            break;
+          }
+          if (activeMergeError?.code === 'CONFLICT') {
+            // Конфликт обнаружен, но сводка ещё не загружена — подхватываем
+            // разрешение конфликта тем же запросом, что и клик по бейджу.
+            void loadWorktreeConflict(activeSession.id).catch(() => undefined);
+            break;
+          }
+          if (activeSessionMerging || activeSessionBusy) break;
+          setMergeModalOpen(true);
+          break;
+        }
       }
     };
     const handleKeyUp = (event: KeyboardEvent) => {
@@ -558,6 +581,12 @@ export function WorkspacePage() {
     draftWorktreeTasks,
     enableWorktree,
     cancelWorktree,
+    mergeModalOpen,
+    activeConflict,
+    activeMergeError,
+    activeSessionMerging,
+    activeSessionBusy,
+    loadWorktreeConflict,
     setSafeMode,
     toggleAutoScroll,
     toggleBlockHeightUnlimited,
@@ -758,6 +787,11 @@ export function WorkspacePage() {
               const isMissing = !isMerged && Boolean(worktree.missingAt);
               const isActive = !isMerged && !isMissing;
               const hasConflict = Boolean(activeConflict);
+              const mergeActionAvailable =
+                isActive && !activeSessionBusy && !activeSessionMerging;
+              const mergeShortcutHint = mergeActionAvailable
+                ? `Клик или ${SESSION_WORKTREE_MERGE_SHORTCUT}`
+                : 'Клик';
               const mergeDisabledReason = hasConflict
                 ? null
                 : activeSessionMerging
@@ -781,7 +815,7 @@ export function WorkspacePage() {
                 }`,
                 worktreeOriginTitle,
                 hasConflict
-                  ? `Есть активное разрешение конфликта слияния (${activeConflict?.conflictCount ?? 0} конфликтов). Клик — открыть экран разрешения конфликтов.`
+                  ? `Есть активное разрешение конфликта слияния (${activeConflict?.conflictCount ?? 0} конфликтов). ${mergeShortcutHint} — открыть экран разрешения конфликтов.`
                   : isMerged
                     ? 'Ветка вмержена в основную squash-коммитом.'
                     : isMissing
@@ -790,12 +824,12 @@ export function WorkspacePage() {
                         ? mergeDisabledReason
                         : `${
                             worktree.baseBranch
-                              ? `Клик — влить ветку в основную ветку «${worktree.baseBranch}» одним squash-коммитом и удалить worktree`
-                              : 'Клик — влить ветку в основную ветку одним squash-коммитом и удалить worktree'
+                              ? `${mergeShortcutHint} — влить ветку в основную ветку «${worktree.baseBranch}» одним squash-коммитом и удалить worktree`
+                              : `${mergeShortcutHint} — влить ветку в основную ветку одним squash-коммитом и удалить worktree`
                           }. Незакоммиченные изменения worktree будут автоматически закоммичены.`,
               ].filter(Boolean) as string[];
               const title = titleLines.join('\n');
-              const className = `flex shrink-0 items-center justify-center rounded-md border p-1.5 transition ${
+              const className = `relative flex shrink-0 items-center justify-center rounded-md border p-1.5 transition ${
                 hasConflict
                   ? 'border-amber-500/60 bg-amber-600/20 text-amber-200 hover:bg-amber-600/35 disabled:cursor-default disabled:opacity-50'
                   : isMerged
@@ -851,6 +885,16 @@ export function WorkspacePage() {
                   className={className}
                 >
                   {icon}
+                  {mergeActionAvailable && (
+                    <kbd
+                      aria-hidden="true"
+                      className={`pointer-events-none absolute left-1/2 top-full z-30 mt-1 -translate-x-1/2 whitespace-nowrap rounded-md border border-slate-600 bg-[#1e1f22] px-1.5 py-0.5 font-mono text-[10px] font-medium leading-none text-slate-100 shadow-lg transition-opacity duration-100 ${
+                        altHeld ? 'opacity-100' : 'opacity-0'
+                      }`}
+                    >
+                      {SESSION_WORKTREE_MERGE_SHORTCUT}
+                    </kbd>
+                  )}
                 </button>
               );
             })()}
