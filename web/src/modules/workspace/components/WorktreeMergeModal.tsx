@@ -141,6 +141,14 @@ export function WorktreeMergeModal({
   const [mergeErrorCode, setMergeErrorCode] = useState<string | null>(null);
   const [mergeSuccess, setMergeSuccess] = useState(false);
 
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  const cancelRef = useRef<HTMLButtonElement | null>(null);
+  const restoreFocusRef = useRef<HTMLElement | null>(null);
+  const mergeInFlightRef = useRef(false);
+  const onCloseRef = useRef(onClose);
+  const busyRef = useRef(false);
+  onCloseRef.current = onClose;
+
   const loadPreview = useCallback(async () => {
     const requestId = ++previewSeqRef.current;
     setPreviewLoading(true);
@@ -319,13 +327,15 @@ export function WorktreeMergeModal({
   }, [selection, activePath, sessionId, preview?.currentHead]);
 
   const openResolution = useCallback(() => {
+    if (busyRef.current) return;
     void loadWorktreeConflict(sessionId).catch(() => undefined);
     onClose();
   }, [loadWorktreeConflict, sessionId, onClose]);
 
   const handleMerge = async (allowConflict?: boolean) => {
-    if (merging || storeMerging) return;
+    if (mergeInFlightRef.current || merging || storeMerging) return;
     if (preview?.hasConflicts && !allowConflict) return;
+    mergeInFlightRef.current = true;
     setMerging(true);
     setMergeError(null);
     setMergeErrorCode(null);
@@ -359,6 +369,7 @@ export function WorktreeMergeModal({
         void loadPreview();
       }
     } finally {
+      mergeInFlightRef.current = false;
       setMerging(false);
     }
   };
@@ -369,10 +380,83 @@ export function WorktreeMergeModal({
   }, [worktree.mergedAt, onClose]);
 
   const busy = merging || storeMerging;
+  busyRef.current = busy;
   const displayMergeError = mergeError ?? storeMergeError?.message ?? null;
   const displayMergeErrorCode = mergeErrorCode ?? storeMergeError?.code ?? null;
   const selectedSquash = selection?.kind === 'squash';
   const selectedCommit = selection?.kind === 'commit' ? selection.hash : null;
+  const primaryConfirm: 'merge' | 'resolve-conflict' | 'open-resolution' =
+    preview?.existingConflictId
+      ? 'open-resolution'
+      : preview?.hasConflicts
+        ? 'resolve-conflict'
+        : 'merge';
+
+  // Регламент модальных окон (9-1.4): фокус внутрь, Tab-ловушка, Esc/клик по фону —
+  // отмена (кроме времени операции), Ctrl/Cmd+Enter — основное действие, возврат фокуса.
+  useEffect(() => {
+    restoreFocusRef.current =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    cancelRef.current?.focus({ preventScroll: true });
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.isComposing) return;
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
+        if (!busyRef.current) onCloseRef.current();
+        return;
+      }
+      if (
+        event.key === 'Enter' &&
+        (event.ctrlKey || event.metaKey) &&
+        !event.altKey &&
+        !event.shiftKey
+      ) {
+        event.preventDefault();
+        event.stopPropagation();
+        if (event.repeat) return;
+        const confirm = dialogRef.current?.querySelector<HTMLButtonElement>(
+          '[data-worktree-merge-confirm="true"]',
+        );
+        if (confirm && !confirm.disabled) confirm.click();
+        return;
+      }
+      if (event.key === 'Tab') {
+        const focusables = dialogRef.current?.querySelectorAll<HTMLElement>(
+          'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+        );
+        if (!focusables || focusables.length === 0) {
+          event.preventDefault();
+          dialogRef.current?.focus({ preventScroll: true });
+          return;
+        }
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        const active = document.activeElement;
+        if (event.shiftKey) {
+          if (active === first || !dialogRef.current?.contains(active)) {
+            event.preventDefault();
+            last.focus();
+          }
+        } else if (active === last || !dialogRef.current?.contains(active)) {
+          event.preventDefault();
+          first.focus();
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown, true);
+      const restore = restoreFocusRef.current;
+      if (restore?.isConnected) {
+        restore.focus?.({ preventScroll: true });
+      } else {
+        document
+          .querySelector<HTMLElement>('[data-session-worktree-state]')
+          ?.focus({ preventScroll: true });
+      }
+    };
+  }, []);
 
   return (
     <div
@@ -382,11 +466,19 @@ export function WorktreeMergeModal({
         if (event.target === event.currentTarget && !busy) onClose();
       }}
     >
-      <div className="flex h-[82vh] w-full max-w-6xl flex-col overflow-hidden rounded-xl border border-slate-700 bg-[#1e1f22] text-slate-200 shadow-2xl">
+      <div
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="worktree-merge-title"
+        data-worktree-merge-dialog="true"
+        tabIndex={-1}
+        className="flex h-[82vh] w-full max-w-6xl flex-col overflow-hidden rounded-xl border border-slate-700 bg-[#1e1f22] text-slate-200 shadow-2xl outline-none"
+      >
         <div className="flex shrink-0 items-center gap-2 border-b border-black/40 bg-[#2b2d30] px-4 py-2.5">
           <GitMerge size={16} className="shrink-0 text-violet-300" />
           <div className="min-w-0 flex-1">
-            <div className="truncate text-sm font-medium text-slate-100">
+            <div id="worktree-merge-title" className="truncate text-sm font-medium text-slate-100">
               Вмерживание ветки <span className="font-mono">{worktree.branch}</span>
               {worktree.baseBranch ? (
                 <>
@@ -412,7 +504,7 @@ export function WorktreeMergeModal({
             type="button"
             onClick={onClose}
             disabled={busy}
-            title="Закрыть"
+            title="Закрыть (Esc)"
             className="rounded-md border border-slate-600 p-1.5 text-slate-300 transition hover:bg-white/10 disabled:cursor-default disabled:opacity-40"
           >
             <X size={14} />
@@ -727,16 +819,24 @@ export function WorktreeMergeModal({
         )}
 
         <div className="flex shrink-0 items-center justify-end gap-2 border-t border-black/40 bg-[#2b2d30] px-4 py-2.5">
-          {preview?.hasConflicts && (
-            <span className="mr-auto flex items-center gap-1.5 text-[11px] text-amber-300">
-              <AlertTriangle size={13} />
-              Есть конфликты — вмерживание недоступно до их разрешения
+          <div className="mr-auto flex min-w-0 flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px]">
+            {preview?.hasConflicts && (
+              <span className="flex items-center gap-1.5 text-amber-300">
+                <AlertTriangle size={13} />
+                Есть конфликты — вмерживание недоступно до их разрешения
+              </span>
+            )}
+            <span className="text-slate-500" data-worktree-merge-shortcut-hint="true">
+              Ctrl+Enter — подтвердить · Esc — отмена
             </span>
-          )}
+          </div>
           <button
+            ref={cancelRef}
             type="button"
+            data-worktree-merge-cancel="true"
             onClick={onClose}
             disabled={busy}
+            title="Отмена (Esc)"
             className="rounded-md border border-slate-600 px-3 py-1.5 text-xs text-slate-200 transition hover:bg-white/10 disabled:cursor-default disabled:opacity-50"
           >
             Отмена
@@ -746,6 +846,14 @@ export function WorktreeMergeModal({
               type="button"
               onClick={() => void handleMerge(true)}
               disabled={busy}
+              data-worktree-merge-confirm={
+                primaryConfirm === 'resolve-conflict' ? 'true' : undefined
+              }
+              title={
+                primaryConfirm === 'resolve-conflict'
+                  ? 'Разрешить конфликт (Ctrl+Enter)'
+                  : 'Разрешить конфликт'
+              }
               className="inline-flex items-center gap-1.5 rounded-md border border-amber-500/60 bg-amber-600/30 px-3 py-1.5 text-xs font-medium text-amber-100 transition hover:bg-amber-600/45 disabled:cursor-default disabled:opacity-50"
             >
               {busy ? <Loader2 size={13} className="animate-spin" /> : <GitMerge size={13} />}
@@ -756,13 +864,15 @@ export function WorktreeMergeModal({
               type="button"
               onClick={() => void handleMerge(false)}
               disabled={busy || previewLoading || !preview || !preview.hasChanges}
+              data-worktree-merge-confirm={primaryConfirm === 'merge' ? 'true' : undefined}
               title={
                 preview && !preview.hasChanges
                   ? 'В ветке нет изменений для вмерживания'
-                  : 'Влить ветку squash-коммитом'
+                  : primaryConfirm === 'merge'
+                    ? 'Влить ветку squash-коммитом (Ctrl+Enter)'
+                    : 'Влить ветку squash-коммитом'
               }
               className="inline-flex items-center gap-1.5 rounded-md bg-violet-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-violet-500 disabled:cursor-default disabled:opacity-50"
-              data-worktree-merge-confirm="true"
             >
               {busy ? <Loader2 size={13} className="animate-spin" /> : <GitBranch size={13} />}
               {busy ? 'Вмерживание…' : 'Вмержить'}
@@ -772,7 +882,16 @@ export function WorktreeMergeModal({
             <button
               type="button"
               onClick={openResolution}
-              className="rounded-md border border-slate-600 px-3 py-1.5 text-xs text-slate-200 transition hover:bg-white/10"
+              disabled={busy}
+              data-worktree-merge-confirm={
+                primaryConfirm === 'open-resolution' ? 'true' : undefined
+              }
+              title={
+                primaryConfirm === 'open-resolution'
+                  ? 'Открыть разрешение (Ctrl+Enter)'
+                  : 'Открыть разрешение'
+              }
+              className="rounded-md border border-slate-600 px-3 py-1.5 text-xs text-slate-200 transition hover:bg-white/10 disabled:cursor-default disabled:opacity-50"
             >
               Открыть разрешение
             </button>

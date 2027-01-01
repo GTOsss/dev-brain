@@ -336,6 +336,16 @@
 - Кнопка/модалка недоступна во время активного прогона (`pending`/`busySessionIds`) или
   операции merge этой сессии (`mergingWorktreeBySession[sessionId]`); подсказка объясняет
   причину, `Loader2` показывается только у своей сессии.
+- Модалка соответствует регламенту 9-1.4: контейнер диалога `role="dialog"`,
+  `aria-modal="true"`, `aria-labelledby` на заголовок; при открытии фокус переводится на
+  «Отмена», `Tab`/`Shift+Tab` замкнуты в диалоге, после закрытия фокус возвращается на
+  бейдж worktree в тулбаре (или в его фолбэк). `Esc` и клик по фону закрывают модалку как
+  отмену, только пока не идёт вмерживание (`merging || storeMerging`); `Ctrl/Cmd+Enter`
+  нажимает основную доступную кнопку (`data-worktree-merge-confirm="true"`): «Вмержить»,
+  при конфликтах — «Разрешить конфликт», при `existingConflictId` — «Открыть разрешение»;
+  `repeat` игнорируется, повторное подтверждение во время операции не создаёт дублирующих
+  запросов. В футере видна строка подсказок `Ctrl+Enter — подтвердить · Esc — отмена`,
+  хоткеи продублированы в `title` кнопок (см. 9-2).
 - Предпросмотр и diff ветки:
   - `GET /sessions/:id/worktree/merge-preview` — `{ branch, baseBranch, currentHead,
     baseSnapshot, hasChanges, hasConflicts, conflicts[], branchConflicts[],
