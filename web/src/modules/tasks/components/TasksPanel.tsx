@@ -16,18 +16,20 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import {
-  TASK_STATUS_LABELS,
-  TASK_STATUS_SHORT_LABELS,
-  type ProjectTask,
-} from '@/shared/types';
+import { TASK_STATUSES, type ProjectTask } from '@/shared/types';
 import {
   getListNavigationKey,
   getListNavigationTargetIndex,
   type ListNavigationKey,
 } from '@/shared/ui/listKeyboard';
 import { scrollPreviewWithShiftKey } from '@/shared/ui/previewScroll';
-import { getTreeFoldAllShortcut } from '@/shared/ui/shortcuts';
+import {
+  getTreeFoldAllShortcut,
+  TASK_STATUS_FILTER_MNEMONIC_LETTERS,
+  TASK_STATUS_FILTER_SHORTCUTS,
+} from '@/shared/ui/shortcuts';
+import { AltMnemonicText } from '@/shared/ui/AltMnemonicText';
+import { useAltHeld } from '@/shared/ui/useAltHeld';
 import { useProjectsStore } from '@/modules/projects/store';
 import { useFileTreeStore } from '@/modules/projects/fileTreeStore';
 import { useEditorStore } from '@/modules/editor/store';
@@ -35,11 +37,7 @@ import { useSpecStore } from '@/modules/spec';
 import { useWorkspaceStore } from '@/modules/workspace/store';
 import { openSessionById } from '@/modules/sessions/openSession';
 import { useTasksStore } from '../store';
-import {
-  filterTasksByStatus,
-  type TaskSort,
-  type TaskStatusFilter,
-} from '../taskView';
+import { filterTasksByStatus } from '../taskView';
 import {
   buildSpecTreeRows,
   collectSpecTreeAncestorKeys,
@@ -48,6 +46,7 @@ import {
   type SpecTreeRow,
 } from '../specTree';
 import { SpecTaskTree } from './SpecTaskTree';
+import { TasksSortControl } from './TasksSortControl';
 
 interface SpeedSearchState {
   query: string;
@@ -79,7 +78,9 @@ export function TasksPanel() {
   const deleteTask = useTasksStore((state) => state.deleteTask);
   const setSort = useTasksStore((state) => state.setSort);
   const setStatusFilter = useTasksStore((state) => state.setStatusFilter);
+  const toggleStatusFilter = useTasksStore((state) => state.toggleStatusFilter);
   const setSpecPathHint = useTasksStore((state) => state.setSpecPathHint);
+  const altHeld = useAltHeld();
 
   const specSections = useSpecStore((state) => state.sections);
   const specLoading = useSpecStore((state) => state.loading);
@@ -691,60 +692,48 @@ export function TasksPanel() {
 
       {sidebarView !== 'spec' && (
         <div className="flex shrink-0 flex-wrap items-center gap-1 border-b border-black/20 px-2 py-1.5">
-          <div className="flex items-center overflow-hidden rounded border border-slate-700 bg-[#1e1f22]">
-            {([
-              { value: 'all' as TaskStatusFilter, label: 'Все', title: 'Все задачи' },
-              {
-                value: 'draft' as TaskStatusFilter,
-                label: TASK_STATUS_SHORT_LABELS.draft,
-                title: TASK_STATUS_LABELS.draft,
-              },
-              {
-                value: 'ready' as TaskStatusFilter,
-                label: TASK_STATUS_SHORT_LABELS.ready,
-                title: TASK_STATUS_LABELS.ready,
-              },
-              {
-                value: 'in-progress' as TaskStatusFilter,
-                label: TASK_STATUS_SHORT_LABELS['in-progress'],
-                title: TASK_STATUS_LABELS['in-progress'],
-              },
-              {
-                value: 'done' as TaskStatusFilter,
-                label: TASK_STATUS_SHORT_LABELS.done,
-                title: TASK_STATUS_LABELS.done,
-              },
-            ]).map((item) => {
-              const active = statusFilter === item.value;
+          <div className="flex flex-wrap items-center overflow-hidden rounded border border-slate-700 bg-[#1e1f22]">
+            <button
+              type="button"
+              data-task-status-filter="all"
+              title="Все задачи"
+              aria-pressed={statusFilter.length === 0}
+              onClick={() => setStatusFilter([])}
+              className={`px-1.5 py-1 text-[11px] transition ${
+                statusFilter.length === 0
+                  ? 'bg-blue-600/25 text-blue-200'
+                  : 'text-slate-400 hover:bg-white/5 hover:text-slate-200'
+              }`}
+            >
+              Все
+            </button>
+            {TASK_STATUSES.map((status) => {
+              const active = statusFilter.includes(status);
               return (
                 <button
-                  key={item.value}
+                  key={status}
                   type="button"
-                  title={item.title}
+                  data-task-status-filter={status}
+                  title={`${status} (${TASK_STATUS_FILTER_SHORTCUTS[status]})`}
                   aria-pressed={active}
-                  onClick={() => setStatusFilter(item.value)}
+                  onClick={() => toggleStatusFilter(status)}
                   className={`px-1.5 py-1 text-[11px] transition ${
                     active
                       ? 'bg-blue-600/25 text-blue-200'
                       : 'text-slate-400 hover:bg-white/5 hover:text-slate-200'
                   }`}
                 >
-                  {item.label}
+                  <AltMnemonicText
+                    text={status}
+                    mnemonic={TASK_STATUS_FILTER_MNEMONIC_LETTERS[status]}
+                    show={altHeld}
+                  />
                 </button>
               );
             })}
           </div>
           {!treeMode && (
-            <select
-              title="Сортировка задач"
-              aria-label="Сортировка задач"
-              value={sort}
-              onChange={(event) => setSort(event.target.value as TaskSort)}
-              className="ml-auto rounded border border-slate-700 bg-[#1e1f22] px-1 py-1 text-[11px] text-slate-300 outline-none"
-            >
-              <option value="created">По дате</option>
-              <option value="priority">По приоритету</option>
-            </select>
+            <TasksSortControl sort={sort} onSelect={setSort} altHeld={altHeld} />
           )}
         </div>
       )}
@@ -836,7 +825,7 @@ export function TasksPanel() {
       )}
 
       <div
-        title="Shift+Insert — создать задачу, Space — статус, Enter — открыть в редакторе, ←/→ — свернуть/развернуть, Esc — вернуться в редактор, Delete — удалить, F5 — обновить, Ctrl± — раскрыть/свернуть всё"
+        title="Shift+Insert — создать задачу, Space — статус, Enter — открыть в редакторе, ←/→ — свернуть/развернуть, Esc — вернуться в редактор, Delete — удалить, F5 — обновить, Ctrl± — раскрыть/свернуть всё, Alt+D/E/P/N — переключить статусы фильтра, Alt+T — сортировка (режим «Задачи»)"
         className="shrink-0 truncate border-t border-black/20 px-2.5 py-1 text-[10px] text-slate-500"
       >
         Shift+Insert — новая · Enter — открыть · ←/→ — свернуть · Esc — в редактор
@@ -847,20 +836,24 @@ export function TasksPanel() {
         if (!task) return null;
         return (
           <div
+            data-tasks-context-menu="true"
+            role="menu"
             className="fixed z-[140] w-44 rounded-lg border border-slate-700 bg-[#2b2d30] p-1 shadow-2xl"
             style={{ left: contextMenu.x, top: contextMenu.y }}
             onMouseDown={(event) => event.stopPropagation()}
           >
             {([
-              { status: 'draft' as const, label: 'В черновик' },
-              { status: 'ready' as const, label: 'Готово к работе' },
-              { status: 'done' as const, label: 'Выполнено' },
+              { status: 'draft' as const, label: 'draft', title: 'Перевести в статус draft' },
+              { status: 'ready' as const, label: 'ready', title: 'Перевести в статус ready' },
+              { status: 'done' as const, label: 'done', title: 'Перевести в статус done' },
             ] as const)
               .filter((item) => item.status !== task.status)
               .map((item) => (
                 <button
                   key={item.status}
                   type="button"
+                  role="menuitem"
+                  title={item.title}
                   onClick={() => {
                     setContextMenu(null);
                     void changeStatus(task.id, item.status).catch(() => undefined);
@@ -873,6 +866,7 @@ export function TasksPanel() {
               ))}
             <button
               type="button"
+              role="menuitem"
               onClick={() => {
                 setContextMenu(null);
                 requestDelete(task);

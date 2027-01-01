@@ -181,7 +181,7 @@ foo/
   },
   "tasks": {
     "sort": "created",
-    "statusFilter": "all",
+    "statusFilter": [],
     "defaults": {
       "priority": 5,
       "worktree": false,

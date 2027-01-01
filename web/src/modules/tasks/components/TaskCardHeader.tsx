@@ -80,7 +80,7 @@ export function TaskCardHeader({ task }: { task: ProjectTask }) {
           type="button"
           role="checkbox"
           aria-checked={done}
-          title={done ? 'Вернуть в работу (Готово к работе)' : 'Отметить выполненной'}
+          title={done ? 'Вернуть в работу (ready)' : 'Отметить выполненной'}
           onClick={() => {
             void changeStatus(task.id).catch(() => undefined);
           }}
@@ -113,13 +113,13 @@ export function TaskCardHeader({ task }: { task: ProjectTask }) {
             <button
               type="button"
               data-task-executing-session={executingSession.id}
-              title={`Задача в работе: выполняет AI-сессия «${executingSession.title || executingSession.id}» (${executingSession.id}). Открыть сессию.`}
+              title={`in-progress: выполняет AI-сессия «${executingSession.title || executingSession.id}» (${executingSession.id}). Открыть сессию.`}
               onClick={() => openSessionById(executingSession.id)}
               className="inline-flex max-w-[280px] shrink-0 items-center gap-1 rounded border border-sky-400/60 bg-sky-500/20 px-1.5 py-0.5 text-[11px] font-medium text-sky-100 transition hover:bg-sky-500/35 hover:text-white"
             >
               <Loader2 size={11} className="shrink-0 animate-spin" />
               <span className="truncate">
-                В работе: {executingSession.title || executingSession.id}
+                in-progress: {executingSession.title || executingSession.id}
               </span>
               <ArrowUpRight size={11} className="shrink-0" />
             </button>
@@ -129,7 +129,7 @@ export function TaskCardHeader({ task }: { task: ProjectTask }) {
               className="inline-flex shrink-0 items-center gap-1 rounded border border-sky-400/60 bg-sky-500/20 px-1.5 py-0.5 text-[11px] font-medium text-sky-100"
             >
               <Loader2 size={11} className="animate-spin" />
-              В работе
+              in-progress
             </span>
           ))}
         <span className="inline-flex shrink-0 items-center gap-1">
@@ -176,14 +176,14 @@ export function TaskCardHeader({ task }: { task: ProjectTask }) {
           value={task.status}
           title={
             task.status === 'draft'
-              ? 'Черновик: harness не выполняет задачу — сначала сверьтесь со спецификацией и причешите её по skill task'
+              ? 'draft: harness не выполняет задачу — сначала сверьтесь со спецификацией и причешите её по skill task'
               : task.status === 'ready'
-                ? 'Готово к работе: harness выполняет задачу (и worktree, если включён)'
+                ? 'ready: harness выполняет задачу (и worktree, если включён)'
                 : task.status === 'in-progress'
                   ? executingSession
-                    ? `В работе: задачу выполняет AI-сессия «${executingSession.title || executingSession.id}». Статус снимается автоматически после завершения; можно отметить «Выполнено»`
-                    : 'В работе: статус выставляется автоматически, пока задачу выполняет AI-сессия'
-                  : 'Выполнено'
+                    ? `in-progress: задачу выполняет AI-сессия «${executingSession.title || executingSession.id}». Статус снимается автоматически после завершения; можно отметить done`
+                    : 'in-progress: статус выставляется автоматически, пока задачу выполняет AI-сессия'
+                  : 'done: задача выполнена'
           }
           aria-label="Статус задачи"
           onChange={(event) => {
@@ -213,7 +213,7 @@ export function TaskCardHeader({ task }: { task: ProjectTask }) {
             task.worktree
               ? task.status === 'ready'
                 ? 'Задача выполняется в отдельной git-ветке (worktree): сессия с этой задачей получит свою ветку, которую нужно влить обратно одним squash-коммитом'
-                : 'Отдельная ветка (worktree) срабатывает только для задачи в статусе «Готово к работе»'
+                : 'Отдельная ветка (worktree) срабатывает только для задачи в статусе «ready»'
               : 'Выполнять задачу в отдельной git-ветке (worktree), чтобы не было конфликтов с основной веткой'
           }
           onClick={() => {

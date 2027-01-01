@@ -21,7 +21,9 @@ import {
 } from './taskMeta';
 import {
   filterTasksByStatus,
+  normalizeTaskStatusFilter,
   sortTasks,
+  toggleTaskStatusFilter,
   type TaskSort,
   type TaskStatusFilter,
 } from './taskView';
@@ -40,18 +42,15 @@ function readSort(): TaskSort {
 function readStatusFilter(): TaskStatusFilter {
   try {
     const raw = localStorage.getItem(FILTER_KEY);
-    if (
-      raw === 'draft' ||
-      raw === 'ready' ||
-      raw === 'in-progress' ||
-      raw === 'done'
-    ) {
-      return raw;
+    if (!raw) return [];
+    if (raw === 'all' || raw === 'draft' || raw === 'ready' || raw === 'in-progress' || raw === 'done') {
+      return normalizeTaskStatusFilter(raw);
     }
+    return normalizeTaskStatusFilter(JSON.parse(raw));
   } catch {
-    // localStorage может быть недоступен
+    // localStorage может быть недоступен или хранит некорректное значение
   }
-  return 'all';
+  return [];
 }
 
 function persistString(key: string, value: string) {
@@ -60,6 +59,10 @@ function persistString(key: string, value: string) {
   } catch {
     // localStorage может быть недоступен
   }
+}
+
+function persistStatusFilter(filter: TaskStatusFilter) {
+  persistString(FILTER_KEY, JSON.stringify(filter));
 }
 
 function getActiveProjectFor(projectId: string | null) {
@@ -141,6 +144,7 @@ interface TasksState {
   applyProjectSettings: (settings: TasksProjectSettings) => void;
   setSort: (sort: TaskSort) => void;
   setStatusFilter: (filter: TaskStatusFilter) => void;
+  toggleStatusFilter: (status: TaskStatus) => void;
   setSpecPathHint: (path: string | null) => void;
 }
 
@@ -307,13 +311,14 @@ export const useTasksStore = create<TasksState>((set, get) => ({
         body: JSON.stringify(payload),
       });
       if (get().projectId !== projectId) return;
+      const currentFilter = get().statusFilter;
       const shouldResetFilter =
-        get().statusFilter !== 'all' && get().statusFilter !== created.status;
-      if (shouldResetFilter) persistString(FILTER_KEY, 'all');
+        currentFilter.length > 0 && !currentFilter.includes(created.status);
+      if (shouldResetFilter) persistStatusFilter([]);
       set((state) => ({
         tasks: [created, ...state.tasks.filter((task) => task.id !== created.id)],
         error: null,
-        statusFilter: shouldResetFilter ? 'all' : state.statusFilter,
+        statusFilter: shouldResetFilter ? [] : state.statusFilter,
         selectedTaskId: created.id,
         specPathHint: null,
       }));
@@ -484,15 +489,10 @@ export const useTasksStore = create<TasksState>((set, get) => ({
       persistString(SORT_KEY, settings.sort);
       next.sort = settings.sort;
     }
-    if (
-      settings.statusFilter === 'all' ||
-      settings.statusFilter === 'draft' ||
-      settings.statusFilter === 'ready' ||
-      settings.statusFilter === 'in-progress' ||
-      settings.statusFilter === 'done'
-    ) {
-      persistString(FILTER_KEY, settings.statusFilter);
-      next.statusFilter = settings.statusFilter;
+    if (settings.statusFilter !== undefined) {
+      const statusFilter = normalizeTaskStatusFilter(settings.statusFilter);
+      persistStatusFilter(statusFilter);
+      next.statusFilter = statusFilter;
     }
     next.taskDefaults = sanitizeTaskDefaults(settings.defaults);
     if (Object.keys(next).length > 0) set(next);
@@ -504,8 +504,15 @@ export const useTasksStore = create<TasksState>((set, get) => ({
   },
 
   setStatusFilter: (filter) => {
-    persistString(FILTER_KEY, filter);
-    set({ statusFilter: filter });
+    const next = normalizeTaskStatusFilter(filter);
+    persistStatusFilter(next);
+    set({ statusFilter: next });
+  },
+
+  toggleStatusFilter: (status) => {
+    const next = toggleTaskStatusFilter(get().statusFilter, status);
+    persistStatusFilter(next);
+    set({ statusFilter: next });
   },
 
   setSpecPathHint: (path) => {

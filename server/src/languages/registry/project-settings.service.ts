@@ -57,7 +57,7 @@ const DEFAULT_SETTINGS: ProjectSettings = {
   },
   tasks: {
     sort: 'created',
-    statusFilter: 'all',
+    statusFilter: [],
     defaults: {
       status: 'draft',
       priority: 5,

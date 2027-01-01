@@ -758,7 +758,7 @@ export function SpecPicker({
                     className="inline-flex shrink-0 items-center gap-1 rounded border border-sky-500/50 bg-sky-950/40 px-1 py-0.5 text-[9px] font-medium text-sky-200"
                   >
                     <Loader2 size={9} className="animate-spin" />
-                    В работе
+                    in-progress
                     {activeTask.executingSession && (
                       <button
                         type="button"

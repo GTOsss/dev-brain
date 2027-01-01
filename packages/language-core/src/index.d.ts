@@ -302,7 +302,8 @@ export interface TaskDefaultsSettings {
 
 export interface TasksProjectSettings {
   sort?: 'created' | 'priority';
-  statusFilter?: 'all' | 'draft' | 'ready' | 'in-progress' | 'done';
+  /** Активные статусы фильтра; пустой массив — все. Старое строковое значение читается для совместимости. */
+  statusFilter?: Array<'draft' | 'ready' | 'in-progress' | 'done'>;
   defaults?: TaskDefaultsSettings;
   [key: string]: unknown;
 }

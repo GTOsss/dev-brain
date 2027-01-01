@@ -51,8 +51,11 @@ import {
   getEditorTabNavigationShortcut,
   getHarnessStepShortcut,
   getPanelResizeShortcut,
+  getTaskStatusFilterShortcut,
   isCloseEditorTabShortcut,
   isCopyRelativePathShortcut,
+  isTasksSortShortcut,
+  TASKS_SORT_OPEN_EVENT,
 } from '@/shared/ui/shortcuts';
 
 export function AppLayout() {
@@ -557,6 +560,52 @@ export function AppLayout() {
         return;
       }
 
+      // Alt+D/E/P/N — переключить статус во множественном фильтре задач,
+      // Alt+T (режим «Задачи») — перейти к сортировке и раскрыть список.
+      const taskStatusShortcut = getTaskStatusFilterShortcut(event);
+      const tasksSortShortcut = isTasksSortShortcut(event);
+      if (taskStatusShortcut || tasksSortShortcut) {
+        const workspace = useWorkspaceStore.getState();
+        const target = event.target as HTMLElement | null;
+        const activeElement = document.activeElement as HTMLElement | null;
+        const editableSelector =
+          'input, textarea, select, [contenteditable="true"], [contenteditable=""], .monaco-editor, [data-tasks-speed-search="true"]';
+        const blocked =
+          Boolean(target?.closest(editableSelector)) ||
+          Boolean(activeElement?.closest(editableSelector)) ||
+          f1PendingRef.current ||
+          Boolean(
+            document.querySelector(
+              '[aria-modal="true"], [role="dialog"], [role="menu"], [data-tasks-context-menu="true"], [data-session-context-menu="true"], [data-help-menu="true"], [data-f1-menu="true"], [data-tasks-sort-list="true"]',
+            ),
+          );
+        const tasksPanelActive =
+          workspace.activePanel === 'tasks' &&
+          workspace.sidebarVisible &&
+          workspace.tasksSidebarView !== 'spec' &&
+          Boolean(document.querySelector('[data-tasks-panel="true"]'));
+        if (!blocked && tasksPanelActive) {
+          if (taskStatusShortcut) {
+            event.preventDefault();
+            event.stopPropagation();
+            if (event.repeat) return;
+            useTasksStore.getState().toggleStatusFilter(taskStatusShortcut);
+            return;
+          }
+          if (
+            tasksSortShortcut &&
+            workspace.tasksSidebarView === 'tasks' &&
+            Boolean(document.querySelector('[data-tasks-sort-trigger="true"]'))
+          ) {
+            event.preventDefault();
+            event.stopPropagation();
+            if (event.repeat) return;
+            window.dispatchEvent(new CustomEvent(TASKS_SORT_OPEN_EVENT));
+          }
+        }
+        return;
+      }
+
       if (!event.altKey || event.ctrlKey || event.metaKey) return;
       if (event.code === 'Digit1') {
         event.preventDefault();
@@ -885,6 +934,7 @@ export function AppLayout() {
 
       {f1MenuOpen && (
         <div
+          data-f1-menu="true"
           className="fixed left-1/2 top-24 z-[120] w-80 -translate-x-1/2 rounded-lg border border-slate-700 bg-[#2b2d30] p-1.5 shadow-2xl"
           onMouseDown={(event) => event.preventDefault()}
         >

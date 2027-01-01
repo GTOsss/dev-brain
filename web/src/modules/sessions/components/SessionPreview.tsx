@@ -232,16 +232,7 @@ export function SessionPreview({ session, presentation, anchorRect }: SessionPre
                           <span className="font-mono">{task.id}</span>
                           <span>
                             {' '}
-                            ·{' '}
-                            {task.status === 'done'
-                              ? 'выполнена'
-                              : task.status === 'in-progress'
-                                ? 'в работе'
-                                : task.status === 'draft'
-                                  ? 'черновик'
-                                  : 'готова к работе'}{' '}
-                            · приоритет{' '}
-                            {task.priority}
+                            · {task.status} · приоритет {task.priority}
                           </span>
                           {task.worktree && (
                             <span className="text-violet-300"> · отдельная ветка</span>

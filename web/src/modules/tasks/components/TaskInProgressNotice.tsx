@@ -22,7 +22,7 @@ export function TaskInProgressNotice({ relativePath }: { relativePath: string | 
     >
       <span className="inline-flex shrink-0 items-center gap-1.5 font-semibold text-sky-200">
         <Loader2 size={12} className="animate-spin text-sky-300" />
-        Задача в работе
+        Задача · in-progress
       </span>
       <span className="min-w-0 flex-1 truncate">
         <ListTodo size={11} className="mr-1 inline-block shrink-0 text-sky-300" />

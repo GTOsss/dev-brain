@@ -80,17 +80,17 @@ export const TASK_STATUSES: readonly TaskStatus[] = [
 ];
 
 export const TASK_STATUS_LABELS: Record<TaskStatus, string> = {
-  draft: 'Черновик',
-  ready: 'Готово к работе',
-  'in-progress': 'В работе',
-  done: 'Выполнено',
+  draft: 'draft',
+  ready: 'ready',
+  'in-progress': 'in-progress',
+  done: 'done',
 };
 
 export const TASK_STATUS_SHORT_LABELS: Record<TaskStatus, string> = {
-  draft: 'Черновик',
-  ready: 'К работе',
-  'in-progress': 'В работе',
-  done: 'Готово',
+  draft: 'draft',
+  ready: 'ready',
+  'in-progress': 'in-progress',
+  done: 'done',
 };
 
 export function taskStatusLabel(status: TaskStatus): string {

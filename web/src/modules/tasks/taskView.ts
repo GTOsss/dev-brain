@@ -1,14 +1,40 @@
-import type { ProjectTask, TaskStatus } from '@/shared/types';
+import { TASK_STATUSES, type ProjectTask, type TaskStatus } from '@/shared/types';
 
 export type TaskSort = 'created' | 'priority';
-export type TaskStatusFilter = 'all' | TaskStatus;
+/** Набор активных статусов фильтра; пустой массив — все статусы. */
+export type TaskStatusFilter = TaskStatus[];
+
+/** Приводит значение фильтра (массив или старое строковое значение) к набору статусов. */
+export function normalizeTaskStatusFilter(value: unknown): TaskStatusFilter {
+  if (value === undefined || value === null || value === 'all') return [];
+  if (Array.isArray(value)) {
+    const selected = new Set<TaskStatus>();
+    for (const item of value) {
+      if (TASK_STATUSES.includes(item as TaskStatus)) selected.add(item as TaskStatus);
+    }
+    return TASK_STATUSES.filter((status) => selected.has(status));
+  }
+  if (TASK_STATUSES.includes(value as TaskStatus)) return [value as TaskStatus];
+  return [];
+}
+
+export function toggleTaskStatusFilter(
+  filter: TaskStatusFilter,
+  status: TaskStatus,
+): TaskStatusFilter {
+  const next = filter.includes(status)
+    ? filter.filter((item) => item !== status)
+    : [...filter, status];
+  return normalizeTaskStatusFilter(next);
+}
 
 export function filterTasksByStatus(
   tasks: ProjectTask[],
   filter: TaskStatusFilter,
 ): ProjectTask[] {
-  if (filter === 'all') return tasks;
-  return tasks.filter((task) => task.status === filter);
+  if (filter.length === 0) return tasks;
+  const active = new Set(filter);
+  return tasks.filter((task) => active.has(task.status));
 }
 
 export function taskStatusToneClass(status: TaskStatus): string {

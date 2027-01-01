@@ -1,3 +1,5 @@
+import type { TaskStatus } from '../types';
+
 /**
  * Ctrl+Alt+A (как в WebStorm) — добавить в индекс.
  *
@@ -107,6 +109,51 @@ export function getSessionToolbarShortcut(event: KeyboardEvent): SessionToolbarS
     default:
       return null;
   }
+}
+
+export type TaskStatusFilterShortcut = TaskStatus;
+
+export const TASK_STATUS_FILTER_SHORTCUTS: Record<TaskStatus, string> = {
+  draft: 'Alt+D',
+  ready: 'Alt+E',
+  'in-progress': 'Alt+P',
+  done: 'Alt+N',
+};
+
+/** Буква-мнемоника в подписи статуса (подчёркивается при удержании Alt). */
+export const TASK_STATUS_FILTER_MNEMONIC_LETTERS: Record<TaskStatus, string> = {
+  draft: 'd',
+  ready: 'e',
+  'in-progress': 'p',
+  done: 'n',
+};
+
+/** Alt+D/E/P/N — переключить статус во множественном фильтре задач (по физическому code). */
+export function getTaskStatusFilterShortcut(event: KeyboardEvent): TaskStatus | null {
+  if (event.getModifierState('AltGraph')) return null;
+  if (!event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return null;
+  switch (event.code) {
+    case 'KeyD':
+      return 'draft';
+    case 'KeyE':
+      return 'ready';
+    case 'KeyP':
+      return 'in-progress';
+    case 'KeyN':
+      return 'done';
+    default:
+      return null;
+  }
+}
+
+export const TASKS_SORT_SHORTCUT = 'Alt+T';
+export const TASKS_SORT_OPEN_EVENT = 'dev-brain:tasks-open-sort';
+
+/** Alt+T — перейти к сортировке задач и раскрыть список вариантов (режим «Задачи»). */
+export function isTasksSortShortcut(event: KeyboardEvent): boolean {
+  if (event.getModifierState('AltGraph')) return false;
+  if (!event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return false;
+  return event.code === 'KeyT';
 }
 
 export type EditorTabDirection = 'prev' | 'next';

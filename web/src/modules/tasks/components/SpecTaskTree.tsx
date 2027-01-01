@@ -664,7 +664,7 @@ export function SpecTaskTree({
                     : `${label}\n${row.task.path}`) +
                   `\nСтатус: ${TASK_STATUS_LABELS[row.task.status]}` +
                   (inProgress && executingSession
-                    ? `\nВ работе: AI-сессия «${executingSession.title || executingSession.id}» (${executingSession.id})`
+                    ? `\nin-progress: AI-сессия «${executingSession.title || executingSession.id}» (${executingSession.id})`
                     : '')
                 }
                 onMouseDown={(event) => event.preventDefault()}
@@ -782,7 +782,7 @@ export function SpecTaskTree({
                         <button
                           type="button"
                           data-task-open-session={executingSession.id}
-                          title={`Задача в работе: выполняет AI-сессия «${executingSession.title || executingSession.id}» (${executingSession.id}). Открыть сессию.`}
+                          title={`in-progress: выполняет AI-сессия «${executingSession.title || executingSession.id}» (${executingSession.id}). Открыть сессию.`}
                           tabIndex={-1}
                           onMouseDown={(event) => event.preventDefault()}
                           onClick={(event) => {
@@ -793,7 +793,7 @@ export function SpecTaskTree({
                         >
                           <Loader2 size={10} className="shrink-0 animate-spin" />
                           <span className="truncate">
-                            В работе · {executingSession.title || executingSession.id}
+                            in-progress · {executingSession.title || executingSession.id}
                           </span>
                         </button>
                       ) : (

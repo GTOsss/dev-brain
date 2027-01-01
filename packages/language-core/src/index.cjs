@@ -330,7 +330,26 @@ const taskDefaultsSchema = z
 const tasksSettingsSchema = z
   .object({
     sort: z.enum(['created', 'priority']).optional(),
-    statusFilter: z.enum(['all', 'draft', 'ready', 'in-progress', 'done']).optional().catch(undefined),
+    statusFilter: z
+      .preprocess((value) => {
+        const statuses = ['draft', 'ready', 'in-progress', 'done'];
+        if (typeof value === 'string') {
+          if (value === 'all') return [];
+          return statuses.includes(value) ? [value] : undefined;
+        }
+        if (Array.isArray(value)) {
+          const result = [];
+          for (const item of value) {
+            if (typeof item === 'string' && statuses.includes(item) && !result.includes(item)) {
+              result.push(item);
+            }
+          }
+          return result;
+        }
+        return undefined;
+      }, z.array(z.enum(['draft', 'ready', 'in-progress', 'done'])))
+      .optional()
+      .catch(undefined),
     defaults: taskDefaultsSchema,
   })
   .passthrough();

@@ -1,12 +1,5 @@
 import type { ProjectTask, SessionWorktree, TaskStatus } from '../../shared/types';
 
-const TASK_STATUS_LABELS: Record<TaskStatus, string> = {
-  draft: 'Черновик',
-  ready: 'Готово к работе',
-  'in-progress': 'В работе',
-  done: 'Выполнено',
-};
-
 /** Id задачи (`t-...`) из пути `.task-manager/.../<id>.md` чипа черновика. */
 export function taskIdFromRelativePath(relativePath: string): string | null {
   const segments = relativePath.split('/').filter(Boolean);
@@ -109,13 +102,12 @@ export function buildComposerTaskWarnings(
       });
       continue;
     }
-    const statusLabel = TASK_STATUS_LABELS[task.status] ?? task.status;
     warnings.push({
       kind: 'preparation',
       status: task.status,
       taskId: task.id,
       title: task.title || null,
-      message: `Задача «${task.title || task.id}» (${task.id}) в статусе «${statusLabel}»: не готова к выполнению, будет осуществляться подготовительная работа.`,
+      message: `Задача «${task.title || task.id}» (${task.id}) в статусе «${task.status}»: не готова к выполнению, будет осуществляться подготовительная работа.`,
     });
   }
   return warnings;
