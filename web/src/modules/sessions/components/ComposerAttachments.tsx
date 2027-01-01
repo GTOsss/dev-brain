@@ -3,7 +3,9 @@ import type { SessionAttachmentMeta } from '@/shared/types';
 import { formatAttachmentSize } from '../attachments';
 import { useAttachmentObjectUrl } from '../useAttachmentObjectUrl';
 
-export interface ComposerAttachmentItem extends SessionAttachmentMeta {
+export interface ComposerAttachmentItem extends Omit<SessionAttachmentMeta, 'id'> {
+  /** Идентификатор на сервере (появляется после завершения загрузки). */
+  id?: string;
   /** Временный ключ чипа в черновике (до/после загрузки). */
   localId: string;
   /** Файл ещё загружается на сервер. */

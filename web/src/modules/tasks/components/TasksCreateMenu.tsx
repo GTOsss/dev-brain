@@ -10,7 +10,7 @@ import { TASKS_CREATE_MENU_ITEMS, type TasksCreateEntity } from '../specCreate';
 interface TasksCreateMenuProps {
   x: number;
   y: number;
-  menuRef: RefObject<HTMLDivElement | null>;
+  menuRef: RefObject<HTMLDivElement>;
   onSelect: (id: TasksCreateEntity) => void;
   onEscape: () => void;
 }

@@ -131,8 +131,8 @@ export function TasksPanel() {
   const rowRefs = useRef(new Map<string, HTMLDivElement>());
   const speedSearchInputRef = useRef<HTMLInputElement | null>(null);
   const plusButtonRef = useRef<HTMLButtonElement | null>(null);
-  const createMenuRef = useRef<HTMLDivElement | null>(null);
-  const createInputRef = useRef<HTMLInputElement | null>(null);
+  const createMenuRef = useRef<HTMLDivElement>(null);
+  const createInputRef = useRef<HTMLInputElement>(null);
   const speedSearchOpen = speedSearch !== null;
 
   const focusSidebarList = useCallback(() => {

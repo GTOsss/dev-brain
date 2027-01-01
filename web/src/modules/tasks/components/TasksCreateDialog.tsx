@@ -10,7 +10,7 @@ interface TasksCreateDialogProps {
   name: string;
   error: string | null;
   busy: boolean;
-  inputRef: RefObject<HTMLInputElement | null>;
+  inputRef: RefObject<HTMLInputElement>;
   onChange: (value: string) => void;
   onSubmit: () => void;
   onClose: () => void;
