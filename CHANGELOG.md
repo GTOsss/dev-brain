@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.1] - 2027-01-01
+
+- [`a89bd38`](https://github.com/GTOsss/dev-brain/commit/a89bd385fcb9845faeebcf5043ad35d3cac9da73) — fix(worktree): доработать разрешение конфликтов и сохранение удалённого черновика
+- [`f9333a5`](https://github.com/GTOsss/dev-brain/commit/f9333a545377f4ce8dda7d52ac1548f3972a760a) — chore(git): зафиксировать конфиг и заметку о таймауте генерации сообщения коммита [t-20270101-041102]
+- [`eacb110`](https://github.com/GTOsss/dev-brain/commit/eacb1104e99de247694188ee80491271a62159c1) — chore(task): добавить черновик задачи о снимке рабочей копии в worktree [t-20270101-124423]
+- [`39637c0`](https://github.com/GTOsss/dev-brain/commit/39637c05b9579eef1136e8dffa189600c225f847) — chore(release): подготовить релиз 0.3.0
+
 ## [0.3.0] - 2027-01-01
 
 - [`15b2ce9`](https://github.com/GTOsss/dev-brain/commit/15b2ce998e03c7ccc0ff55b7c67f96a3a8b238ae) — chore: статусы задач в SpecPicker [t-20270101-031207]

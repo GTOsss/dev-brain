@@ -1,0 +1,81 @@
+{
+  "version": "0.3.1",
+  "date": "2027-01-01",
+  "tag": "v0.3.1",
+  "repositoryUrl": "https://github.com/GTOsss/dev-brain",
+  "previousVersion": "0.3.0",
+  "range": {
+    "from": "67a9ad014aed465dd195854f9966cb5f263cb5cc",
+    "to": "39637c05b9579eef1136e8dffa189600c225f847"
+  },
+  "commits": [
+    {
+      "hash": "a89bd385fcb9845faeebcf5043ad35d3cac9da73",
+      "shortHash": "a89bd38",
+      "subject": "fix(worktree): доработать разрешение конфликтов и сохранение удалённого черновика",
+      "body": "",
+      "author": "Timofey Goncharov",
+      "date": "2027-01-01T16:22:20+03:00",
+      "paths": [
+        "server/src/worktrees/worktree-conflict.ts",
+        "server/src/worktrees/worktree-merge.engine.ts",
+        "server/src/worktrees/worktree.types.ts",
+        "web/src/modules/workspace/components/WorktreeConflictPanes.tsx",
+        "web/src/shared/types.ts"
+      ],
+      "type": "fix",
+      "scope": "worktree",
+      "breaking": false,
+      "technical": false
+    },
+    {
+      "hash": "f9333a545377f4ce8dda7d52ac1548f3972a760a",
+      "shortHash": "f9333a5",
+      "subject": "chore(git): зафиксировать конфиг и заметку о таймауте генерации сообщения коммита [t-20270101-041102]",
+      "body": "",
+      "author": "Timofey Goncharov",
+      "date": "2027-01-01T16:22:20+03:00",
+      "paths": [
+        ".task-manager/t-20270101-041102.md",
+        "data/commit-message.json"
+      ],
+      "type": "chore",
+      "scope": "git",
+      "breaking": false,
+      "technical": true
+    },
+    {
+      "hash": "eacb1104e99de247694188ee80491271a62159c1",
+      "shortHash": "eacb110",
+      "subject": "chore(task): добавить черновик задачи о снимке рабочей копии в worktree [t-20270101-124423]",
+      "body": "",
+      "author": "Timofey Goncharov",
+      "date": "2027-01-01T16:22:20+03:00",
+      "paths": [
+        ".task-manager/t-20270101-124423.md"
+      ],
+      "type": "chore",
+      "scope": "task",
+      "breaking": false,
+      "technical": true
+    },
+    {
+      "hash": "39637c05b9579eef1136e8dffa189600c225f847",
+      "shortHash": "39637c0",
+      "subject": "chore(release): подготовить релиз 0.3.0",
+      "body": "",
+      "author": "Timofey Goncharov",
+      "date": "2027-01-01T16:22:20+03:00",
+      "paths": [
+        "CHANGELOG.md",
+        "package.json",
+        "release-notes/0.3.0.json",
+        "release-notes/0.3.0.md"
+      ],
+      "type": "chore",
+      "scope": "release",
+      "breaking": false,
+      "technical": true
+    }
+  ]
+}
