@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   ArrowUpRight,
   Check,
@@ -29,6 +29,7 @@ import {
 import { useTasksStore } from '../store';
 import { priorityToneClass, taskStatusToneClass } from '../taskView';
 import { openSessionById } from '@/modules/sessions/openSession';
+import { TaskDeleteConfirmDialog } from './TaskDeleteConfirmDialog';
 
 export function TaskCardHeader({ task }: { task: ProjectTask }) {
   const activeProjectId = useProjectsStore((state) => state.activeProjectId);
@@ -39,6 +40,10 @@ export function TaskCardHeader({ task }: { task: ProjectTask }) {
   const updateTaskMeta = useTasksStore((state) => state.updateTaskMeta);
   const deleteTask = useTasksStore((state) => state.deleteTask);
   const [scopeDraft, setScopeDraft] = useState(task.scope ?? '');
+  const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
+  const [deleteBusy, setDeleteBusy] = useState(false);
+  const deleteInFlightRef = useRef(false);
+  const deleteButtonRef = useRef<HTMLButtonElement | null>(null);
 
   useEffect(() => {
     if (activeProjectId) void loadSpec(activeProjectId);
@@ -48,11 +53,30 @@ export function TaskCardHeader({ task }: { task: ProjectTask }) {
     setScopeDraft(task.scope ?? '');
   }, [task.id, task.scope]);
 
+  useEffect(() => {
+    setDeleteConfirmOpen(false);
+    setDeleteBusy(false);
+    deleteInFlightRef.current = false;
+  }, [task.id]);
+
   const commitScope = () => {
     const next = scopeDraft.trim();
     const current = task.scope ?? '';
     if (next === current) return;
     void updateTaskMeta(task.id, { scope: next || null }).catch(() => undefined);
+  };
+
+  const confirmDelete = async () => {
+    if (!deleteConfirmOpen || deleteBusy || deleteInFlightRef.current) return;
+    deleteInFlightRef.current = true;
+    setDeleteBusy(true);
+    try {
+      await deleteTask(task.id);
+    } finally {
+      deleteInFlightRef.current = false;
+      setDeleteBusy(false);
+      setDeleteConfirmOpen(false);
+    }
   };
 
   const done = task.status === 'done';
@@ -79,6 +103,7 @@ export function TaskCardHeader({ task }: { task: ProjectTask }) {
   };
 
   return (
+    <>
     <div
       data-task-card-header="true"
       className="flex shrink-0 flex-col gap-2 border-b border-black/40 bg-[#2b2d30] px-4 py-2.5"
@@ -267,13 +292,11 @@ export function TaskCardHeader({ task }: { task: ProjectTask }) {
           Отдельная ветка
         </button>
         <button
+          ref={deleteButtonRef}
           type="button"
           title="Удалить задачу"
           aria-label="Удалить задачу"
-          onClick={() => {
-            if (!window.confirm(`Удалить задачу «${task.title}»?`)) return;
-            void deleteTask(task.id).catch(() => undefined);
-          }}
+          onClick={() => setDeleteConfirmOpen(true)}
           className="rounded p-1 text-slate-400 transition hover:bg-red-500/15 hover:text-red-300"
         >
           <Trash2 size={13} />
@@ -345,5 +368,18 @@ export function TaskCardHeader({ task }: { task: ProjectTask }) {
         )}
       </div>
     </div>
+    {deleteConfirmOpen && (
+      <TaskDeleteConfirmDialog
+        task={task}
+        busy={deleteBusy}
+        returnFocusRef={deleteButtonRef}
+        onCancel={() => {
+          if (deleteBusy) return;
+          setDeleteConfirmOpen(false);
+        }}
+        onConfirm={() => void confirmDelete()}
+      />
+    )}
+    </>
   );
 }

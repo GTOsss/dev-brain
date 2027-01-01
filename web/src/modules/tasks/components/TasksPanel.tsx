@@ -58,6 +58,7 @@ import {
   type TasksCreateEntity,
 } from '../specCreate';
 import { SpecTaskTree } from './SpecTaskTree';
+import { TaskDeleteConfirmDialog } from './TaskDeleteConfirmDialog';
 import { TasksCreateDialog } from './TasksCreateDialog';
 import { TasksCreateMenu } from './TasksCreateMenu';
 import { TasksSortControl } from './TasksSortControl';
@@ -123,6 +124,9 @@ export function TasksPanel() {
   const [createName, setCreateName] = useState('');
   const [createError, setCreateError] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
+  const [pendingDelete, setPendingDelete] = useState<ProjectTask | null>(null);
+  const [deleteBusy, setDeleteBusy] = useState(false);
+  const deleteInFlightRef = useRef(false);
   const listRef = useRef<HTMLDivElement | null>(null);
   const rowRefs = useRef(new Map<string, HTMLDivElement>());
   const speedSearchInputRef = useRef<HTMLInputElement | null>(null);
@@ -428,8 +432,21 @@ export function TasksPanel() {
   };
 
   const requestDelete = (task: ProjectTask) => {
-    if (!window.confirm(`Удалить задачу «${task.title}»?`)) return;
-    void deleteTask(task.id).catch(() => undefined);
+    setPendingDelete(task);
+  };
+
+  const confirmPendingDelete = async () => {
+    const task = pendingDelete;
+    if (!task || deleteBusy || deleteInFlightRef.current) return;
+    deleteInFlightRef.current = true;
+    setDeleteBusy(true);
+    try {
+      await deleteTask(task.id);
+    } finally {
+      deleteInFlightRef.current = false;
+      setDeleteBusy(false);
+      setPendingDelete(null);
+    }
   };
 
   const moveCursor = (key: ListNavigationKey) => {
@@ -1139,6 +1156,18 @@ export function TasksPanel() {
           }}
           onSubmit={() => void submitCreateDialog()}
           onClose={closeCreateDialog}
+        />
+      )}
+
+      {pendingDelete && (
+        <TaskDeleteConfirmDialog
+          task={pendingDelete}
+          busy={deleteBusy}
+          onCancel={() => {
+            if (deleteBusy) return;
+            setPendingDelete(null);
+          }}
+          onConfirm={() => void confirmPendingDelete()}
         />
       )}
     </div>
