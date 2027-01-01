@@ -713,17 +713,20 @@ export function SpecTaskTree({
                     >
                       {row.task.priority}
                     </span>
-                    <span className="min-w-0 flex-1">
-                      <span
-                        className={`block truncate text-[11px] font-medium leading-4 ${
-                          done ? 'text-slate-500' : labelStatusClass
-                        } ${labelStrike ? 'line-through' : ''}`}
-                      >
-                        <HighlightedText text={label} query={searchQuery} />
-                      </span>
-                      <span className="block truncate text-[9px] leading-3 text-slate-500">
-                        Задача · {TASK_STATUS_SHORT_LABELS[row.task.status]}
-                      </span>
+                    <span
+                      className={`min-w-0 flex-1 truncate text-[11px] font-medium leading-4 ${
+                        done ? 'text-slate-500' : labelStatusClass
+                      } ${labelStrike ? 'line-through' : ''}`}
+                    >
+                      <HighlightedText text={label} query={searchQuery} />
+                    </span>
+                    <span
+                      title={`Статус: ${TASK_STATUS_LABELS[row.task.status]}`}
+                      className={`shrink-0 rounded border px-1 text-[9px] font-medium ${taskStatusToneClass(
+                        row.task.status,
+                      )}`}
+                    >
+                      {TASK_STATUS_SHORT_LABELS[row.task.status]}
                     </span>
                     {inProgress && executingSession && onTaskOpenSession && (
                       <button
