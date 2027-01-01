@@ -106,6 +106,50 @@ test('предупреждения по задачам черновика: ready
   assert.deepEqual(buildComposerTaskWarnings(tasks, [], 's-own'), []);
 });
 
+test('предупреждение worktree-done для задачи, отмеченной done в worktree активной сессии', () => {
+  const taskDoneInWorktree = task({
+    id: 'wt-done',
+    title: 'Готова в ветке',
+    status: 'ready',
+    worktree: true,
+    worktreeDone: {
+      sessionId: 's-wt',
+      sessionTitle: 'Сессия в ветке',
+      branch: 'dev-brain/gotova-s-wt',
+    },
+  });
+  const warnings = buildComposerTaskWarnings(
+    [taskDoneInWorktree],
+    ['.task-manager/wt-done.md'],
+    's-other',
+  );
+  assert.equal(warnings.length, 1);
+  assert.equal(warnings[0].kind, 'worktree-done');
+  assert.equal(warnings[0].taskId, 'wt-done');
+  assert.equal(warnings[0].worktreeDoneSessionId, 's-wt');
+  assert.equal(warnings[0].worktreeDoneBranch, 'dev-brain/gotova-s-wt');
+  assert.match(warnings[0].message, /отдельной ветке/);
+  assert.match(warnings[0].message, /Сессия в ветке/);
+
+  // Задача done в основной папке или выполняемая сейчас — без worktree-done.
+  assert.deepEqual(
+    buildComposerTaskWarnings(
+      [
+        task({ id: 'main-done', status: 'done', worktreeDone: taskDoneInWorktree.worktreeDone }),
+        task({
+          id: 'busy',
+          status: 'in-progress',
+          executingSession: { id: 's-busy', title: 'Занятая' },
+          worktreeDone: taskDoneInWorktree.worktreeDone,
+        }),
+      ],
+      ['.task-manager/main-done.md', '.task-manager/busy.md'],
+      's-other',
+    ).map((warning) => warning.kind),
+    ['preparation', 'in-progress'],
+  );
+});
+
 test('id задач и worktree-задачи черновика извлекаются из путей чипов в порядке следования', () => {
   assert.deepEqual(
     extractComposerTaskIds([

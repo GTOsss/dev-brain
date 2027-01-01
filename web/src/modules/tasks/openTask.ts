@@ -21,3 +21,22 @@ export function findExecutingTaskForSession(
     ) ?? null
   );
 }
+
+/**
+ * Задача, отмеченная `done` в worktree указанной AI-сессии (ветка ещё не
+ * вмержена, активного прогона нет) — признак «Готово в ветке».
+ */
+export function findWorktreeDoneTaskForSession(
+  tasks: ProjectTask[],
+  sessionId: string,
+): ProjectTask | null {
+  if (!sessionId) return null;
+  return (
+    tasks.find(
+      (task) =>
+        task.status !== 'done' &&
+        task.status !== 'in-progress' &&
+        task.worktreeDone?.sessionId === sessionId,
+    ) ?? null
+  );
+}

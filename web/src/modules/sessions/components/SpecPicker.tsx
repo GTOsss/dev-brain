@@ -7,8 +7,10 @@ import {
   type MouseEvent as ReactMouseEvent,
 } from 'react';
 import {
+  Check,
   CornerDownLeft,
   FileText,
+  GitBranch,
   ListTodo,
   Loader2,
   Search,
@@ -657,7 +659,9 @@ export function SpecPicker({
             isRowSelected={isRowSelected}
             onRowClick={handleRowClick}
             onTaskOpenSession={(task) => {
-              const sessionId = task.executingSession?.id;
+              const sessionId =
+                (task.status === 'in-progress' ? task.executingSession?.id : null) ??
+                task.worktreeDone?.sessionId;
               if (sessionId) openSessionById(sessionId);
             }}
             onFocus={() => setListFocused(true)}
@@ -775,6 +779,39 @@ export function SpecPicker({
                     )}
                   </span>
                 )}
+                {activeTask &&
+                  activeTask.status !== 'done' &&
+                  activeTask.status !== 'in-progress' &&
+                  activeTask.worktreeDone && (
+                    <span
+                      data-spec-task-worktree-done="true"
+                      data-task-worktree-done="true"
+                      data-task-worktree-done-session={activeTask.worktreeDone.sessionId}
+                      title={`Готово в отдельной ветке ${activeTask.worktreeDone.branch}: выполнила AI-сессия «${
+                        activeTask.worktreeDone.sessionTitle ||
+                        activeTask.worktreeDone.sessionId
+                      }» (${activeTask.worktreeDone.sessionId}). Ветка ещё не вмержена.`}
+                      className="inline-flex shrink-0 items-center gap-1 rounded border border-emerald-500/50 bg-violet-950/40 px-1 py-0.5 text-[9px] font-medium text-emerald-200"
+                    >
+                      <GitBranch size={9} className="text-violet-300" />
+                      <Check size={9} className="text-emerald-300" />
+                      готово в ветке
+                      <button
+                        type="button"
+                        data-task-open-session={activeTask.worktreeDone.sessionId}
+                        title={`Открыть AI-сессию «${
+                          activeTask.worktreeDone.sessionTitle ||
+                          activeTask.worktreeDone.sessionId
+                        }»`}
+                        onClick={() =>
+                          openSessionById(activeTask.worktreeDone!.sessionId)
+                        }
+                        className="rounded border border-emerald-400/50 px-1 text-[9px] text-emerald-100 transition hover:bg-emerald-500/35 hover:text-white"
+                      >
+                        Сессия
+                      </button>
+                    </span>
+                  )}
                 <button
                   type="button"
                   title={

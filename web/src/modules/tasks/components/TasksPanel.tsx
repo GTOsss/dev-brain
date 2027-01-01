@@ -762,7 +762,9 @@ export function TasksPanel() {
           void changeStatus(task.id).catch(() => undefined);
         }}
         onTaskOpenSession={(task) => {
-          const sessionId = task.executingSession?.id;
+          const sessionId =
+            (task.status === 'in-progress' ? task.executingSession?.id : null) ??
+            task.worktreeDone?.sessionId;
           if (sessionId) openSessionById(sessionId);
         }}
         onFocus={() => setListFocused(true)}

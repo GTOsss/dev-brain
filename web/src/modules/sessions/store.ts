@@ -772,6 +772,9 @@ export const useSessionsStore = create<SessionsState>((set, get) => ({
         preparation?: boolean;
         unread?: boolean;
       }) => {
+        const previousSession = get().sessions.find(
+          (session) => session.id === payload.sessionId,
+        );
         set((state) => ({
           sessions: state.sessions.map((session) =>
             session.id === payload.sessionId
@@ -795,6 +798,15 @@ export const useSessionsStore = create<SessionsState>((set, get) => ({
             ? { worktreeConflict: null, conflictFile: null }
             : {}),
         }));
+        // Изменение worktree (создание/отмена/мерж/потеря ветки) влияет на
+        // эффективный признак `worktreeDone` задач — перечитываем список задач.
+        if (payload.worktree !== undefined && typeof window !== 'undefined') {
+          window.dispatchEvent(
+            new CustomEvent('dev-brain:tasks-changed', {
+              detail: { projectId: previousSession?.projectId ?? null },
+            }),
+          );
+        }
       },
     );
 

@@ -1,5 +1,7 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
+import { promises as fs } from 'fs';
+import * as path from 'path';
 import { In, Repository } from 'typeorm';
 import type { TaskDefaultsSettings } from '@dev-brain/language-core';
 import { ProjectSettingsService } from '../languages/registry/project-settings.service';
@@ -7,13 +9,32 @@ import { ProjectsService } from '../projects/projects.service';
 import { Session } from '../entities/session.entity';
 import { SessionRun, SessionRunStatus } from '../entities/session-run.entity';
 import { LocalTaskProvider } from './local-task.provider';
+import {
+  TASK_DIR_NAME,
+  TASK_MAX_FILE_BYTES,
+  normalizeTaskStatus,
+  parseTaskFrontmatter,
+} from './task-frontmatter';
 import type {
   ProjectTask,
   TaskCreateInput,
   TaskExecutionSession,
   TaskProvider,
   TaskUpdateInput,
+  TaskWorktreeDone,
 } from './task.types';
+
+const SAFE_TASK_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+
+function isSafeWorktreeTaskId(taskId: string): boolean {
+  return SAFE_TASK_ID_RE.test(taskId) && !taskId.includes('..');
+}
+
+interface WorktreeTaskDoneCacheEntry {
+  mtimeMs: number;
+  size: number;
+  done: boolean;
+}
 
 /**
  * Фасад таск-менеджера: агрегирует провайдеров задач (сейчас локальный `.task-manager`).
@@ -27,6 +48,12 @@ import type {
 @Injectable()
 export class TasksService {
   private readonly providers: TaskProvider[];
+  /**
+   * Кэш результата чтения файла задачи из worktree по `mtimeMs`/`size`:
+   * признак «done в worktree» вычисляется на каждом `GET /tasks`, но файл
+   * перечитывается только при изменении (stat каждого кандидата остаётся).
+   */
+  private readonly worktreeDoneCache = new Map<string, WorktreeTaskDoneCacheEntry>();
 
   constructor(
     private readonly projects: ProjectsService,
@@ -46,8 +73,11 @@ export class TasksService {
     const tasks = lists
       .flat()
       .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
-    const executions = await this.activeTaskExecutions(project.id);
-    return { tasks: this.applyExecutionStatus(tasks, executions) };
+    const [executions, worktreeDone] = await Promise.all([
+      this.activeTaskExecutions(project.id),
+      this.worktreeDoneTasks(project.id, tasks),
+    ]);
+    return { tasks: this.applyEffectiveStatus(tasks, executions, worktreeDone) };
   }
 
   async create(
@@ -102,8 +132,11 @@ export class TasksService {
     const task = await this.findTask(project.path, taskId);
     const provider = this.providerForSource(task.source);
     const updated = await provider.update(project.path, taskId, task, changes);
-    const executions = await this.activeTaskExecutions(project.id);
-    return this.applyExecutionStatus([updated], executions)[0] ?? updated;
+    const [executions, worktreeDone] = await Promise.all([
+      this.activeTaskExecutions(project.id),
+      this.worktreeDoneTasks(project.id, [updated]),
+    ]);
+    return this.applyEffectiveStatus([updated], executions, worktreeDone)[0] ?? updated;
   }
 
   async remove(ownerId: string, projectId: string, taskId: string): Promise<{ ok: true }> {
@@ -184,26 +217,152 @@ export class TasksService {
     return ids;
   }
 
-  private applyExecutionStatus(
+  /**
+   * Задачи, отмеченные `status: done` в файле `.task-manager/<id>.md` активного
+   * (не вмерженного и не потерянного) worktree AI-сессии проекта, при условии что
+   * в основной папке задача ещё не `done`. `taskId → { сессия, ветка }`.
+   * При нескольких подходящих worktree выбирается самый свежий по `createdAt`
+   * worktree (при равенстве — по id сессии). Ошибки чтения не ломают список.
+   */
+  private async worktreeDoneTasks(
+    projectId: string,
+    tasks: ProjectTask[],
+  ): Promise<Map<string, TaskWorktreeDone>> {
+    const result = new Map<string, TaskWorktreeDone>();
+    const candidates = new Set(
+      tasks
+        .filter((task) => task.status !== 'done' && task.source === 'local')
+        .map((task) => task.id),
+    );
+    if (candidates.size === 0) return result;
+    try {
+      const sessions = await this.sessionsRepo.find({ where: { projectId } });
+      const active = sessions
+        .filter(
+          (session) =>
+            Boolean(session.worktree?.path) &&
+            !session.worktree?.mergedAt &&
+            !session.worktree?.missingAt,
+        )
+        .sort((a, b) => {
+          const aTime = Date.parse(a.worktree?.createdAt ?? '') || 0;
+          const bTime = Date.parse(b.worktree?.createdAt ?? '') || 0;
+          if (bTime !== aTime) return bTime - aTime;
+          const aSessionTime = a.createdAt ? new Date(a.createdAt).getTime() : 0;
+          const bSessionTime = b.createdAt ? new Date(b.createdAt).getTime() : 0;
+          if (bSessionTime !== aSessionTime) return bSessionTime - aSessionTime;
+          return a.id.localeCompare(b.id);
+        });
+      for (const session of active) {
+        const worktree = session.worktree;
+        if (!worktree?.path) continue;
+        const taskIds = this.sessionTaskIds(session).filter(
+          (taskId) => candidates.has(taskId) && !result.has(taskId),
+        );
+        if (taskIds.length === 0) continue;
+        const doneFlags = await Promise.all(
+          taskIds.map((taskId) =>
+            this.isWorktreeTaskDone(worktree.path as string, taskId),
+          ),
+        );
+        for (let index = 0; index < taskIds.length; index += 1) {
+          if (!doneFlags[index]) continue;
+          const taskId = taskIds[index];
+          if (result.has(taskId)) continue;
+          result.set(taskId, {
+            sessionId: session.id,
+            sessionTitle: session.title || 'AI-сессия',
+            branch: worktree.branch,
+          });
+        }
+      }
+    } catch {
+      // Без доступа к сессиям/worktree признак просто не выставляется.
+    }
+    return result;
+  }
+
+  /** Читает `status` файла задачи в worktree; отсутствие/ошибка/невалидность → false. */
+  private async isWorktreeTaskDone(
+    worktreePath: string,
+    taskId: string,
+  ): Promise<boolean> {
+    if (!isSafeWorktreeTaskId(taskId)) return false;
+    const filePath = path.join(worktreePath, TASK_DIR_NAME, `${taskId}.md`);
+    let stat;
+    try {
+      stat = await fs.lstat(filePath);
+    } catch {
+      this.worktreeDoneCache.delete(filePath);
+      return false;
+    }
+    if (!stat.isFile() || stat.isSymbolicLink()) {
+      this.worktreeDoneCache.delete(filePath);
+      return false;
+    }
+    const cached = this.worktreeDoneCache.get(filePath);
+    if (cached && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size) {
+      return cached.done;
+    }
+    try {
+      const size = Math.min(stat.size, TASK_MAX_FILE_BYTES);
+      let content = '';
+      if (size > 0) {
+        const handle = await fs.open(filePath, 'r');
+        try {
+          const buffer = Buffer.alloc(size);
+          const read = await handle.read(buffer, 0, size, 0);
+          content = buffer.subarray(0, read.bytesRead).toString('utf8');
+        } finally {
+          await handle.close();
+        }
+      }
+      const parsed = parseTaskFrontmatter(content);
+      const done = normalizeTaskStatus(parsed.data.status) === 'done';
+      if (this.worktreeDoneCache.size > 1000) this.worktreeDoneCache.clear();
+      this.worktreeDoneCache.set(filePath, {
+        mtimeMs: stat.mtimeMs,
+        size: stat.size,
+        done,
+      });
+      return done;
+    } catch {
+      this.worktreeDoneCache.delete(filePath);
+      return false;
+    }
+  }
+
+  /**
+   * Приоритет эффективных признаков: `done` в основной папке → без исполнителя
+   * и без worktree-признака; активный прогон → `in-progress` + `executingSession`
+   * (worktreeDone скрывается); иначе — `status` из файла + `worktreeDone`.
+   */
+  private applyEffectiveStatus(
     tasks: ProjectTask[],
     executions: Map<string, TaskExecutionSession>,
+    worktreeDone: Map<string, TaskWorktreeDone>,
   ): ProjectTask[] {
-    if (executions.size === 0) {
-      return tasks.map((task) =>
-        task.executingSession === null ? task : { ...task, executingSession: null },
-      );
-    }
     return tasks.map((task) => {
-      const execution = executions.get(task.id) ?? null;
       if (task.status === 'done') {
-        return { ...task, executingSession: null };
-      }
-      if (!execution) {
-        return task.executingSession === null
+        return task.executingSession === null && task.worktreeDone === null
           ? task
-          : { ...task, executingSession: null };
+          : { ...task, executingSession: null, worktreeDone: null };
       }
-      return { ...task, status: 'in-progress', executingSession: execution };
+      const execution = executions.get(task.id) ?? null;
+      if (execution) {
+        return {
+          ...task,
+          status: 'in-progress',
+          executingSession: execution,
+          worktreeDone: null,
+        };
+      }
+      const doneInWorktree = worktreeDone.get(task.id) ?? null;
+      if (task.executingSession === null && task.worktreeDone === null) {
+        if (doneInWorktree === null) return task;
+        return { ...task, worktreeDone: doneInWorktree };
+      }
+      return { ...task, executingSession: null, worktreeDone: doneInWorktree };
     });
   }
 }

@@ -571,6 +571,22 @@ export function SpecTaskTree({
             const done = row.task.status === 'done';
             const inProgress = row.task.status === 'in-progress';
             const executingSession = row.task.executingSession ?? null;
+            // Приоритет индикаторов: `done` основной папки → скрыт, активный
+            // прогон (in-progress) → «В работе», иначе — «Готово в ветке».
+            const worktreeDone =
+              !done && !inProgress && row.task.worktreeDone ? row.task.worktreeDone : null;
+            const worktreeDoneSessionTitle = worktreeDone
+              ? worktreeDone.sessionTitle || worktreeDone.sessionId
+              : '';
+            const worktreeDoneTitle = worktreeDone
+              ? `Готово в отдельной ветке ${worktreeDone.branch}: выполнила AI-сессия «${worktreeDoneSessionTitle}» (${worktreeDone.sessionId}). Ветка ещё не вмержена. Открыть сессию.`
+              : '';
+            const statusDescription = (status: ProjectTask['status']) =>
+              `Статус: ${TASK_STATUS_LABELS[status]}${
+                worktreeDone
+                  ? `; готово в отдельной ветке ${worktreeDone.branch} (сессия «${worktreeDoneSessionTitle}»)`
+                  : ''
+              }`;
             const label = row.task.title || row.task.id;
             const showCursor = isCursor && listActive;
             const isExplorerSelected =
@@ -656,15 +672,20 @@ export function SpecTaskTree({
                 data-task-id={row.task.id}
                 data-task-status={row.task.status}
                 data-task-executing-session={executingSession?.id ?? undefined}
+                data-task-worktree-done={worktreeDone ? 'true' : undefined}
+                data-task-worktree-done-session={worktreeDone?.sessionId ?? undefined}
                 data-spec-task-id={row.task.id}
                 data-task-highlight={highlightAttr}
                 title={
                   (gitStatus
                     ? `${label}\n${row.task.path} — ${GIT_STATUS_LABELS[gitStatus]}`
                     : `${label}\n${row.task.path}`) +
-                  `\nСтатус: ${TASK_STATUS_LABELS[row.task.status]}` +
+                  `\n${statusDescription(row.task.status)}` +
                   (inProgress && executingSession
                     ? `\nin-progress: AI-сессия «${executingSession.title || executingSession.id}» (${executingSession.id})`
+                    : '') +
+                  (worktreeDone
+                    ? `\n${worktreeDoneTitle}`
                     : '')
                 }
                 onMouseDown={(event) => event.preventDefault()}
@@ -721,7 +742,7 @@ export function SpecTaskTree({
                       <HighlightedText text={label} query={searchQuery} />
                     </span>
                     <span
-                      title={`Статус: ${TASK_STATUS_LABELS[row.task.status]}`}
+                      title={statusDescription(row.task.status)}
                       className={`shrink-0 rounded border px-1 text-[9px] font-medium ${taskStatusToneClass(
                         row.task.status,
                       )}`}
@@ -744,6 +765,37 @@ export function SpecTaskTree({
                         <Loader2 size={10} className="animate-spin" />
                       </button>
                     )}
+                    {worktreeDone &&
+                      (onTaskOpenSession ? (
+                        <button
+                          type="button"
+                          data-task-open-session={worktreeDone.sessionId}
+                          data-task-worktree-done="true"
+                          data-task-worktree-done-session={worktreeDone.sessionId}
+                          title={worktreeDoneTitle}
+                          aria-label={`Готово в отдельной ветке ${worktreeDone.branch}: открыть AI-сессию`}
+                          tabIndex={-1}
+                          onMouseDown={(event) => event.preventDefault()}
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            onTaskOpenSession(row.task);
+                          }}
+                          className="inline-flex shrink-0 items-center gap-0.5 rounded border border-emerald-400/60 bg-violet-500/20 p-0.5 text-emerald-200 transition hover:bg-emerald-500/30 hover:text-white"
+                        >
+                          <GitBranch size={10} className="shrink-0 text-violet-300" />
+                          <Check size={8} className="shrink-0 text-emerald-300" />
+                        </button>
+                      ) : (
+                        <span
+                          data-task-worktree-done="true"
+                          data-task-worktree-done-session={worktreeDone.sessionId}
+                          title={worktreeDoneTitle}
+                          className="inline-flex shrink-0 items-center gap-0.5 text-emerald-300"
+                        >
+                          <GitBranch size={10} className="shrink-0 text-violet-300" />
+                          <Check size={8} className="shrink-0 text-emerald-300" />
+                        </span>
+                      ))}
                     {row.task.worktree && (
                       <span
                         title="Выполнять в отдельной ветке (worktree)"
@@ -798,7 +850,7 @@ export function SpecTaskTree({
                         </button>
                       ) : (
                         <span
-                          title={`Статус: ${TASK_STATUS_LABELS[row.task.status]}`}
+                          title={statusDescription(row.task.status)}
                           className={`shrink-0 rounded border px-1 text-[9px] font-medium ${taskStatusToneClass(
                             row.task.status,
                           )}`}
@@ -808,7 +860,7 @@ export function SpecTaskTree({
                       ))}
                     {row.task.status !== 'done' && !inProgress && (
                       <span
-                        title={`Статус: ${TASK_STATUS_LABELS[row.task.status]}`}
+                        title={statusDescription(row.task.status)}
                         className={`shrink-0 rounded border px-1 text-[9px] font-medium ${taskStatusToneClass(
                           row.task.status,
                         )}`}
@@ -816,6 +868,42 @@ export function SpecTaskTree({
                         {TASK_STATUS_SHORT_LABELS[row.task.status]}
                       </span>
                     )}
+                    {worktreeDone &&
+                      (onTaskOpenSession ? (
+                        <button
+                          type="button"
+                          data-task-open-session={worktreeDone.sessionId}
+                          data-task-worktree-done="true"
+                          data-task-worktree-done-session={worktreeDone.sessionId}
+                          title={worktreeDoneTitle}
+                          tabIndex={-1}
+                          onMouseDown={(event) => event.preventDefault()}
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            onTaskOpenSession(row.task);
+                          }}
+                          className="inline-flex max-w-[190px] shrink-0 items-center gap-1 rounded border border-emerald-400/60 bg-violet-600/20 px-1 py-0.5 text-[10px] font-medium text-emerald-100 transition hover:bg-emerald-500/30 hover:text-white"
+                        >
+                          <GitBranch size={10} className="shrink-0 text-violet-300" />
+                          <Check size={9} className="shrink-0 text-emerald-300" />
+                          <span className="truncate">
+                            Готово в ветке · {worktreeDoneSessionTitle}
+                          </span>
+                        </button>
+                      ) : (
+                        <span
+                          data-task-worktree-done="true"
+                          data-task-worktree-done-session={worktreeDone.sessionId}
+                          title={worktreeDoneTitle}
+                          className="inline-flex max-w-[190px] shrink-0 items-center gap-1 rounded border border-emerald-400/60 bg-violet-600/20 px-1 py-0.5 text-[10px] font-medium text-emerald-100"
+                        >
+                          <GitBranch size={10} className="shrink-0 text-violet-300" />
+                          <Check size={9} className="shrink-0 text-emerald-300" />
+                          <span className="truncate">
+                            Готово в ветке · {worktreeDoneSessionTitle}
+                          </span>
+                        </span>
+                      ))}
                     {row.task.worktree && (
                       <span
                         title="Выполнять в отдельной ветке (worktree)"

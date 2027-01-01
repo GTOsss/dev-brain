@@ -151,7 +151,13 @@ export function specFileSearchHaystack(
 /** Строка поиска (Speed Search) по задаче. */
 export function taskSearchHaystack(task: ProjectTask): string {
   const session = task.executingSession;
-  return `${task.title} ${task.id} ${task.path} ${task.spec.join(' ')} ${task.status} ${TASK_STATUS_LABELS[task.status]}${session ? ` ${session.title} ${session.id}` : ''}`.toLowerCase();
+  const worktreeDone =
+    task.status !== 'done' && task.status !== 'in-progress' ? task.worktreeDone : null;
+  return `${task.title} ${task.id} ${task.path} ${task.spec.join(' ')} ${task.status} ${TASK_STATUS_LABELS[task.status]}${session ? ` ${session.title} ${session.id}` : ''}${
+    worktreeDone
+      ? ` ${worktreeDone.branch} ${worktreeDone.sessionTitle} ${worktreeDone.sessionId} готово в ветке выполнено в отдельной ветке worktree done`
+      : ''
+  }`.toLowerCase();
 }
 
 export interface SpecSearchFileMatch {

@@ -15,6 +15,17 @@ export interface TaskExecutionSession {
   title: string;
 }
 
+/**
+ * Признак «выполнено в worktree»: в файле задачи активной (не вмерженной и не
+ * потерянной) ветки AI-сессии стоит `status: done`, а в основной папке задача
+ * ещё не `done`. Файл в основной папке при этом не меняется.
+ */
+export interface TaskWorktreeDone {
+  sessionId: string;
+  sessionTitle: string;
+  branch: string;
+}
+
 /** Унифицированная задача, независимая от хранилища (локальный `.task-manager` / внешний трекер). */
 export interface ProjectTask {
   id: string;
@@ -25,6 +36,8 @@ export interface ProjectTask {
   status: TaskStatus;
   /** AI-сессия, выполняющая задачу сейчас (только при статусе `in-progress`). */
   executingSession: TaskExecutionSession | null;
+  /** Задача отмечена `done` в worktree активной AI-сессии (ветка ждёт мержа); иначе null. */
+  worktreeDone: TaskWorktreeDone | null;
   /** Тип Conventional Commits; отсутствие в файле → `chore`. */
   type: TaskType;
   /** Scope Conventional Commits (нормализованный) или null, если не задан. */

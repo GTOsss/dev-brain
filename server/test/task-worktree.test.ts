@@ -68,6 +68,7 @@ function makeTask(overrides: Partial<ProjectTask> = {}): ProjectTask {
     title: 'Задача t-1',
     status: 'ready',
     executingSession: null,
+    worktreeDone: null,
     type: 'feat',
     scope: 'worktree',
     priority: 5,

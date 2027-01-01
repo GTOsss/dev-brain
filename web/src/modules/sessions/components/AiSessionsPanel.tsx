@@ -8,6 +8,7 @@ import {
   type MouseEvent as ReactMouseEvent,
 } from 'react';
 import {
+  Check,
   FileText,
   GitBranch,
   ListTodo,
@@ -33,7 +34,11 @@ import {
 import { SessionChips } from './SessionChips';
 import { SessionPreview } from './SessionPreview';
 import { useTasksStore } from '@/modules/tasks/store';
-import { findExecutingTaskForSession, openTaskById } from '@/modules/tasks/openTask';
+import {
+  findExecutingTaskForSession,
+  findWorktreeDoneTaskForSession,
+  openTaskById,
+} from '@/modules/tasks/openTask';
 
 interface SpeedSearchState {
   query: string;
@@ -630,6 +635,12 @@ export function AiSessionsPanel() {
                 presentation.taskChips.some(
                   (chip) => taskIdFromChip(chip) === executingTaskId,
                 );
+              const worktreeDoneTask = findWorktreeDoneTaskForSession(tasks, session.id);
+              const worktreeDoneTaskInChips =
+                worktreeDoneTask !== null &&
+                presentation.taskChips.some(
+                  (chip) => taskIdFromChip(chip) === worktreeDoneTask.id,
+                );
               return (
                 <li
                   key={session.id}
@@ -730,6 +741,32 @@ export function AiSessionsPanel() {
                             <ListTodo size={10} className="shrink-0" />
                             <span className="truncate">
                               Выполняет: {executingTask.title || executingTask.id}
+                            </span>
+                          </button>
+                        )}
+                        {worktreeDoneTask && !worktreeDoneTaskInChips && (
+                          <button
+                            type="button"
+                            data-session-worktree-done-task={worktreeDoneTask.id}
+                            data-task-worktree-done="true"
+                            data-task-worktree-done-session={session.id}
+                            title={`Готово в отдельной ветке${
+                              worktreeDoneTask.worktreeDone?.branch
+                                ? ` ${worktreeDoneTask.worktreeDone.branch}`
+                                : ''
+                            }: задача «${
+                              worktreeDoneTask.title || worktreeDoneTask.id
+                            }» (${worktreeDoneTask.id}) отмечена done в worktree. Ветка ещё не вмержена. Открыть карточку задачи.`}
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              openTaskById(worktreeDoneTask.id);
+                            }}
+                            className="inline-flex min-w-0 items-center gap-1 self-start rounded border border-emerald-500/50 bg-violet-950/40 px-1 py-0.5 text-left text-[10px] leading-tight text-emerald-200 transition hover:bg-emerald-500/25 hover:text-white"
+                          >
+                            <GitBranch size={10} className="shrink-0 text-violet-300" />
+                            <Check size={9} className="shrink-0 text-emerald-300" />
+                            <span className="truncate">
+                              Готово в ветке: {worktreeDoneTask.title || worktreeDoneTask.id}
                             </span>
                           </button>
                         )}

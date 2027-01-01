@@ -1,7 +1,8 @@
-import { FileText, Folder, ListTodo, Loader2, X } from 'lucide-react';
+import { Check, FileText, Folder, GitBranch, ListTodo, Loader2, X } from 'lucide-react';
 import { splitSpecSegments, taskIdFromChip, type SpecPathChip } from '@/shared/specPaths';
 import { taskStatusLabel } from '@/shared/types';
 import { useTasksStore } from '@/modules/tasks/store';
+import { openSessionById } from '@/modules/sessions/openSession';
 
 interface SpecChipProps {
   chip: SpecPathChip;
@@ -27,10 +28,24 @@ export function SpecChip({ chip, onRemove }: SpecChipProps) {
   });
   const label = chip.kind === 'task' ? task?.title || task?.id || chip.label : chip.label;
   const inProgress = chip.kind === 'task' && task?.status === 'in-progress';
+  const worktreeDone =
+    chip.kind === 'task' &&
+    task &&
+    task.status !== 'done' &&
+    !inProgress &&
+    task.worktreeDone
+      ? task.worktreeDone
+      : null;
+  const worktreeDoneSessionTitle = worktreeDone
+    ? worktreeDone.sessionTitle || worktreeDone.sessionId
+    : '';
+  const clickableWorktreeDone = Boolean(worktreeDone && !onRemove);
   return (
     <span
       className={`spec-chip${chip.kind === 'task' ? ' spec-chip-task' : ''}${
         inProgress ? ' spec-chip-in-progress' : ''
+      }${worktreeDone ? ' spec-chip-worktree-done' : ''}${
+        clickableWorktreeDone ? ' cursor-pointer' : ''
       }`}
       title={
         chip.kind === 'task'
@@ -40,16 +55,47 @@ export function SpecChip({ chip, onRemove }: SpecChipProps) {
                   ? `: ${task.executingSession.title || task.executingSession.id}`
                   : ''
               }`
-            : chip.relativePath
+            : worktreeDone
+              ? `${chip.relativePath} — готово в отдельной ветке ${worktreeDone.branch}: выполнила AI-сессия «${worktreeDoneSessionTitle}» (${worktreeDone.sessionId}). Ветка ещё не вмержена. Открыть сессию.`
+              : chip.relativePath
           : chip.relativePath
+      }
+      role={clickableWorktreeDone ? 'button' : undefined}
+      tabIndex={clickableWorktreeDone ? 0 : undefined}
+      onClick={
+        clickableWorktreeDone && worktreeDone
+          ? (event) => {
+              event.stopPropagation();
+              openSessionById(worktreeDone.sessionId);
+            }
+          : undefined
+      }
+      onKeyDown={
+        clickableWorktreeDone && worktreeDone
+          ? (event) => {
+              if (event.key === 'Enter' || event.key === ' ') {
+                event.preventDefault();
+                event.stopPropagation();
+                openSessionById(worktreeDone.sessionId);
+              }
+            }
+          : undefined
       }
       data-spec-token={chip.token}
       data-spec-token-kind={chip.kind}
       data-task-status={chip.kind === 'task' && task ? task.status : undefined}
+      data-task-worktree-done={worktreeDone ? 'true' : undefined}
+      data-task-worktree-done-session={worktreeDone?.sessionId ?? undefined}
+      data-task-open-session={clickableWorktreeDone ? worktreeDone?.sessionId : undefined}
     >
       {chip.kind === 'task' ? (
         inProgress ? (
           <Loader2 size={12} aria-hidden="true" className="spec-chip-spin" />
+        ) : worktreeDone ? (
+          <>
+            <GitBranch size={12} aria-hidden="true" />
+            <Check size={9} aria-hidden="true" className="spec-chip-worktree-check" />
+          </>
         ) : (
           <ListTodo size={12} aria-hidden="true" />
         )

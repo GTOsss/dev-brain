@@ -26,6 +26,9 @@ const FILE_ICON_PATHS =
 const TASK_ICON_PATHS =
   '<rect width="8" height="4" x="8" y="2" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><path d="M12 11h4"/><path d="M12 16h4"/><path d="M8 11h.01"/><path d="M8 16h.01"/>';
 const LOADER_ICON_PATHS = '<path d="M21 12a9 9 0 1 1-6.219-8.56"/>';
+const BRANCH_ICON_PATHS =
+  '<line x1="6" x2="6" y1="3" y2="15"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/>';
+const CHECK_ICON_PATHS = '<path d="M20 6 9 17l-5-5"/>';
 
 export interface SpecTokenInputHandle {
   /** Текущая (или последняя сохранённая) позиция курсора в тексте черновика. */
@@ -59,7 +62,10 @@ function isChipElement(node: Node): node is HTMLElement {
   );
 }
 
-function createSpecIcon(kind: 'folder' | 'file' | 'task' | 'loader'): Element {
+function createSpecIcon(
+  kind: 'folder' | 'file' | 'task' | 'loader' | 'branch' | 'check',
+  className?: string,
+): Element {
   const wrapper = document.createElement('span');
   const paths =
     kind === 'folder'
@@ -68,10 +74,15 @@ function createSpecIcon(kind: 'folder' | 'file' | 'task' | 'loader'): Element {
         ? TASK_ICON_PATHS
         : kind === 'loader'
           ? LOADER_ICON_PATHS
-          : FILE_ICON_PATHS;
+          : kind === 'branch'
+            ? BRANCH_ICON_PATHS
+            : kind === 'check'
+              ? CHECK_ICON_PATHS
+              : FILE_ICON_PATHS;
   wrapper.innerHTML = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths}</svg>`;
   const svg = wrapper.firstElementChild;
   if (!svg) return document.createElement('span');
+  if (className) svg.classList.add(className);
   return svg;
 }
 
@@ -79,6 +90,9 @@ interface TaskChipInfo {
   title: string;
   status: string | null;
   executingSessionTitle: string | null;
+  worktreeDoneBranch: string | null;
+  worktreeDoneSessionId: string | null;
+  worktreeDoneSessionTitle: string | null;
 }
 
 function resolveTaskChipInfo(chip: SpecPathChip): TaskChipInfo | null {
@@ -87,11 +101,20 @@ function resolveTaskChipInfo(chip: SpecPathChip): TaskChipInfo | null {
     (task) => `/${task.path}` === chip.token || task.path === chip.relativePath,
   );
   if (!match) return null;
+  const worktreeDone =
+    match.status !== 'done' && match.status !== 'in-progress' && match.worktreeDone
+      ? match.worktreeDone
+      : null;
   return {
     title: match.title || match.id,
     status: match.status,
     executingSessionTitle: match.executingSession
       ? match.executingSession.title || match.executingSession.id
+      : null,
+    worktreeDoneBranch: worktreeDone?.branch ?? null,
+    worktreeDoneSessionId: worktreeDone?.sessionId ?? null,
+    worktreeDoneSessionTitle: worktreeDone
+      ? worktreeDone.sessionTitle || worktreeDone.sessionId
       : null,
   };
 }
@@ -100,13 +123,19 @@ function buildChipElement(chip: SpecPathChip): HTMLSpanElement {
   const el = document.createElement('span');
   const taskInfo = chip.kind === 'task' ? resolveTaskChipInfo(chip) : null;
   const inProgress = taskInfo?.status === 'in-progress';
+  const worktreeDone = Boolean(taskInfo?.worktreeDoneSessionId);
   el.className = chip.kind === 'task' ? 'spec-chip spec-chip-task' : 'spec-chip';
   if (inProgress) el.classList.add('spec-chip-in-progress');
+  if (worktreeDone) el.classList.add('spec-chip-worktree-done');
   el.contentEditable = 'false';
   el.dataset.specToken = chip.token;
   el.dataset.specTokenKind = chip.kind;
   if (chip.kind === 'task' && taskInfo?.status) {
     el.dataset.taskStatus = taskInfo.status;
+  }
+  if (worktreeDone && taskInfo?.worktreeDoneSessionId) {
+    el.dataset.taskWorktreeDone = 'true';
+    el.dataset.taskWorktreeDoneSession = taskInfo.worktreeDoneSessionId;
   }
   const labelText = chip.kind === 'task' ? taskInfo?.title || chip.label : chip.label;
   el.title =
@@ -115,11 +144,20 @@ function buildChipElement(chip: SpecPathChip): HTMLSpanElement {
         ? `${chip.relativePath} — в работе${
             taskInfo?.executingSessionTitle ? `: ${taskInfo.executingSessionTitle}` : ''
           }`
-        : chip.relativePath
+        : worktreeDone && taskInfo
+          ? `${chip.relativePath} — готово в отдельной ветке ${taskInfo.worktreeDoneBranch}: выполнила AI-сессия «${taskInfo.worktreeDoneSessionTitle}» (${taskInfo.worktreeDoneSessionId}). Ветка ещё не вмержена.`
+          : chip.relativePath
       : chip.relativePath;
 
   if (chip.kind === 'task') {
-    el.appendChild(createSpecIcon(inProgress ? 'loader' : 'task'));
+    if (inProgress) {
+      el.appendChild(createSpecIcon('loader'));
+    } else if (worktreeDone) {
+      el.appendChild(createSpecIcon('branch'));
+      el.appendChild(createSpecIcon('check', 'spec-chip-worktree-check'));
+    } else {
+      el.appendChild(createSpecIcon('task'));
+    }
   } else if (chip.directoryLabel) {
     const dir = document.createElement('span');
     dir.className = 'spec-chip-dir';

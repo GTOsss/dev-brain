@@ -259,6 +259,12 @@ export function applyTaskContentToMeta(task: ProjectTask, content: string): Proj
     worktree: parsed.data.worktree === true,
     hasBody: parsed.body.trim().length > 0,
     executingSession: parsedStatus === 'done' ? null : task.executingSession ?? null,
+    // Признак выполнения в worktree приходит с сервера; локальная правка основной
+    // папки в `done`/активное выполнение его скрывает (приоритет статуса).
+    worktreeDone:
+      parsedStatus === 'done' || (task.executingSession && parsedStatus !== 'done')
+        ? null
+        : task.worktreeDone ?? null,
   };
 }
 

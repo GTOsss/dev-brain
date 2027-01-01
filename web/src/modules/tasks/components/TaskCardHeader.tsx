@@ -57,6 +57,13 @@ export function TaskCardHeader({ task }: { task: ProjectTask }) {
   const done = task.status === 'done';
   const inProgress = task.status === 'in-progress';
   const executingSession = task.executingSession ?? null;
+  // Приоритет индикаторов: `done` основной папки → скрыт, активный прогон →
+  // «В работе» (`in-progress`), иначе — «Готово в ветке» (`worktreeDone`).
+  const worktreeDone =
+    !done && !inProgress && task.worktreeDone ? task.worktreeDone : null;
+  const worktreeDoneSessionTitle = worktreeDone
+    ? worktreeDone.sessionTitle || worktreeDone.sessionId
+    : '';
   const hasExternalLink = Boolean(task.externalUrl);
 
   const openSpecPath = (specPath: string) => {
@@ -132,6 +139,24 @@ export function TaskCardHeader({ task }: { task: ProjectTask }) {
               in-progress
             </span>
           ))}
+        {worktreeDone && (
+          <button
+            type="button"
+            data-task-worktree-done="true"
+            data-task-worktree-done-session={worktreeDone.sessionId}
+            data-task-open-session={worktreeDone.sessionId}
+            title={`Готово в отдельной ветке ${worktreeDone.branch}: выполнила AI-сессия «${worktreeDoneSessionTitle}» (${worktreeDone.sessionId}). Ветка ещё не вмержена. Открыть сессию.`}
+            onClick={() => openSessionById(worktreeDone.sessionId)}
+            className="inline-flex max-w-[280px] shrink-0 items-center gap-1 rounded border border-emerald-400/60 bg-violet-600/20 px-1.5 py-0.5 text-[11px] font-medium text-emerald-100 transition hover:bg-emerald-500/30 hover:text-white"
+          >
+            <GitBranch size={11} className="shrink-0 text-violet-300" />
+            <Check size={10} className="shrink-0 text-emerald-300" />
+            <span className="truncate">
+              Готово в ветке: {worktreeDoneSessionTitle}
+            </span>
+            <ArrowUpRight size={11} className="shrink-0" />
+          </button>
+        )}
         <span className="inline-flex shrink-0 items-center gap-1">
           <select
             data-task-type={task.type}
@@ -175,7 +200,7 @@ export function TaskCardHeader({ task }: { task: ProjectTask }) {
           data-task-status={task.status}
           value={task.status}
           title={
-            task.status === 'draft'
+            (task.status === 'draft'
               ? 'draft: harness не выполняет задачу — сначала сверьтесь со спецификацией и причешите её по skill task'
               : task.status === 'ready'
                 ? 'ready: harness выполняет задачу (и worktree, если включён)'
@@ -183,7 +208,10 @@ export function TaskCardHeader({ task }: { task: ProjectTask }) {
                   ? executingSession
                     ? `in-progress: задачу выполняет AI-сессия «${executingSession.title || executingSession.id}». Статус снимается автоматически после завершения; можно отметить done`
                     : 'in-progress: статус выставляется автоматически, пока задачу выполняет AI-сессия'
-                  : 'done: задача выполнена'
+                  : 'done: задача выполнена') +
+            (worktreeDone
+              ? `. Готово в отдельной ветке ${worktreeDone.branch} (сессия «${worktreeDoneSessionTitle}», ${worktreeDone.sessionId}): ветка ещё не вмержена`
+              : '')
           }
           aria-label="Статус задачи"
           onChange={(event) => {

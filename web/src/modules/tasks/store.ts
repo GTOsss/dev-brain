@@ -473,6 +473,9 @@ export const useTasksStore = create<TasksState>((set, get) => ({
         next.externalId !== task.externalId ||
         next.externalUrl !== task.externalUrl ||
         next.worktree !== task.worktree ||
+        next.worktreeDone?.sessionId !== task.worktreeDone?.sessionId ||
+        next.worktreeDone?.branch !== task.worktreeDone?.branch ||
+        next.worktreeDone?.sessionTitle !== task.worktreeDone?.sessionTitle ||
         next.spec.length !== task.spec.length ||
         next.spec.some((item, index) => item !== task.spec[index]);
       if (!changed) return state;

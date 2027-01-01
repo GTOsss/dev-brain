@@ -91,6 +91,7 @@ function taskFromFile(
     worktree: parsed.data.worktree === true,
     hasBody: parsed.body.trim().length > 0,
     executingSession: null,
+    worktreeDone: null,
   };
 }
 

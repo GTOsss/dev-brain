@@ -43,7 +43,11 @@ export function getDraftWorktreeTasks(
   return resolveDraftTasks(tasks, taskPaths).filter((task) => task.worktree === true);
 }
 
-export type ComposerTaskWarningKind = 'preparation' | 'in-progress' | 'missing';
+export type ComposerTaskWarningKind =
+  | 'preparation'
+  | 'in-progress'
+  | 'worktree-done'
+  | 'missing';
 
 export interface ComposerTaskWarning {
   kind: ComposerTaskWarningKind;
@@ -53,6 +57,10 @@ export interface ComposerTaskWarning {
   title: string | null;
   executingSessionId?: string | null;
   executingSessionTitle?: string | null;
+  /** Сессия/ветка, в worktree которой задача уже отмечена `done`. */
+  worktreeDoneSessionId?: string | null;
+  worktreeDoneSessionTitle?: string | null;
+  worktreeDoneBranch?: string | null;
   message: string;
 }
 
@@ -80,6 +88,22 @@ export function buildComposerTaskWarnings(
         taskId,
         title: null,
         message: `Задача ${taskId} недоступна: файл задачи не найден или удалён.`,
+      });
+      continue;
+    }
+    const worktreeDone =
+      task.status !== 'done' && task.status !== 'in-progress' ? task.worktreeDone : null;
+    if (worktreeDone) {
+      const sessionTitle = worktreeDone.sessionTitle || worktreeDone.sessionId;
+      warnings.push({
+        kind: 'worktree-done',
+        status: task.status,
+        taskId: task.id,
+        title: task.title || null,
+        worktreeDoneSessionId: worktreeDone.sessionId,
+        worktreeDoneSessionTitle: sessionTitle,
+        worktreeDoneBranch: worktreeDone.branch,
+        message: `Задача «${task.title || task.id}» (${task.id}) уже выполнена в отдельной ветке ${worktreeDone.branch}: AI-сессия «${sessionTitle}» (${worktreeDone.sessionId}). Ветка ещё не вмержена — выполнять задачу заново не нужно.`,
       });
       continue;
     }

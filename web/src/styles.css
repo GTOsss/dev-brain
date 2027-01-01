@@ -256,6 +256,37 @@
   animation: spec-chip-spin 1s linear infinite;
 }
 
+/* Чип задачи, выполненной в отдельной ветке (worktree), ещё не вмерженной:
+   фиолетово-изумрудный тон, иконка ветки и галочка */
+
+.spec-chip-task.spec-chip-worktree-done {
+  border-color: rgba(52, 211, 153, 0.55);
+  background: linear-gradient(
+    90deg,
+    rgba(139, 92, 246, 0.22),
+    rgba(16, 185, 129, 0.18)
+  );
+  color: #d1fae5;
+}
+
+.spec-chip-task.spec-chip-worktree-done svg {
+  color: #c4b5fd;
+}
+
+.spec-chip-task.spec-chip-worktree-done .spec-chip-worktree-check {
+  color: #6ee7b7;
+  margin-left: -0.2rem;
+}
+
+.spec-chip-task.spec-chip-worktree-done .spec-chip-remove {
+  color: rgba(167, 243, 208, 0.85);
+}
+
+.spec-chip-task.spec-chip-worktree-done .spec-chip-remove:hover {
+  background: rgba(16, 185, 129, 0.35);
+  color: #fff;
+}
+
 .spec-chip-spin {
   animation: spec-chip-spin 1s linear infinite;
 }

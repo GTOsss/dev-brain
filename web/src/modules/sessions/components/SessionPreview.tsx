@@ -1,10 +1,13 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { FileText, GitBranch, ListTodo, ShieldCheck } from 'lucide-react';
+import { Check, FileText, GitBranch, ListTodo, ShieldCheck } from 'lucide-react';
 import type { Session } from '@/shared/types';
 import { taskIdFromChip, type SpecPathChip } from '@/shared/specPaths';
 import { useTasksStore } from '@/modules/tasks/store';
-import { findExecutingTaskForSession } from '@/modules/tasks/openTask';
+import {
+  findExecutingTaskForSession,
+  findWorktreeDoneTaskForSession,
+} from '@/modules/tasks/openTask';
 import { SpecChip } from './SpecChips';
 import type { SessionPresentation } from '../sessionPresentation';
 
@@ -28,6 +31,7 @@ const MAX_PREVIEW_TEXT = 700;
 export function SessionPreview({ session, presentation, anchorRect }: SessionPreviewProps) {
   const tasks = useTasksStore((state) => state.tasks);
   const executingTask = findExecutingTaskForSession(tasks, session.id);
+  const worktreeDoneTask = findWorktreeDoneTaskForSession(tasks, session.id);
   const tooltipRef = useRef<HTMLDivElement | null>(null);
   const [position, setPosition] = useState(() => ({
     left: anchorRect.right + TOOLTIP_GAP,
@@ -49,7 +53,7 @@ export function SessionPreview({ session, presentation, anchorRect }: SessionPre
     setPosition((previous) =>
       previous.left === left && previous.top === top ? previous : { left, top },
     );
-  }, [anchorRect, session.id, presentation.title, presentation.plainText, presentation.chips.length, executingTask?.id]);
+  }, [anchorRect, session.id, presentation.title, presentation.plainText, presentation.chips.length, executingTask?.id, worktreeDoneTask?.id]);
 
   const previewText = useMemo(() => {
     const text = presentation.plainText;
@@ -151,6 +155,39 @@ export function SessionPreview({ session, presentation, anchorRect }: SessionPre
           </section>
         )}
 
+        {worktreeDoneTask && (
+          <section
+            data-session-preview-worktree-done-task={worktreeDoneTask.id}
+            data-task-worktree-done-session={session.id}
+            className="flex flex-col gap-1 rounded border border-emerald-500/40 bg-violet-950/30 px-2 py-1.5"
+          >
+            <div className="flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider text-emerald-300">
+              <GitBranch size={10} className="text-violet-300" />
+              <Check size={10} className="text-emerald-300" />
+              Готово в отдельной ветке
+            </div>
+            <div
+              data-session-worktree-done-task={worktreeDoneTask.id}
+              className="inline-flex min-w-0 items-center gap-1 self-start rounded border border-emerald-500/40 bg-emerald-500/15 px-1.5 py-0.5 text-left text-[11px] text-emerald-100"
+            >
+              <ListTodo size={11} className="shrink-0" />
+              <span className="truncate">
+                {worktreeDoneTask.title || worktreeDoneTask.id}
+              </span>
+              <span className="shrink-0 font-mono text-[10px] text-emerald-300">
+                {worktreeDoneTask.id}
+              </span>
+            </div>
+            <div className="text-[11px] leading-snug text-emerald-200/80">
+              Ветка{' '}
+              <span className="font-mono">
+                {worktreeDoneTask.worktreeDone?.branch}
+              </span>{' '}
+              ещё не вмержена: файл задачи в worktree отмечен done.
+            </div>
+          </section>
+        )}
+
         {presentation.preparation && (
           <section
             data-session-preparation="true"
@@ -237,6 +274,14 @@ export function SessionPreview({ session, presentation, anchorRect }: SessionPre
                           {task.worktree && (
                             <span className="text-violet-300"> · отдельная ветка</span>
                           )}
+                          {task.status !== 'done' &&
+                            task.status !== 'in-progress' &&
+                            task.worktreeDone && (
+                              <span className="text-emerald-300">
+                                {' '}
+                                · готово в ветке {task.worktreeDone.branch}
+                              </span>
+                            )}
                           {task.spec.length > 0 && (
                             <span> · спеки: {task.spec.join(', ')}</span>
                           )}
