@@ -20,6 +20,7 @@ import {
   useRuntimeStore,
 } from '@/modules/runtime';
 import type { RuntimeRelease, RuntimeReleaseNote } from '@/modules/runtime';
+import { isTopModalLayer, useModalLayer } from '@/shared/ui/modalLayer';
 import { ReleaseHistory } from './ReleaseHistory';
 
 interface AboutDialogProps {
@@ -92,7 +93,12 @@ export function AboutDialog({ open, onClose }: AboutDialogProps) {
   const [history, setHistory] = useState<RuntimeReleaseNote[]>([]);
   const [historyLoading, setHistoryLoading] = useState(false);
   const [historyFailed, setHistoryFailed] = useState(false);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
   const closeButtonRef = useRef<HTMLButtonElement | null>(null);
+  const restoreFocusRef = useRef<HTMLElement | null>(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+  const modalLayer = useModalLayer(open);
 
   const loadHistory = useCallback(async () => {
     const list = await requestRuntimeReleases();
@@ -111,8 +117,18 @@ export function AboutDialog({ open, onClose }: AboutDialogProps) {
       setHistoryLoading(false);
       return;
     }
+    restoreFocusRef.current =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
     closeButtonRef.current?.focus({ preventScroll: true });
     setChecking(false);
+    return () => {
+      const preferred = restoreFocusRef.current;
+      const restore =
+        preferred?.isConnected && preferred !== document.body
+          ? preferred
+          : document.querySelector<HTMLElement>('[data-help-button="true"]');
+      restore?.focus({ preventScroll: true });
+    };
   }, [open]);
 
   useEffect(() => {
@@ -143,16 +159,55 @@ export function AboutDialog({ open, onClose }: AboutDialogProps) {
   useEffect(() => {
     if (!open) return;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return;
-      event.preventDefault();
-      event.stopPropagation();
-      onClose();
+      // Вложенная модалка (например, RuntimeConfirmDialog) регистрируется в стеке
+      // слоёв позже и обрабатывает клавиши сама; About не вмешивается, пока она открыта.
+      if (!isTopModalLayer(modalLayer)) return;
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
+        if (!event.repeat) onCloseRef.current();
+        return;
+      }
+      if (
+        event.key === 'Enter' &&
+        (event.ctrlKey || event.metaKey) &&
+        !event.altKey &&
+        !event.shiftKey
+      ) {
+        // У информационного диалога нет основной кнопки, но сочетание не должно
+        // активировать действия нижележащих слоёв.
+        event.preventDefault();
+        event.stopPropagation();
+        return;
+      }
+      if (event.key === 'Tab') {
+        const root = dialogRef.current;
+        if (!root) return;
+        const focusables = root.querySelectorAll<HTMLElement>(
+          'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+        );
+        if (focusables.length === 0) {
+          event.preventDefault();
+          root.focus({ preventScroll: true });
+          return;
+        }
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        const activeElement = document.activeElement;
+        if (event.shiftKey) {
+          if (activeElement === first || activeElement === root || !root.contains(activeElement)) {
+            event.preventDefault();
+            last.focus();
+          }
+        } else if (activeElement === last || !root.contains(activeElement)) {
+          event.preventDefault();
+          first.focus();
+        }
+      }
     };
-    // Bubble-фаза: открытый поверх About мини-диалог подтверждения
-    // (RuntimeConfirmDialog) перехватывает Esc в capture и не даёт закрыть About.
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open, onClose]);
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [open, modalLayer]);
 
   if (!open) return null;
 
@@ -205,11 +260,13 @@ export function AboutDialog({ open, onClose }: AboutDialogProps) {
       }}
     >
       <div
+        ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby="about-dialog-title"
         data-about-dialog="true"
-        className="flex h-[min(86vh,840px)] w-[min(1100px,94vw)] flex-col overflow-hidden rounded-xl border border-slate-700 bg-[#2b2d30] shadow-2xl"
+        tabIndex={-1}
+        className="flex h-[min(86vh,840px)] w-[min(1100px,94vw)] flex-col overflow-hidden rounded-xl border border-slate-700 bg-[#2b2d30] shadow-2xl outline-none"
         onMouseDown={(event) => event.stopPropagation()}
       >
         <div className="flex h-11 shrink-0 items-center gap-2 border-b border-black/40 px-4">

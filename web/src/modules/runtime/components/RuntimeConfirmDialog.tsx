@@ -4,6 +4,7 @@ import {
   type SyntheticEvent as ReactSyntheticEvent,
 } from 'react';
 import { RefreshCw } from 'lucide-react';
+import { isTopModalLayer, useModalLayer } from '@/shared/ui/modalLayer';
 import { formatBuiltAt, shortCommit } from '../format';
 import type { RuntimeRelease } from '../types';
 import { getRuntimeOverlayPhase, useRuntimeStore } from '../store';
@@ -33,6 +34,7 @@ function RuntimeConfirmDialogContent({
   const onCancelRef = useRef(onCancel);
   const onConfirmRef = useRef(onConfirm);
   const busyRef = useRef(busy);
+  const modalLayer = useModalLayer(true);
   onCancelRef.current = onCancel;
   onConfirmRef.current = onConfirm;
   busyRef.current = busy;
@@ -42,10 +44,11 @@ function RuntimeConfirmDialogContent({
       document.activeElement instanceof HTMLElement ? document.activeElement : null;
     cancelRef.current?.focus({ preventScroll: true });
     const onKeyDown = (event: KeyboardEvent) => {
+      if (!isTopModalLayer(modalLayer)) return;
       if (event.key === 'Escape') {
         event.preventDefault();
         event.stopPropagation();
-        if (!busyRef.current) onCancelRef.current();
+        if (!event.repeat && !busyRef.current) onCancelRef.current();
         return;
       }
       if (
