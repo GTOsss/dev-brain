@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.10.1] - 2027-01-02
+
+- [`a82b82c`](https://github.com/GTOsss/dev-brain/commit/a82b82cec8292477f8860311885e6d0fecc73c4b) — chore(release): подготовить релиз 0.10.0
+- [`4729e94`](https://github.com/GTOsss/dev-brain/commit/4729e9446a05a693e03fd8965d767e90dadd4cd7) — fix(packaging): очищать старые установщики перед сборкой
+- [`f5a81e3`](https://github.com/GTOsss/dev-brain/commit/f5a81e31e1493450906b49fd78329e5522b93b76) — fix(packaging): нормализовать пути ресурсов runtime для Windows
+  Tauri resource_dir() возвращает канонизированный \\?\ путь, из-за чего node.exe падал на запуске desktop-entry.mjs (EISDIR: lstat 'C:') и установленное приложение не поднимало backend. Снимаем verbatim-префикс перед поиском и запуском runtime.
+
 ## [0.10.0] - 2027-01-02
 
 - [`d4b7bcc`](https://github.com/GTOsss/dev-brain/commit/d4b7bcccd050d734f45eefcb9ded089c289d456a) — chore(release): зафиксировать релизные заметки 0.9.1

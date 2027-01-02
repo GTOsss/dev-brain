@@ -1,0 +1,62 @@
+{
+  "version": "0.10.1",
+  "date": "2027-01-02",
+  "tag": "v0.10.1",
+  "repositoryUrl": "https://github.com/GTOsss/dev-brain",
+  "previousVersion": "0.10.0",
+  "range": {
+    "from": "3e238215e6e08a915293ecc208344d308d573906",
+    "to": "f5a81e31e1493450906b49fd78329e5522b93b76"
+  },
+  "commits": [
+    {
+      "hash": "a82b82cec8292477f8860311885e6d0fecc73c4b",
+      "shortHash": "a82b82c",
+      "subject": "chore(release): подготовить релиз 0.10.0",
+      "body": "",
+      "author": "Timofey Goncharov",
+      "date": "2027-01-02T14:45:13+03:00",
+      "paths": [
+        "CHANGELOG.md",
+        "package.json",
+        "release-notes/0.10.0.json",
+        "release-notes/0.10.0.md"
+      ],
+      "type": "chore",
+      "scope": "release",
+      "breaking": false,
+      "technical": true
+    },
+    {
+      "hash": "4729e9446a05a693e03fd8965d767e90dadd4cd7",
+      "shortHash": "4729e94",
+      "subject": "fix(packaging): очищать старые установщики перед сборкой",
+      "body": "",
+      "author": "Timofey Goncharov",
+      "date": "2027-01-02T14:51:45+03:00",
+      "paths": [
+        "scripts/package.mjs"
+      ],
+      "type": "fix",
+      "scope": "packaging",
+      "breaking": false,
+      "technical": false
+    },
+    {
+      "hash": "f5a81e31e1493450906b49fd78329e5522b93b76",
+      "shortHash": "f5a81e3",
+      "subject": "fix(packaging): нормализовать пути ресурсов runtime для Windows",
+      "body": "Tauri resource_dir() возвращает канонизированный \\\\?\\ путь, из-за чего node.exe падал на запуске desktop-entry.mjs (EISDIR: lstat 'C:') и установленное приложение не поднимало backend. Снимаем verbatim-префикс перед поиском и запуском runtime.",
+      "author": "Timofey Goncharov",
+      "date": "2027-01-02T15:16:48+03:00",
+      "paths": [
+        "\".spec/2-\\320\\260\\321\\200\\321\\205\\320\\270\\321\\202\\320\\265\\320\\272\\321\\202\\321\\203\\321\\200\\320\\260-\\320\\270-\\320\\267\\320\\260\\320\\277\\321\\203\\321\\201\\320\\272/2-2-runtime-\\320\\270-\\320\\276\\320\\261\\320\\275\\320\\276\\320\\262\\320\\273\\320\\265\\320\\275\\320\\270\\320\\265-\\320\\262\\320\\265\\321\\200\\321\\201\\320\\270\\320\\270.md\"",
+        "web/src-tauri/src/lib.rs"
+      ],
+      "type": "fix",
+      "scope": "packaging",
+      "breaking": false,
+      "technical": false
+    }
+  ]
+}
