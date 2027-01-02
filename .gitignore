@@ -14,6 +14,10 @@ data/worktrees/
 data/merge-jobs/
 data/merge-batches/
 data/merge-conflicts/
+data/*.sqlite
+data/*.sqlite-*
 /temp
+todo.md
+todo-next.md
 web/src-tauri/resources/
 web/src-tauri/tauri.package.conf.json
