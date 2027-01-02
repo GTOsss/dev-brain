@@ -39,6 +39,23 @@ fn has_runtime_entry(dir: &Path) -> bool {
     dir.join("scripts").join("desktop-entry.mjs").is_file()
 }
 
+/// Tauri отдаёт `resource_dir()` в канонизированном Windows-виде `\\?\C:\...`.
+/// Node.js не принимает такой путь как аргумент скрипта (`EISDIR: lstat 'C:'`),
+/// поэтому снимаем verbatim-префикс перед передачей путей в `node.exe`.
+fn strip_verbatim_prefix(path: PathBuf) -> PathBuf {
+    #[cfg(windows)]
+    {
+        let raw = path.as_os_str().to_string_lossy();
+        if let Some(rest) = raw.strip_prefix(r"\\?\UNC\") {
+            return PathBuf::from(format!(r"\\{rest}"));
+        }
+        if let Some(rest) = raw.strip_prefix(r"\\?\") {
+            return PathBuf::from(rest);
+        }
+    }
+    path
+}
+
 /// Ищет каталог встроенного runtime в ресурсах приложения (разные варианты
 /// раскладки Tauri/NSIS/MSI).
 fn resolve_runtime_dir(app: &tauri::AppHandle) -> Option<PathBuf> {
@@ -62,7 +79,10 @@ fn resolve_runtime_dir(app: &tauri::AppHandle) -> Option<PathBuf> {
         candidates.push(exe_dir.join("runtime"));
         candidates.push(exe_dir.join("resources").join("runtime"));
     }
-    candidates.into_iter().find(|dir| has_runtime_entry(dir))
+    candidates
+        .into_iter()
+        .map(strip_verbatim_prefix)
+        .find(|dir| has_runtime_entry(dir))
 }
 
 fn node_binary(runtime_dir: &Path) -> Option<PathBuf> {

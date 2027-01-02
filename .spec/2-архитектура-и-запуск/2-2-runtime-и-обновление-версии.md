@@ -425,7 +425,10 @@
   `web/src-tauri/src/lib.rs` находит его (`resource_dir/runtime`, `resource_dir/resources/runtime`
   и соседние варианты; override — `DEV_BRAIN_RUNTIME_DIR`), запускает
   `<runtime>/node.exe scripts/desktop-entry.mjs` и по строке `DEV_BRAIN_READY <url>` навигирует
-  окно на loopback-URL. Без `DEV_BRAIN_DESKTOP_URL` и без ресурсов (обычный `tauri dev`) окно
+  окно на loopback-URL. Пути от `resource_dir()` на Windows приходят канонизированными с
+  verbatim-префиксом `\\?\`; оболочка снимает его перед проверкой/запуском, иначе Node.js не
+  принимает путь скрипта (`EISDIR: lstat 'C:'`) и backend не стартует. Без
+  `DEV_BRAIN_DESKTOP_URL` и без ресурсов (обычный `tauri dev`) окно
   грузит devUrl/встроенный `web/dist` как раньше.
 - `scripts/desktop-entry.mjs`: состояние — `%LOCALAPPDATA%\Dev Brain` (`DEV_BRAIN_HOME`; Linux —
   `$XDG_DATA_HOME/dev-brain`, macOS — `Application Support/Dev Brain`); если
