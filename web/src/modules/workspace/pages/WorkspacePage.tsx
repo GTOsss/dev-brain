@@ -2,11 +2,13 @@ import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties }
 import {
   AlertTriangle,
   Check,
+  CheckCircle2,
   FileCode2,
   FileText,
   FoldVertical,
   FolderOpen,
   GitBranch,
+  KeyRound,
   Loader2,
   MessageSquare,
   Settings,
@@ -28,6 +30,10 @@ import {
   timelineHasHarnessDetails,
 } from '@/modules/sessions/actionFolding';
 import { useSessionsStore } from '@/modules/sessions';
+import {
+  presetRequiresOpenCodeAuth,
+  useOpenCodeAuthStore,
+} from '@/modules/opencode-auth';
 import { SessionComposer, type ComposerInsertRequest } from '@/modules/sessions/components/SessionComposer';
 import { SessionFormPanel } from '@/modules/sessions/components/SessionFormPanel';
 import { SessionMessageList } from '@/modules/sessions/components/SessionMessageList';
@@ -163,6 +169,10 @@ export function WorkspacePage() {
     setSafeMode,
     setRoMode,
   } = useSessionsStore();
+  const openCodeAuthStatus = useOpenCodeAuthStore((s) => s.status);
+  const openCodeAuthLoaded = useOpenCodeAuthStore((s) => s.loaded);
+  const openCodeAuthLoading = useOpenCodeAuthStore((s) => s.loading);
+  const openOpenCodeAuthDialog = useOpenCodeAuthStore((s) => s.openDialog);
   const setPanel = useWorkspaceStore((s) => s.setPanel);
   const activePanel = useWorkspaceStore((s) => s.activePanel);
   const sidebarVisible = useWorkspaceStore((s) => s.sidebarVisible);
@@ -202,6 +212,10 @@ export function WorkspacePage() {
 
   useEffect(() => {
     if (!presetMenuOpen) return;
+    const authStore = useOpenCodeAuthStore.getState();
+    if (!authStore.loaded && !authStore.loading) {
+      void authStore.refreshStatus();
+    }
     const handlePointerDown = (event: MouseEvent) => {
       if (!presetMenuRef.current?.contains(event.target as Node)) {
         setPresetMenuOpen(false);
@@ -725,6 +739,21 @@ export function WorkspacePage() {
   const activePresetId =
     activeSession.harnessPresetId || defaultPresetId || harnessPresets[0]?.id || null;
   const activePreset = harnessPresets.find((preset) => preset.id === activePresetId) ?? null;
+  const activePresetNeedsOpenCodeAuth = Boolean(
+    activePreset && presetRequiresOpenCodeAuth(activePreset.model),
+  );
+  const hasCloudPreset = harnessPresets.some((preset) =>
+    presetRequiresOpenCodeAuth(preset.model),
+  );
+  const openCodeAuthorized = openCodeAuthStatus?.authorized === true;
+  const openCodeAuthLabel = [
+    openCodeAuthStatus?.account?.label,
+    openCodeAuthStatus?.account?.email,
+  ]
+    .filter(Boolean)
+    .join(' · ');
+  const showOpenCodeAuthWarning =
+    activePresetNeedsOpenCodeAuth && openCodeAuthLoaded && !openCodeAuthorized;
   let persistedContextUsage: OpencodeContextUsage | null = null;
   for (let i = messages.length - 1; i >= 0; i -= 1) {
     const usage = messages[i].meta?.contextUsage;
@@ -1064,6 +1093,7 @@ export function WorkspacePage() {
           <div className="relative" ref={presetMenuRef}>
             <button
               type="button"
+              data-preset-trigger="true"
               title="Пресет harness"
               aria-label="Пресет harness"
               aria-expanded={presetMenuOpen}
@@ -1081,13 +1111,14 @@ export function WorkspacePage() {
             </button>
 
             {presetMenuOpen && (
-              <div className="absolute right-0 top-full z-20 mt-1.5 w-72 rounded-xl border border-slate-700 bg-[#2b2d30] p-2 shadow-xl">
+              <div className="absolute right-0 top-full z-20 mt-1.5 w-80 rounded-xl border border-slate-700 bg-[#2b2d30] p-2 shadow-xl">
                 <div className="px-2 pb-1.5 pt-1 text-xs font-semibold text-slate-400">
                   Пресет harness
                 </div>
                 <div className="flex flex-col gap-1">
                   {harnessPresets.map((preset) => {
                     const selected = preset.id === activePresetId;
+                    const cloud = presetRequiresOpenCodeAuth(preset.model);
                     return (
                       <button
                         key={preset.id}
@@ -1106,7 +1137,25 @@ export function WorkspacePage() {
                           {selected && <Check size={13} />}
                         </span>
                         <span className="min-w-0 flex-1">
-                          <span className="block font-semibold">{preset.name}</span>
+                          <span className="flex flex-wrap items-center gap-1.5 font-semibold">
+                            <span>{preset.name}</span>
+                            {cloud && (
+                              <span
+                                data-opencode-auth-preset-status={
+                                  openCodeAuthorized ? 'authorized' : 'unauthorized'
+                                }
+                                className={`inline-flex items-center gap-1 rounded px-1 py-0.5 text-[10px] font-normal ${
+                                  openCodeAuthorized
+                                    ? 'bg-emerald-500/15 text-emerald-300'
+                                    : 'bg-amber-500/15 text-amber-300'
+                                }`}
+                              >
+                                {openCodeAuthorized
+                                  ? 'OpenCode подключён'
+                                  : 'Нужен вход в OpenCode'}
+                              </span>
+                            )}
+                          </span>
                           {preset.description && (
                             <span className="mt-0.5 block text-slate-400">
                               {preset.description}
@@ -1123,6 +1172,48 @@ export function WorkspacePage() {
                     <div className="px-2 py-1.5 text-xs text-slate-500">Пресеты не найдены</div>
                   )}
                 </div>
+                {hasCloudPreset && (
+                  <div
+                    data-opencode-auth-menu="true"
+                    className="mt-1.5 space-y-1.5 border-t border-slate-700/60 px-2 pt-2"
+                  >
+                    {openCodeAuthorized ? (
+                      <div className="flex items-start gap-1.5 text-[11px] text-emerald-200">
+                        <CheckCircle2 size={12} className="mt-0.5 shrink-0" />
+                        <span className="min-w-0 break-words">
+                          OpenCode подключён
+                          {openCodeAuthLabel ? `: ${openCodeAuthLabel}` : ''}
+                        </span>
+                      </div>
+                    ) : (
+                      <div className="space-y-1.5">
+                        <div className="flex items-start gap-1.5 text-[11px] text-amber-200">
+                          <AlertTriangle size={12} className="mt-0.5 shrink-0" />
+                          <span className="min-w-0">
+                            {openCodeAuthLoading && !openCodeAuthLoaded
+                              ? 'Проверка авторизации OpenCode…'
+                              : 'Облачным моделям нужен вход в OpenCode'}
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          data-opencode-auth-menu-login="true"
+                          onClick={() => {
+                            setPresetMenuOpen(false);
+                            document
+                              .querySelector<HTMLElement>('[data-preset-trigger="true"]')
+                              ?.focus({ preventScroll: true });
+                            openOpenCodeAuthDialog();
+                          }}
+                          className="inline-flex w-full items-center justify-center gap-1.5 rounded-md bg-blue-600 px-2 py-1.5 text-[11px] font-semibold text-white transition hover:bg-blue-500"
+                        >
+                          <KeyRound size={12} />
+                          Войти в OpenCode
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
                 {activePreset && (
                   <div className="mt-1 border-t border-slate-700/60 px-2 pt-1.5 text-[11px] text-slate-500">
                     Активный пресет: {activePreset.name}
@@ -1242,6 +1333,33 @@ export function WorkspacePage() {
             : undefined
         }
       >
+        {showOpenCodeAuthWarning && (
+          <div
+            data-opencode-auth-required-hint="true"
+            className="mx-3 mt-3 flex shrink-0 flex-wrap items-center gap-2 rounded-lg border border-amber-500/50 bg-amber-950/40 px-3 py-2 text-xs text-amber-100"
+          >
+            <AlertTriangle size={13} className="shrink-0 text-amber-300" />
+            <span className="min-w-0 flex-1">
+              Для облачного пресета «{activePreset?.name}» нужен вход в OpenCode. Войдите в
+              аккаунт перед отправкой сообщения.
+            </span>
+            <button
+              type="button"
+              data-opencode-auth-login-cta="true"
+              onClick={() => {
+                setPresetMenuOpen(false);
+                document
+                  .querySelector<HTMLElement>('[data-preset-trigger="true"]')
+                  ?.focus({ preventScroll: true });
+                openOpenCodeAuthDialog();
+              }}
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-md bg-blue-600 px-2.5 py-1 text-[11px] font-semibold text-white transition hover:bg-blue-500"
+            >
+              <KeyRound size={12} />
+              Войти в OpenCode
+            </button>
+          </div>
+        )}
         {permissions.length > 0 ? (
           <SessionPermissionPanel
             key={permissions[0].request.id}

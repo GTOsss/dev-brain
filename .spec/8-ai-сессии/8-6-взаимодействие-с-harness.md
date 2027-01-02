@@ -235,6 +235,60 @@ UI панели и списка AI-сессий — в `.spec/8-ai-сессии/
   external`, условия `when`, валидация, отправка `session:form-reply` и отмена
   `session:form-cancel`; серверный поток разрезания ответа — ниже, UI/клавиатура — в 8-2.
 
+### Авторизация OpenCode (opencode-go)
+
+- Вход в аккаунт OpenCode (интеграция `opencode`, OAuth-метод `device` — «OpenCode account»)
+  доступен из Dev Brain без ручного `opencode auth login`: серверный API с JWT-защитой
+  `/api/harness/opencode-auth` (`status`, `start`, `attempts/:attemptID`, `complete`, `open`,
+  `DELETE`), UI — пункт «Авторизация OpenCode…» в меню `Help` и блок статуса/кнопка «Войти в
+  OpenCode» в меню пресета harness и подсказка над композером, если выбран облачный пресет, а
+  авторизации нет.
+- Вход выполняется в глобальном профиле OpenCode: `OpencodeAuthService` поднимает локальный
+  `opencode serve` (глобальные `process.env`, нейтральный каталог в
+  `<DATA_DIR>/opencode/_temp/auth/session-*`), ждёт регистрации интеграции `opencode` (до 15 с),
+  вызывает `POST /api/integration/opencode/connect/oauth { methodID: 'device' }` и возвращает
+  `{ attemptID, url, instructions, mode, paste?, notice?, time, browserOpened }`. Ссылка `url`
+  открывается в системном браузере по умолчанию (`system-browser.ts`: `rundll32.exe
+  url.dll,FileProtocolHandler` на Windows, `open` на macOS, `xdg-open` на Linux; без `shell`,
+  только http/https; ошибка запуска не бросается — UI показывает ссылку и кнопку «Открыть
+  браузер»). Повторный старт при активной не истёкшей попытке идемпотентно возвращает её же (без
+  второго сервера/браузера).
+- Опрос статуса идёт по запросу клиента (`GET attempts/:attemptID` каждые 1.5 с, пока диалог
+  открыт): сервер проксирует статус OpenCode (`pending`/`complete`/`failed`/`expired`).
+  Завершение: `POST attempts/:attemptID/complete { code }` (для `mode: 'code'` или `paste: true`,
+  пустой код → 400, неверный/просроченный → 400, неизвестная попытка → 404). Отмена/закрытие
+  диалога/истечение срока (`time.expires` + серверный таймер) best-effort отменяют попытку
+  (`DELETE` у OpenCode), гасят дочерний `opencode serve` (ожидание выхода до 1.5 с) и удаляют
+  временный каталог; `onModuleDestroy` чистит активную попытку. При завершении сервер находит
+  новый/активный credential интеграции `opencode` и при необходимости активирует его
+  (`POST /api/credential/:id/activate`), затем сбрасывает кэш `authSynced`, синхронизирует
+  глобальный credential в изолированный профиль `<DATA_DIR>/opencode/_data`
+  (`OpencodeService.ensureGlobalAuth`) и возвращает статус с аккаунтом. Секреты
+  (refresh/access-токены, пароль локального сервера, содержимое `/api/credential`) не логируются
+  и не отдаются клиенту.
+- Статус (`GET /api/harness/opencode-auth/status`) → `{ authorized: boolean, account?: { label?,
+  email? } }`: читает активный credential интеграции `opencode` из изолированного профиля
+  (`opencode --standalone auth export opencode` в подготовленном окружении); если активного
+  credential там нет, синхронизирует глобальный вход (`ensureGlobalAuth`). При нескольких
+  сохранённых credential выбирается активный (`active: true`); при пустом экспорте `[]`
+  синхронизация не считается успешной и не кэшируется (совместимость с ручным `opencode auth
+  login` сохраняется). Статус кэшируется на 10 с, одновременные запросы объединяются
+  (single-flight); после успешного входа кэш сбрасывается. Ошибки: OpenCode недоступен/не
+  запустился → 502 «Не удалось запустить вход в OpenCode…»; неизвестная/истёкшая попытка → 404
+  «Попытка входа не найдена или истекла…»; `status` при ошибке возвращает `{ authorized: false }`
+  без 500.
+- UI-диалог (`OpenCodeAuthDialog`, монтируется глобально в `AppLayout` через
+  `OpenCodeAuthDialogHost`; состояния `loading | idle | starting | pending | completing | success |
+  error`): по регламенту 9-1.4 (`role="dialog"`, `aria-modal`, `aria-labelledby`, `Tab`-ловушка,
+  `Esc`/клик по фону, `Ctrl/Cmd+Enter`, фокус внутрь и возврат на инициатор); в ожидании браузера
+  показывает инструкции/`notice`/ссылку, кнопку «Открыть браузер», при `mode: 'code'`/`paste` —
+  поле кода, «Отмена»/`Esc`/фон закрывают диалог и best-effort отменяют попытку; во время
+  `starting`/`completing` закрытие/повтор блокируются. После успеха статус и пресеты обновляются
+  без перезагрузки (состояние сохраняется в постоянном хранилище OpenCode после перезапуска
+  backend). Меню пресета показывает для облачного пресета метку «OpenCode подключён» / «Нужен
+  вход в OpenCode» и блок статуса с кнопкой входа; при выбранном облачном пресете без
+  авторизации над композером выводится подсказка с CTA «Войти в OpenCode».
+
 ### Сессионный git-worktree (отдельная ветка)
 
 - Если сообщение сессии (первое или сохранённое `session.origin.tasks`) ссылается на
@@ -350,7 +404,11 @@ UI панели и списка AI-сессий — в `.spec/8-ai-сессии/
 | `server/src/sessions/session-attachments.service.ts` | Хранилище вложений в `<DATA_DIR>/session-attachments/<sessionId>/<attachmentId>/` (`content` + `meta.json`): загрузка base64, список, чтение, удаление, удаление вложений сессии, `resolveForSend` (метаданные + `file:` URL для OpenCode), `markSent`, TTL-очистка неотправленных старше 24 ч |
 | `server/src/sessions/session-attachment.rules.ts` | Чистые правила вложений: тип по MIME/расширению (`image|pdf|text|file`, без SVG), лимит 20 МиБ, санитизация имени, декодирование/проверка base64, `Content-Disposition` (inline только картинки/PDF), `Content-Type`, `formatAttachmentSize` |
 | `server/src/sessions/dto/upload-attachment.dto.ts` | DTO загрузки вложения `{ name, mime?, dataBase64 }` |
-| `server/src/opencode/opencode.service.ts` | Запуск OpenCode-сервера в проекте, обработка SSE, сборка результата (text/reasoning/timeline/usage/files/contextUsage/title/interrupted), `session.renamed` и чтение `title` из `GET /api/session/:id`, `interrupt` через `/api/session/:id/interrupt`, выбор агента прогона (`dev-brain-ro` при `roMode`, иначе `OPENCODE_AGENT`/`build`) и permissions сессии (`SAFE_MODE_PERMISSIONS`, RO-правила, связка safe+RO), `buildOpencodeConfig` с `agents.title` и `agents['dev-brain-ro']`, загрузка пользовательских инструкций `.dev-brain/harness-instructions.md` по `projectRoot` (fallback на встроенные, отдельный файл с хэшем и свой `opencode.json` на прогон), чтение `/context/usage` и лимита модели, `recoverSessionAnswer` (экспорт сессии OpenCode), `deleteSession` (`opencode session delete <id> --standalone` в подготовленном окружении), проверка/перенос `location.directory` сессии (`/api/session/:id/move`), диагностика cwd (`diagnostic`), `completeText`, `streamText`, окружение (`_data`/`_temp`/`_system`, `PWD`/`INIT_CWD`/`OPENCODE_WORKDIR`)/авторизация |
+| `server/src/opencode/opencode.service.ts` | Запуск OpenCode-сервера в проекте, обработка SSE, сборка результата (text/reasoning/timeline/usage/files/contextUsage/title/interrupted), `session.renamed` и чтение `title` из `GET /api/session/:id`, `interrupt` через `/api/session/:id/interrupt`, выбор агента прогона (`dev-brain-ro` при `roMode`, иначе `OPENCODE_AGENT`/`build`) и permissions сессии (`SAFE_MODE_PERMISSIONS`, RO-правила, связка safe+RO), `buildOpencodeConfig` с `agents.title` и `agents['dev-brain-ro']`, загрузка пользовательских инструкций `.dev-brain/harness-instructions.md` по `projectRoot` (fallback на встроенные, отдельный файл с хэшем и свой `opencode.json` на прогон), чтение `/context/usage` и лимита модели, `recoverSessionAnswer` (экспорт сессии OpenCode), `deleteSession` (`opencode session delete <id> --standalone` в подготовленном окружении), проверка/перенос `location.directory` сессии (`/api/session/:id/move`), диагностика cwd (`diagnostic`), `completeText`, `streamText`, окружение (`_data`/`_temp`/`_system`, `PWD`/`INIT_CWD`/`OPENCODE_WORKDIR`)/авторизация (`ensureGlobalAuth`/`resetAuthSyncCache`, публичные примитивы запуска/CLI для авторизации) |
+| `server/src/opencode/opencode-auth.service.ts` | Авторизация OpenCode: OAuth-попытка в глобальном профиле через локальный `opencode serve`, активная попытка/таймер истечения/очистка процесса, завершение/отмена/открытие браузера, активация нового credential, синхронизация в изолированный профиль, статус с кэшем 10 с и single-flight |
+| `server/src/opencode/opencode-auth.controller.ts` | REST `/api/harness/opencode-auth` (JWT): `GET status`, `POST start`, `GET/DELETE attempts/:attemptID`, `POST attempts/:attemptID/complete`, `POST attempts/:attemptID/open` |
+| `server/src/opencode/system-browser.ts` | Открытие http/https-ссылки в системном браузере по умолчанию без shell |
+| `server/src/opencode/opencode-auth.types.ts`, `server/src/opencode/dto/complete-opencode-auth.dto.ts` | Типы статуса/попытки и DTO `{ code }` |
 | `server/src/opencode/opencode-session-location.ts` | Нормализация/сравнение каталогов прогона и извлечение `location.directory` из ответа OpenCode (`normalizeSessionDirectory`, `isSameSessionDirectory`, `extractOpencodeSessionDirectory`) |
 | `server/src/opencode/harness-instructions.ts` | Встроенный текст общих инструкций harness (`HARNESS_INSTRUCTIONS`, правило про `glob`/`hidden: true` и `path` для `.spec`/`.task-manager`/`.opencode`) и чтение пользовательского `.dev-brain/harness-instructions.md` (`loadProjectHarnessInstructions`, `PROJECT_HARNESS_INSTRUCTIONS_*`) |
 | `server/src/opencode/opencode.types.ts` | Контракт `OpencodeEvent/Action/Form/Permission/Result/ContextUsage/ActionComment/Assessment/RecoveredAnswer`, `OpencodeRunOptions.projectRoot`, `OpencodePromptFile`, события `title`/`diagnostic`/`runStarted`, `OpencodeResult.title`/`startedAt`/`finishedAt`, `SessionRunTiming`, `MessageMeta` (`contextUsage`, `interrupted`, `recoveredFrom`, `lost`, `error`, `attachments`, `runTiming`) |
@@ -387,7 +445,8 @@ UI панели и списка AI-сессий — в `.spec/8-ai-сессии/
 | `web/src/modules/sessions/components/SessionPermissionPanel.tsx` | Карточка подтверждения безопасного режима с подсказкой/оценкой |
 | `web/src/modules/sessions/components/HintMarkdown.tsx` | Компактный Markdown-рендер подсказки |
 | `web/src/modules/sessions/components/ContextUsageBadge.tsx` | Компактный бейдж контекста в композере: иконка, процент, токены/окно, прогресс-бар, tooltip; без статического текста «Контекст:» |
-| `web/src/modules/workspace/pages/WorkspacePage.tsx` | Панель AI-сессии: тулбар (меню пресета, кнопка Stop, таймер прогона `SessionRunTimer`), лента, нижний док, `SESSION_DOCK_HEIGHT`, Alt-хоткеи; передаёт `contextUsage` в `SessionComposer`; запрос единого фокуса при смене сессии (`requestSessionContentFocus`), `Esc` в панели → фокус в ленту (`data-ai-session-panel`) |
+| `web/src/modules/workspace/pages/WorkspacePage.tsx` | Панель AI-сессии: тулбар (меню пресета, кнопка Stop, таймер прогона `SessionRunTimer`), лента, нижний док, `SESSION_DOCK_HEIGHT`, Alt-хоткеи; передаёт `contextUsage` в `SessionComposer`; запрос единого фокуса при смене сессии (`requestSessionContentFocus`), `Esc` в панели → фокус в ленту (`data-ai-session-panel`); статус/кнопка входа OpenCode в меню пресета (`data-opencode-auth-menu`, `data-opencode-auth-preset-status`), подсказка-CTA над композером при облачном пресете без авторизации (`data-opencode-auth-required-hint`, `data-opencode-auth-login-cta`) |
+| `web/src/modules/opencode-auth/*` | Клиентский модуль авторизации OpenCode: `api.ts` (REST-вызовы), `store.ts` (`useOpenCodeAuthStore`: статус, загрузка/ошибка, `dialogOpen`, `openDialog`/`closeDialog`), `types.ts` (`presetRequiresOpenCodeAuth`), `OpenCodeAuthDialog.tsx` (диалог и глобальный `OpenCodeAuthDialogHost` с состояниями, опросом попытки, кодом/paste, отменой и возвратом фокуса) |
 | `web/src/modules/sessions/components/AiSessionsPanel.tsx` | Список AI-сессий; `openSession` после `select` запрашивает единый фокус `requestSessionContentFocus(id)` |
 | `web/src/shared/types.ts` | Типы `Message`, `MessageMeta.attachments`, `SessionAttachmentMeta`/`SessionAttachment`, `MessageAction`, `OpencodeContextUsage`, `OpencodeForm*`, `SessionPermission`, `HarnessPreset` |
 
@@ -415,6 +474,12 @@ UI панели и списка AI-сессий — в `.spec/8-ai-сессии/
 | `POST /sessions/:id/worktree/merge` | Вмержить сессионную ветку worktree в основную через detached worker; ответ `{ session, merge }` с `merge.jobId`; ошибки структурированные `{ code, message, details?, stage?, recoverable, jobId? }` (см. 8-7) |
 | `GET /sessions/:id/worktree/merge-status` | Статус текущего/последнего merge-job'а сессии (см. 8-7) |
 | `POST /worktrees/merge` | Тот же мерж для CLI harness-агента (`dev-brain worktree merge`/`merge`): выбор сессии по `sessionId`/`branch`/`cwd`; селектор, вывод CLI и ошибки — в 8-7 |
+| `GET /harness/opencode-auth/status` | Статус авторизации OpenCode `{ authorized, account?: { label?, email? } }` |
+| `POST /harness/opencode-auth/start` | Старт (или идемпотентный возврат активной) OAuth-попытки входа OpenCode: `{ attemptID, url, instructions, mode, paste?, notice?, time, browserOpened }`; системный браузер открывается на сервере |
+| `GET /harness/opencode-auth/attempts/:attemptID` | Опрос статуса попытки: `{ attemptID, status: 'pending' \| 'complete' \| 'failed' \| 'expired', message?, time?, authorized?, account? }` |
+| `POST /harness/opencode-auth/attempts/:attemptID/complete` | Завершение кодом (`{ code }`) для `mode: 'code'`/`paste: true`; возвращает статус попытки |
+| `POST /harness/opencode-auth/attempts/:attemptID/open` | Повторно открыть ссылку входа в системном браузере `{ opened, url }` |
+| `DELETE /harness/opencode-auth/attempts/:attemptID` | Best-effort отмена попытки и остановка локального OpenCode (идемпотентно, 204) |
 
 ### Socket.IO (`auth.token` — JWT; комната `session:<uuid>`)
 

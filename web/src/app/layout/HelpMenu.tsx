@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { HelpCircle } from 'lucide-react';
+import { useOpenCodeAuthStore } from '@/modules/opencode-auth';
 import { AboutDialog } from './AboutDialog';
 
 /**
@@ -10,6 +11,7 @@ import { AboutDialog } from './AboutDialog';
 export function HelpMenu() {
   const [menuOpen, setMenuOpen] = useState(false);
   const [aboutOpen, setAboutOpen] = useState(false);
+  const openOpenCodeAuthDialog = useOpenCodeAuthStore((s) => s.openDialog);
   const rootRef = useRef<HTMLDivElement | null>(null);
   const buttonRef = useRef<HTMLButtonElement | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
@@ -95,8 +97,20 @@ export function HelpMenu() {
           role="menu"
           aria-label="Help"
           data-help-menu="true"
-          className="absolute bottom-0 left-full z-[120] ml-2 w-44 rounded-lg border border-slate-700 bg-[#2b2d30] p-1 shadow-2xl"
+          className="absolute bottom-0 left-full z-[120] ml-2 w-56 rounded-lg border border-slate-700 bg-[#2b2d30] p-1 shadow-2xl"
         >
+          <button
+            type="button"
+            role="menuitem"
+            data-help-opencode-auth="true"
+            onClick={() => {
+              closeMenu(true);
+              openOpenCodeAuthDialog();
+            }}
+            className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-xs text-slate-200 outline-none transition hover:bg-white/10 hover:text-white focus:bg-white/10 focus:text-white"
+          >
+            Авторизация OpenCode…
+          </button>
           <button
             type="button"
             role="menuitem"

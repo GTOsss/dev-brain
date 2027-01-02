@@ -2,6 +2,7 @@ import { useEffect } from 'react';
 import { useAuthStore } from '@/modules/auth';
 import { useProjectsStore } from '@/modules/projects';
 import { useSessionsStore } from '@/modules/sessions';
+import { useOpenCodeAuthStore } from '@/modules/opencode-auth';
 import { AppRouter } from '@/app/router';
 
 export function App() {
@@ -17,9 +18,11 @@ export function App() {
     if (token) {
       void useProjectsStore.getState().load();
       void useSessionsStore.getState().loadHarnessPresets();
+      void useOpenCodeAuthStore.getState().refreshStatus();
     } else {
       useProjectsStore.getState().reset();
       useSessionsStore.getState().reset();
+      useOpenCodeAuthStore.getState().reset();
     }
   }, [token]);
 

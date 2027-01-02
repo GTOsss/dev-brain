@@ -242,7 +242,7 @@ export class OpencodeService {
    * разворачивается в реальный .exe из node_modules, потому что spawn без shell
    * не умеет запускать .cmd-файлы.
    */
-  private resolveBinary(): string {
+  resolveBinary(): string {
     const configured = (this.config.get<string>('OPENCODE_BIN') || 'opencode').trim();
     const candidates: string[] = [];
 
@@ -298,7 +298,7 @@ export class OpencodeService {
   }
 
   /** Запускает CLI OpenCode и собирает stdout/stderr (для auth export/import). */
-  private execCapture(
+  execCapture(
     bin: string,
     args: string[],
     cwd: string,
@@ -467,7 +467,7 @@ export class OpencodeService {
    * (`completeText`/`streamText`, `deleteSession`, `recoverSessionAnswer`) этот
    * параметр не передают и всегда используют встроенные инструкции.
    */
-  private async prepareEnvironment(
+  async prepareEnvironment(
     projectPath: string,
     options?: {
       config?: Record<string, unknown>;
@@ -769,7 +769,7 @@ export class OpencodeService {
    * в изолированный профиль, чтобы облачные модели были доступны при
    * изолированных XDG-директориях.
    */
-  private async ensureGlobalAuth(env: NodeJS.ProcessEnv, cwd: string): Promise<boolean> {
+  async ensureGlobalAuth(env: NodeJS.ProcessEnv, cwd: string): Promise<boolean> {
     const cached = this.authSynced;
     if (cached) return cached;
 
@@ -783,6 +783,18 @@ export class OpencodeService {
       );
       const credentials = exported.stdout.trim();
       if (exported.code !== 0 || !credentials) return false;
+
+      // Пустой экспорт (`[]`) означает, что глобальной авторизации нет:
+      // не считаем синхронизацию успешной, иначе кэш заблокирует повторную
+      // попытку после входа через `opencode auth login` или Dev Brain.
+      let credentialCount = 0;
+      try {
+        const parsed = JSON.parse(credentials) as unknown;
+        if (Array.isArray(parsed)) credentialCount = parsed.length;
+      } catch {
+        // Некорректный JSON — пробуем импортировать как есть.
+      }
+      if (credentialCount === 0) return false;
 
       const imported = await this.execCapture(
         bin,
@@ -817,6 +829,11 @@ export class OpencodeService {
       });
     this.authSynced = tracked;
     return tracked;
+  }
+
+  /** Сбрасывает кэш синхронизации глобальной авторизации OpenCode. */
+  resetAuthSyncCache(): void {
+    this.authSynced = null;
   }
 
   private findActiveCredentialId(credentials: string): string | null {
@@ -1530,7 +1547,7 @@ export class OpencodeService {
     return '';
   }
 
-  private startOpencodeServer(
+  startOpencodeServer(
     bin: string,
     cwd: string,
     env: NodeJS.ProcessEnv,
