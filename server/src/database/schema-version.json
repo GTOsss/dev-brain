@@ -1,10 +1,14 @@
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "minSchemaVersion": 1,
   "migrations": [
     {
       "version": 1,
       "name": "baseline"
+    },
+    {
+      "version": 2,
+      "name": "session_run_timing"
     }
   ]
 }

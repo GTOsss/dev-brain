@@ -48,7 +48,7 @@
 | `scripts/runtime-apply.mjs` | Оркестрация apply/rollback с миграциями схемы и проверкой совместимости (зависимости процесса инжектируются; покрывается unit-тестами) |
 | `scripts/runtime.mjs` | Супервизор: выбор активного релиза, скан/доступные обновления (с фильтром совместимости схемы), backend-ребёнок, health-check, crash-restart, gateway/прокси/статика, `/runtime/status`, `/runtime/releases`, `/runtime/apply`, `/runtime/updater/check`, apply/rollback с миграциями, периодический updater, состояние `.dev-brain/runtime/`, лог `.dev-brain/logs/runtime.log` |
 | `server/src/database/schema-version.json` | Текущая `schemaVersion`/`minSchemaVersion` и список версий миграций; читается `release.mjs` для манифеста |
-| `server/src/database/migrations.ts` | Контролируемые SQL-миграции схемы БД (baseline v1 идемпотентна для существующей БД) |
+| `server/src/database/migrations.ts` | Контролируемые SQL-миграции схемы БД (baseline v1 идемпотентна для существующей БД; v2 `session_run_timing` добавляет `session_runs.sent_at`/`started_at`) |
 | `server/src/database/migrate.ts` | Раннер миграций (`getSchemaVersion`, `runPendingMigrations`, `rollbackMigrationsTo`, `canRollbackSchemaTo`), таблица `schema_meta`, CLI `--status`/`--rollback` |
 | `tests/updater.test.mjs` | Unit-тесты манифеста/совместимости схемы, updater (скачивание, sha256/подпись, структура, path traversal/symlink/каналы) и сценариев apply/rollback с миграциями |
 | `scripts/runtime-desk.mjs` | Запуск desktop-окна против runtime-gateway, ожидание готовности, старт/остановка супервизора при необходимости |

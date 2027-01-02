@@ -111,12 +111,28 @@ const BASELINE_DOWN_SQL: string[] = [
   'DROP TYPE IF EXISTS "users_role_enum"',
 ];
 
+const SESSION_RUN_TIMING_UP_SQL: string[] = [
+  'ALTER TABLE "session_runs" ADD COLUMN IF NOT EXISTS "sent_at" double precision',
+  'ALTER TABLE "session_runs" ADD COLUMN IF NOT EXISTS "started_at" double precision',
+];
+
+const SESSION_RUN_TIMING_DOWN_SQL: string[] = [
+  'ALTER TABLE "session_runs" DROP COLUMN IF EXISTS "started_at"',
+  'ALTER TABLE "session_runs" DROP COLUMN IF EXISTS "sent_at"',
+];
+
 export const SCHEMA_MIGRATIONS: SchemaMigration[] = [
   {
     version: 1,
     name: 'baseline',
     upSql: BASELINE_UP_SQL,
     downSql: BASELINE_DOWN_SQL,
+  },
+  {
+    version: 2,
+    name: 'session_run_timing',
+    upSql: SESSION_RUN_TIMING_UP_SQL,
+    downSql: SESSION_RUN_TIMING_DOWN_SQL,
   },
 ];
 
