@@ -302,6 +302,11 @@ function buildTauriInstaller(version, release) {
   };
   writeFileSync(packageConfigFile, `${JSON.stringify(packageConfig, null, 2)}\n`, 'utf8');
 
+  const bundleRoot = path.join(tauriDir, 'target', 'release', 'bundle');
+  // Очищаем прошлые инсталляторы, чтобы в новый релиз не попали чужие версии.
+  rmSync(path.join(bundleRoot, 'nsis'), { recursive: true, force: true });
+  rmSync(path.join(bundleRoot, 'msi'), { recursive: true, force: true });
+
   try {
     runStep(
       'tauri build (nsis, msi)',
@@ -314,7 +319,6 @@ function buildTauriInstaller(version, release) {
     rmSync(packageConfigFile, { force: true });
   }
 
-  const bundleRoot = path.join(tauriDir, 'target', 'release', 'bundle');
   const artifacts = [];
   const collect = (dir, filter) => {
     if (!existsSync(dir)) return;
