@@ -12,10 +12,21 @@ import {
 } from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
+import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
 import { createProxyMiddleware } from 'http-proxy-middleware';
 import { compareSemver, normalizeSemver, parseSemver } from './release-notes.mjs';
+import {
+  compareReleasesDesc,
+  evaluateApplySchema,
+  isReleaseApplicableToSchema,
+  isReleaseCompatibleWithSchema,
+  isValidReleaseId,
+  parseReleaseManifest,
+} from './release-manifest.mjs';
+import { runApplyFlow } from './runtime-apply.mjs';
+import { loadUpdaterConfig, runUpdaterCheck } from './updater.mjs';
 
 /**
  * Runtime-супервизор Dev Brain.
@@ -35,6 +46,7 @@ const logsDir = path.join(devBrainDir, 'logs');
 const activeFile = path.join(runtimeDir, 'active.json');
 const statusFile = path.join(runtimeDir, 'status.json');
 const enabledFile = path.join(runtimeDir, 'enabled');
+const runtimeConfigFile = path.join(runtimeDir, 'config.json');
 const runtimeLogFile = path.join(logsDir, 'runtime.log');
 
 const PHASE = {
@@ -219,17 +231,6 @@ if (!Number.isInteger(webPort) || webPort <= 0 || webPort > 65535) {
 // Релизы
 // ---------------------------------------------------------------------------
 
-function isValidReleaseId(id) {
-  return (
-    typeof id === 'string' &&
-    id.length > 0 &&
-    id !== '.' &&
-    id !== '..' &&
-    !id.includes('/') &&
-    !id.includes('\\')
-  );
-}
-
 function inspectRelease(id) {
   if (!isValidReleaseId(id)) return null;
   const dir = path.join(releasesDir, id);
@@ -250,51 +251,57 @@ function inspectRelease(id) {
     builtAt: '',
     version: '',
     changelog: '',
+    source: 'local',
+    channel: 'stable',
+    schemaVersion: 1,
+    minSchemaVersion: 1,
+    archiveUrl: '',
+    archiveSize: 0,
+    sha256: '',
+    signature: '',
   };
   const manifestPath = path.join(dir, 'manifest.json');
   if (!existsSync(manifestPath)) {
     return { ...base, reason: 'нет manifest.json' };
   }
-  let manifest;
+  let rawManifest;
   try {
-    manifest = JSON.parse(readTextFile(manifestPath));
+    rawManifest = JSON.parse(readTextFile(manifestPath));
   } catch (error) {
     return { ...base, reason: `manifest.json повреждён (${error.message})` };
   }
-  if (!manifest || typeof manifest !== 'object') {
-    return { ...base, reason: 'manifest.json имеет неверный формат' };
+  const parsed = parseReleaseManifest(rawManifest, { fallbackId: id });
+  if (!parsed.ok) {
+    return { ...base, reason: `manifest.json невалиден: ${parsed.error}` };
   }
-  const releaseId = typeof manifest.id === 'string' && manifest.id.trim() ? manifest.id : id;
-  const artifacts = manifest.artifacts && typeof manifest.artifacts === 'object' ? manifest.artifacts : {};
-  const serverRel = typeof artifacts.server === 'string' && artifacts.server ? artifacts.server : 'server';
-  const webRel = typeof artifacts.web === 'string' && artifacts.web ? artifacts.web : 'web';
+  const manifest = parsed.manifest;
+  const releaseId = manifest.id;
+  const serverRel = manifest.serverRel;
+  const webRel = manifest.webRel;
   const entry = path.resolve(dir, serverRel, 'main.js');
-  const commit =
-    typeof manifest.commitHash === 'string'
-      ? manifest.commitHash
-      : typeof manifest.commit === 'string'
-        ? manifest.commit
-        : '';
-  const version =
-    typeof manifest.version === 'string' && manifest.version.trim() ? manifest.version.trim() : '';
-  const manifestChangelog =
-    typeof manifest.changelog === 'string' && manifest.changelog.trim()
-      ? manifest.changelog
-      : '';
+  const version = manifest.version;
   const freshNotes = version ? readReleaseNoteMarkdown(version) : '';
-  const changelog = freshNotes.trim() ? freshNotes : manifestChangelog;
+  const changelog = freshNotes.trim() ? freshNotes : manifest.changelog;
   const info = {
     id: releaseId,
     dir,
-    manifest,
-    commit,
-    branch: typeof manifest.branch === 'string' ? manifest.branch : '',
-    builtAt: typeof manifest.builtAt === 'string' ? manifest.builtAt : '',
+    manifest: rawManifest,
+    commit: manifest.commit,
+    branch: manifest.branch,
+    builtAt: manifest.builtAt,
     version,
     changelog,
     serverRel,
     webRel,
     entry,
+    source: manifest.source,
+    channel: manifest.channel,
+    schemaVersion: manifest.schemaVersion,
+    minSchemaVersion: manifest.minSchemaVersion,
+    archiveUrl: manifest.archiveUrl,
+    archiveSize: manifest.archiveSize,
+    sha256: manifest.sha256,
+    signature: manifest.signature,
     ready: false,
     reason: '',
   };
@@ -306,15 +313,6 @@ function inspectRelease(id) {
   }
   info.ready = true;
   return info;
-}
-
-function compareReleasesDesc(a, b) {
-  const ta = Date.parse(a.builtAt || '');
-  const tb = Date.parse(b.builtAt || '');
-  const va = Number.isNaN(ta) ? 0 : ta;
-  const vb = Number.isNaN(tb) ? 0 : tb;
-  if (va !== vb) return vb - va;
-  return String(b.id).localeCompare(String(a.id));
 }
 
 function scanReadyReleases() {
@@ -348,6 +346,10 @@ function toPublicRelease(info) {
   if (typeof info.changelog === 'string' && info.changelog.trim()) {
     release.changelog = info.changelog;
   }
+  if (info.channel) release.channel = info.channel;
+  if (info.source) release.source = info.source;
+  if (Number.isInteger(info.schemaVersion)) release.schemaVersion = info.schemaVersion;
+  if (Number.isInteger(info.minSchemaVersion)) release.minSchemaVersion = info.minSchemaVersion;
   return release;
 }
 
@@ -369,7 +371,31 @@ let scanTimer = null;
 let restartTimer = null;
 let crashBackoffMs = 1000;
 let activeBackend = null;
+let knownSchemaVersion = null;
+let updaterConfig = loadUpdaterConfig({ root });
+let updaterTimer = null;
+let updaterCheckPromise = null;
+let updaterState = buildUpdaterState();
 const allHandles = new Set();
+
+function buildUpdaterState() {
+  return {
+    configured: Boolean(updaterConfig?.configured),
+    enabled: Boolean(updaterConfig?.configured),
+    channel: updaterConfig?.channel || 'stable',
+    checking: Boolean(updaterCheckPromise),
+    lastCheckAt: null,
+    lastResult: null,
+    lastError: updaterConfig?.error || null,
+    nextCheckAt: null,
+  };
+}
+
+function effectiveSchemaVersion() {
+  if (Number.isInteger(knownSchemaVersion)) return knownSchemaVersion;
+  if (activeRelease && Number.isInteger(activeRelease.schemaVersion)) return activeRelease.schemaVersion;
+  return 1;
+}
 
 let backendLock = Promise.resolve();
 function withBackendLock(fn) {
@@ -383,8 +409,10 @@ function withBackendLock(fn) {
 
 function refreshReleases() {
   const ready = scanReadyReleases();
+  const schemaVersion = effectiveSchemaVersion();
   const next = ready
     .filter((release) => !activeRelease || release.id !== activeRelease.id)
+    .filter((release) => isReleaseApplicableToSchema(release, schemaVersion))
     .map(toPublicRelease);
   const prevJson = JSON.stringify(availableCache);
   const nextJson = JSON.stringify(next);
@@ -402,6 +430,7 @@ function buildStatus() {
     lastApply,
     reloadRequired,
     target: targetRelease ? toPublicRelease(targetRelease) : null,
+    updater: { ...updaterState },
     updatedAt: new Date().toISOString(),
   };
 }
@@ -691,38 +720,219 @@ function scheduleRestart(release) {
   }, delay);
 }
 
+function loadReleaseMigrateModule(release) {
+  const serverRel = release?.serverRel || 'server';
+  const migrateFile = path.resolve(release.dir, serverRel, 'database', 'migrate.js');
+  if (!existsSync(migrateFile)) return null;
+  try {
+    const req = createRequire(path.resolve(release.dir, serverRel, 'main.js'));
+    return req(migrateFile);
+  } catch (error) {
+    log(`Не удалось загрузить модуль миграций релиза ${release.id}: ${error?.message ?? error}`, 'error');
+    return null;
+  }
+}
+
+async function refreshKnownSchemaVersion() {
+  const release = activeRelease;
+  if (!release) return;
+  const migrateModule = loadReleaseMigrateModule(release);
+  if (!migrateModule || typeof migrateModule.getSchemaVersion !== 'function') {
+    knownSchemaVersion = Number.isInteger(release.schemaVersion) ? release.schemaVersion : 1;
+    return;
+  }
+  try {
+    const version = await migrateModule.getSchemaVersion({ env: childEnv(), retryAttempts: 2 });
+    if (Number.isInteger(version)) {
+      knownSchemaVersion = version;
+      refreshReleases();
+    }
+  } catch (error) {
+    log(`Не удалось прочитать версию схемы БД: ${error?.message ?? error}`, 'error');
+  }
+}
+
+function reloadUpdaterConfig() {
+  updaterConfig = loadUpdaterConfig({ root, env: { ...fileEnv, ...process.env } });
+  updaterState = {
+    ...updaterState,
+    configured: Boolean(updaterConfig.configured),
+    enabled: Boolean(updaterConfig.configured),
+    channel: updaterConfig.channel || 'stable',
+    lastError: updaterConfig.error || (updaterState.lastCheckAt ? updaterState.lastError : null),
+  };
+  if (!updaterConfig.configured) updaterState.nextCheckAt = null;
+  return updaterConfig;
+}
+
+function scheduleUpdater(delayMs = null) {
+  if (updaterTimer) {
+    clearTimeout(updaterTimer);
+    updaterTimer = null;
+  }
+  if (shuttingDown || !updaterConfig.configured) {
+    updaterState.nextCheckAt = null;
+    return;
+  }
+  const delay = delayMs ?? updaterConfig.intervalMs;
+  updaterState.nextCheckAt = new Date(Date.now() + delay).toISOString();
+  updaterTimer = setTimeout(() => {
+    updaterTimer = null;
+    void triggerUpdaterCheck();
+  }, delay);
+  updaterTimer.unref?.();
+}
+
+function triggerUpdaterCheck() {
+  if (updaterCheckPromise) return updaterCheckPromise;
+  const task = (async () => {
+    updaterState = {
+      ...updaterState,
+      configured: Boolean(updaterConfig.configured),
+      enabled: Boolean(updaterConfig.configured),
+      channel: updaterConfig.channel || 'stable',
+      checking: true,
+      nextCheckAt: null,
+    };
+    persistStatus();
+    let result;
+    try {
+      result = await runUpdaterCheck({
+        root,
+        env: { ...fileEnv, ...process.env },
+        config: updaterConfig,
+        onLog: (message, level) => log(message, level === 'error' ? 'error' : 'info'),
+      });
+    } catch (error) {
+      result = {
+        ok: false,
+        configured: Boolean(updaterConfig.configured),
+        error: `Ошибка проверки обновлений: ${error?.message ?? error}`,
+      };
+    }
+    updaterState = {
+      ...updaterState,
+      checking: false,
+      lastCheckAt: new Date().toISOString(),
+      lastError: result.ok ? null : result.skipped ? null : result.error || 'Ошибка проверки обновлений',
+      lastResult: {
+        ok: Boolean(result.ok),
+        status: result.status || null,
+        releaseId: result.release?.id || null,
+        skipped: Boolean(result.skipped),
+      },
+    };
+    if (result.ok && result.status === 'published') {
+      refreshReleases();
+    }
+    persistStatus();
+    scheduleUpdater();
+    return result;
+  })();
+  updaterCheckPromise = task;
+  task.finally(() => {
+    if (updaterCheckPromise === task) {
+      updaterCheckPromise = null;
+      updaterState = { ...updaterState, checking: false };
+      persistStatus();
+    }
+  });
+  return task;
+}
+
 async function runApply(release) {
   const startedAt = new Date().toISOString();
   const previous = activeRelease;
-  log(`apply: переключение ${previous?.id ?? '—'} -> ${release.id} (commit ${release.commit || '?'})`);
+  const migrateModule = loadReleaseMigrateModule(release);
 
   try {
     await withBackendLock(async () => {
       if (shuttingDown) return;
+      const outcome = await runApplyFlow({
+        release,
+        previous,
+        startedAt,
+        log,
+        isShuttingDown: () => shuttingDown,
+        getSchemaVersion: async () => {
+          if (migrateModule && typeof migrateModule.getSchemaVersion === 'function') {
+            try {
+              const version = await migrateModule.getSchemaVersion({
+                env: childEnv(),
+                retryAttempts: 2,
+              });
+              if (Number.isInteger(version)) {
+                knownSchemaVersion = version;
+                return version;
+              }
+            } catch (error) {
+              log(
+                `apply: не удалось прочитать версию схемы БД (${error?.message ?? error}), использую известную`,
+                'error',
+              );
+            }
+          }
+          return effectiveSchemaVersion();
+        },
+        runMigrations: async () => {
+          if (!migrateModule || typeof migrateModule.runPendingMigrations !== 'function') {
+            throw new Error('в релизе отсутствует модуль миграций БД (server/database/migrate.js)');
+          }
+          const result = await migrateModule.runPendingMigrations({
+            env: childEnv(),
+            retryAttempts: 1,
+          });
+          if (Number.isInteger(result?.toVersion)) knownSchemaVersion = result.toVersion;
+          return result;
+        },
+        rollbackSchemaTo: async (targetVersion) => {
+          if (!migrateModule || typeof migrateModule.rollbackMigrationsTo !== 'function') {
+            throw new Error('в релизе отсутствует поддержка отката миграций БД');
+          }
+          const result = await migrateModule.rollbackMigrationsTo(targetVersion, {
+            env: childEnv(),
+            retryAttempts: 1,
+          });
+          if (Number.isInteger(result?.toVersion)) knownSchemaVersion = result.toVersion;
+          return result;
+        },
+        canRollbackSchemaTo: async (targetVersion) =>
+          Boolean(
+            migrateModule &&
+              typeof migrateModule.canRollbackSchemaTo === 'function' &&
+              migrateModule.canRollbackSchemaTo(targetVersion),
+          ),
+        onPhase: (nextPhase) => {
+          if (nextPhase === 'rolling_back') {
+            phase = PHASE.rollingBack;
+            targetRelease = release;
+            persistStatus();
+          }
+        },
+        stopBackend: async () => {
+          const oldHandle = activeBackend;
+          activeBackend = null;
+          if (oldHandle) {
+            await killBackendHandle(oldHandle, 'apply');
+            await waitForPortClosed(apiPort, 5000);
+          }
+        },
+        spawnBackend: async (targetReleaseInfo) => spawnBackend(targetReleaseInfo),
+        waitHealth: async (handle) => waitForHealth(handle, healthTimeoutMs, () => shuttingDown),
+        killBackend: async (handle, reason) => {
+          await killBackendHandle(handle, reason);
+          await waitForPortClosed(apiPort, 5000);
+        },
+      });
 
-      // Останавливаем текущий backend.
-      const oldHandle = activeBackend;
-      activeBackend = null;
-      if (oldHandle) {
-        await killBackendHandle(oldHandle, 'apply');
-        await waitForPortClosed(apiPort, 5000);
-      }
-      if (shuttingDown) return;
+      if (outcome.aborted) return;
 
-      // Запускаем кандидата.
-      log(`apply: запуск backend ${release.id}`);
-      const candidate = spawnBackend(release);
-      const health = await waitForHealth(candidate, healthTimeoutMs, () => shuttingDown);
-
-      if (shuttingDown) {
-        await killBackendHandle(candidate, 'завершение работы');
-        return;
-      }
-
-      if (health.ok) {
+      if (outcome.ok) {
+        const candidate = outcome.handle;
         candidate.supervised = true;
         activeBackend = candidate;
         activeRelease = release;
+        knownSchemaVersion = outcome.schemaTo;
         persistActive();
         refreshReleases();
         phase = PHASE.idle;
@@ -738,66 +948,43 @@ async function runApply(release) {
           finishedAt: new Date().toISOString(),
         };
         persistStatus();
-        log(`apply: релиз ${release.id} применён и активен (health OK)`);
+        log(
+          `apply: релиз ${release.id} применён и активен (health OK${
+            outcome.migrated ? `, схема БД ${outcome.schemaFrom} -> ${outcome.schemaTo}` : ''
+          })`,
+        );
         return;
       }
 
-      // Кандидат не прошёл health-check — откат.
-      log(`apply: релиз ${release.id} не прошёл health-check: ${health.error}`, 'error');
-      await killBackendHandle(candidate, 'health-check не пройден');
-      await waitForPortClosed(apiPort, 5000);
-
-      let rollbackOk = false;
-      let rollbackError = '';
-      if (previous) {
-        phase = PHASE.rollingBack;
-        targetRelease = release;
-        persistStatus();
-        log(`apply: откат на предыдущий релиз ${previous.id}`);
-        const rollbackHandle = spawnBackend(previous);
-        const rollbackHealth = await waitForHealth(
-          rollbackHandle,
-          healthTimeoutMs,
-          () => shuttingDown,
-        );
-        if (rollbackHealth.ok && !shuttingDown) {
-          rollbackHandle.supervised = true;
-          activeBackend = rollbackHandle;
-          rollbackOk = true;
-          log(`apply: откат выполнен, активен релиз ${previous.id}`);
-        } else {
-          rollbackError = rollbackHealth.aborted
-            ? 'завершение работы'
-            : rollbackHealth.error;
-          log(`apply: откат на ${previous.id} не удался: ${rollbackError}`, 'error');
-          await killBackendHandle(rollbackHandle, 'откат не удался');
-          await waitForPortClosed(apiPort, 2000);
-        }
+      if (outcome.migrationFailed) knownSchemaVersion = outcome.schemaFrom;
+      const rollbackOk = Boolean(outcome.rollbackOk);
+      if (rollbackOk && outcome.handle) {
+        outcome.handle.supervised = true;
+        activeBackend = outcome.handle;
+        knownSchemaVersion = outcome.schemaTo;
       }
-
-      const details =
-        `Не удалось применить релиз ${release.id}: ${health.error}` +
-        (previous
-          ? rollbackOk
-            ? `; выполнен откат на ${previous.id}`
-            : `; откат на ${previous.id} не удался${rollbackError ? ` (${rollbackError})` : ''}`
-          : '');
       phase = PHASE.failed;
-      errorMessage = details;
+      errorMessage = outcome.error;
       reloadRequired = false;
       targetRelease = null;
       lastApply = {
         releaseId: release.id,
         ok: false,
-        rolledBackTo: rollbackOk && previous ? previous.id : null,
-        error: details,
+        rolledBackTo: outcome.rolledBackTo ?? null,
+        error: outcome.error,
         startedAt,
         finishedAt: new Date().toISOString(),
       };
       persistStatus();
-      log(`apply: ${details}`, 'error');
+      log(`apply: ${outcome.error}`, 'error');
 
-      if (previous && !rollbackOk && !shuttingDown) {
+      if (
+        previous &&
+        !rollbackOk &&
+        !outcome.activeUntouched &&
+        !shuttingDown &&
+        isReleaseCompatibleWithSchema(previous, effectiveSchemaVersion())
+      ) {
         scheduleRestart(previous);
       }
     });
@@ -893,6 +1080,30 @@ function createGatewayApp() {
     res.json({ runtime: true, releases: readReleaseNotesHistory() });
   });
 
+  app.post('/runtime/updater/check', (req, res) => {
+    if (!isLoopbackRequest(req)) {
+      return res.status(403).json({ error: 'Runtime control API доступен только с loopback' });
+    }
+    if (updaterCheckPromise) {
+      return res
+        .status(202)
+        .json({ accepted: false, inProgress: true, status: buildStatus() });
+    }
+    reloadUpdaterConfig();
+    if (!updaterConfig.configured) {
+      persistStatus();
+      return res.status(400).json({
+        error:
+          updaterConfig.error ||
+          'Внешняя проверка обновлений не настроена (укажите URL источника в .dev-brain/runtime/config.json)',
+        status: buildStatus(),
+      });
+    }
+    log(`updater: ручная проверка обновлений (${updaterConfig.url}, канал ${updaterConfig.channel})`);
+    void triggerUpdaterCheck();
+    return res.status(202).json({ accepted: true, status: buildStatus() });
+  });
+
   app.post('/runtime/apply', (req, res) => {
     if (!isLoopbackRequest(req)) {
       return res.status(403).json({ error: 'Runtime control API доступен только с loopback' });
@@ -922,6 +1133,15 @@ function createGatewayApp() {
       return res
         .status(200)
         .json({ accepted: false, alreadyActive: true, status: buildStatus() });
+    }
+    const schemaCheck = evaluateApplySchema({
+      release: info,
+      currentSchemaVersion: effectiveSchemaVersion(),
+      previousRelease: activeRelease,
+      canRollbackSchemaTo: true,
+    });
+    if (!schemaCheck.ok) {
+      return res.status(400).json({ error: schemaCheck.error });
     }
 
     // Single-flight: флаг выставляется синхронно до ответа/планирования работы.
@@ -1105,6 +1325,10 @@ async function shutdown(signal, code = 0) {
     clearInterval(scanTimer);
     scanTimer = null;
   }
+  if (updaterTimer) {
+    clearTimeout(updaterTimer);
+    updaterTimer = null;
+  }
   if (gatewayServer) {
     await new Promise((resolve) => {
       try {
@@ -1170,6 +1394,21 @@ async function main() {
     if (shuttingDown) return;
     if (refreshReleases()) persistStatus();
   }, 5000);
+
+  void refreshKnownSchemaVersion().then(() => {
+    if (!shuttingDown) persistStatus();
+  });
+
+  reloadUpdaterConfig();
+  if (updaterConfig.configured) {
+    log(
+      `updater: внешний источник настроен (${updaterConfig.url}, канал ${updaterConfig.channel}, интервал ${updaterConfig.intervalMs} мс)`,
+    );
+    scheduleUpdater(Math.min(2000, updaterConfig.intervalMs));
+  } else if (updaterConfig.error) {
+    log(`updater: конфигурация некорректна — проверка отключена: ${updaterConfig.error}`, 'error');
+  }
+  persistStatus();
 
   process.on('SIGINT', () => void shutdown('SIGINT', 0));
   process.on('SIGTERM', () => void shutdown('SIGTERM', 0));

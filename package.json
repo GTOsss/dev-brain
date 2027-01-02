@@ -21,6 +21,8 @@
     "dev:self:desk": "node scripts/runtime-desk.mjs",
     "runtime:desk:app": "node scripts/runtime-desk.mjs --app",
     "release": "node scripts/release.mjs",
+    "updater": "node scripts/updater.mjs",
+    "update:check": "node scripts/updater.mjs check",
     "build": "npm run build:core && npm run build:back && npm run build:front && npm run build:tauri",
     "build:back": "npm run build -w server",
     "build:front": "npm run build -w web",
@@ -31,9 +33,10 @@
     "start:web": "npm run db:up && npm run start -w server",
     "build:core": "npm run build -w @dev-brain/language-core",
     "test:core": "node --test tests/language-core.test.cjs",
-    "test": "node --test tests/language-core.test.cjs tests/release.test.mjs tests/tasks-create.test.mjs",
+    "test": "node --test tests/language-core.test.cjs tests/release.test.mjs tests/tasks-create.test.mjs tests/updater.test.mjs",
     "test:language-core": "node --test tests/language-core.test.cjs",
     "test:release": "node --test tests/release.test.mjs",
+    "test:updater": "node --test tests/updater.test.mjs",
     "test:language": "npm run test:language -w server"
   },
   "devDependencies": {

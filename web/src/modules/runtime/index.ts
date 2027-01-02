@@ -6,6 +6,8 @@ export type {
   RuntimeReleaseNote,
   RuntimeReleasesResponse,
   RuntimeStatus,
+  RuntimeUpdaterCheckResult,
+  RuntimeUpdaterStatus,
 } from './types';
 export {
   getRuntimeOverlayPhase,
@@ -16,7 +18,11 @@ export {
   useRuntimeStore,
 } from './store';
 export type { RuntimeOverlayPhase, RuntimeState } from './store';
-export { parseRuntimeStatus, requestRuntimeReleases } from './api';
+export {
+  parseRuntimeStatus,
+  requestRuntimeReleases,
+  requestRuntimeUpdaterCheck,
+} from './api';
 export { describeRelease, formatBuiltAt, shortCommit, shortCommitOfRelease } from './format';
 export {
   compareReleasesDesc,

@@ -21,6 +21,11 @@ import {
   resolveRepositoryUrl,
   updateChangelog,
 } from './release-notes.mjs';
+import {
+  DEFAULT_CHANNEL,
+  SUPPORTED_CHANNELS,
+  buildLocalReleaseManifest,
+} from './release-manifest.mjs';
 
 /**
  * Сборка версионируемого релиза Dev Brain.
@@ -46,6 +51,7 @@ const releasesDir = path.join(devBrainDir, 'releases');
 const logsDir = path.join(devBrainDir, 'logs');
 const activeFile = path.join(devBrainDir, 'runtime', 'active.json');
 const releaseLogFile = path.join(logsDir, 'release-build.log');
+const schemaVersionFile = path.join(root, 'server', 'src', 'database', 'schema-version.json');
 const packageJsonFile = path.join(root, 'package.json');
 const changelogFile = path.join(root, 'CHANGELOG.md');
 const releaseNotesDir = path.join(root, 'release-notes');
@@ -62,7 +68,7 @@ function logLine(message, level = 'info') {
 function failUsage(message) {
   console.error(`[release] ${message}`);
   console.error(
-    'Использование: node scripts/release.mjs [--keep N] [--reason manual|merge] [--session ID] [--commit HASH] [--bump auto|major|minor|patch] [--version X.Y.Z]',
+    'Использование: node scripts/release.mjs [--keep N] [--reason manual|merge] [--session ID] [--commit HASH] [--bump auto|major|minor|patch] [--version X.Y.Z] [--channel stable|beta]',
   );
   process.exit(1);
 }
@@ -75,6 +81,7 @@ function parseArgs(argv) {
     requestedCommit: '',
     bump: 'auto',
     version: '',
+    channel: DEFAULT_CHANNEL,
     help: false,
   };
 
@@ -131,6 +138,14 @@ function parseArgs(argv) {
       case 'version':
         options.version = String(value).trim();
         break;
+      case 'channel': {
+        const normalized = String(value).trim().toLowerCase();
+        if (!SUPPORTED_CHANNELS.includes(normalized)) {
+          failUsage(`--channel должен быть ${SUPPORTED_CHANNELS.join(' или ')}, получено: ${value}`);
+        }
+        options.channel = normalized;
+        break;
+      }
       default:
         failUsage(`Неизвестный аргумент: --${name}`);
     }
@@ -423,6 +438,7 @@ function main() {
         '  --commit HASH       ожидаемый commit (для лога; фактический HEAD берётся из git)',
         '  --bump VALUE        правило следующей версии: auto (по умолчанию), major, minor, patch',
         '  --version X.Y.Z     явная semver-версия (строго больше всех выпущенных)',
+        '  --channel VALUE     канал релиза: stable (по умолчанию) или beta',
       ].join('\n'),
     );
     return 0;
@@ -609,20 +625,26 @@ function main() {
       "for (const mod of ['@nestjs/core', '@dev-brain/language-core']) { req.resolve(mod); }";
     runStep('проверка зависимостей релиза', process.execPath, ['-e', resolutionScript], { cwd: root });
 
-    const manifest = {
+    const schemaInfo = JSON.parse(readFileSync(schemaVersionFile, 'utf8').replace(/^\uFEFF/, ''));
+    if (
+      !Number.isInteger(schemaInfo.schemaVersion) ||
+      !Number.isInteger(schemaInfo.minSchemaVersion)
+    ) {
+      throw new Error(
+        `не удалось прочитать версии схемы БД из ${path.relative(root, schemaVersionFile)}`,
+      );
+    }
+    const manifest = buildLocalReleaseManifest({
       id: releaseId,
       version: releaseVersion,
       commitHash,
       branch,
       builtAt: new Date().toISOString(),
-      status: 'ready',
       changelog: releaseNotesMarkdown,
-      artifacts: {
-        server: 'server',
-        web: 'web',
-      },
-      source: 'local',
-    };
+      channel: options.channel,
+      schemaVersion: schemaInfo.schemaVersion,
+      minSchemaVersion: schemaInfo.minSchemaVersion,
+    });
     writeFileSync(path.join(tmpDir, 'manifest.json'), `${JSON.stringify(manifest, null, 2)}\n`, 'utf8');
 
     try {
@@ -667,6 +689,7 @@ function main() {
       commit: commitHash,
       shortCommit,
       branch,
+      channel: options.channel,
       reason: options.reason,
       sessionId: options.sessionId || null,
       requestedCommit: options.requestedCommit || null,

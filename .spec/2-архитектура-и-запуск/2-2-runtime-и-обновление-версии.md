@@ -23,17 +23,34 @@
 - `Help → About` в runtime-режиме показывает активный релиз и доступное обновление, кнопку
   «Обновить версию» / «Проверить обновления», подтверждение, блокирующий оверлей применения/отката,
   ошибку применения и один автоматический reload после успеха. Автоматического применения нет.
+- Внешний updater (`scripts/updater.mjs`, `.dev-brain/runtime/config.json`/env): периодически
+  и вручную (CLI `npm run update:check` или `POST /runtime/updater/check`) проверяет
+  настраиваемый источник обновлений/канал, скачивает архив релиза, проверяет размер, `sha256`
+  и Ed25519-подпись (при настроенном ключе), безопасно распаковывает `tar.gz` и атомарно
+  публикует готовый релиз в `.dev-brain/releases/<id>/` как `source: "remote"`. Найденный
+  релиз попадает в `/runtime/status.available` и About как обычное обновление; применяется
+  только по кнопке.
+- Схема БД обновляется контролируемыми миграциями (`server/src/database/`), а не
+  `synchronize: true`: при apply до старта нового backend выполняются миграции релиза,
+  проверяется совместимость `schemaVersion`/`minSchemaVersion`; несовместимый откат/даунгрейд
+  запрещён, ошибка миграции не останавливает активный backend.
 - Вне runtime-режима элементы обновления отключены, запросы `/runtime/*` не отправляются.
-- Внешних источников обновлений, каналов, подписей/контрольных сумм и автосборки после merge
-  нет (см. ограничения).
+- Автосборки после merge и автообновления Tauri-бинарника/установщика нет (см. ограничения).
 
 ## Карта кода
 
 | Файл | Роль |
 | --- | --- |
-| `scripts/release.mjs` | CLI сборки релиза: args, git-срез, версия/заметки, изолированная сборка во временный каталог, `manifest.json`, атомарная публикация, запись `CHANGELOG.md`/`release-notes/*`/`package.json`, очистка старых релизов, лог `.dev-brain/logs/release-build.log` |
+| `scripts/release.mjs` | CLI сборки релиза: args (`--channel` и др.), git-срез, версия/заметки, изолированная сборка во временный каталог, `manifest.json` (включая `channel`/`schemaVersion`/`minSchemaVersion`), атомарная публикация, запись `CHANGELOG.md`/`release-notes/*`/`package.json`, очистка старых релизов, лог `.dev-brain/logs/release-build.log` |
 | `scripts/release-notes.mjs` | Помощники версионирования/заметок (подробно — `.spec/2-архитектура-и-запуск/2-1-changelog-и-релизные-заметки.md`) |
-| `scripts/runtime.mjs` | Супервизор: выбор активного релиза, скан/доступные обновления, backend-ребёнок, health-check, crash-restart, gateway/прокси/статика, `/runtime/status`, `/runtime/releases`, `/runtime/apply`, apply/rollback, состояние `.dev-brain/runtime/`, лог `.dev-brain/logs/runtime.log` |
+| `scripts/release-manifest.mjs` | Чистые правила формата манифеста (старые манифесты без новых полей валидны), каналов/версий, совместимости схемы БД, `evaluateApplySchema`/`evaluateRollbackSchema` |
+| `scripts/updater.mjs` | Внешний updater: конфиг источника/канала, получение метаданных, скачивание архива, проверка размера/`sha256`/Ed25519-подписи, безопасная распаковка `tar.gz`, атомарная публикация в `.dev-brain/releases/<id>/`, лог `.dev-brain/logs/updater.log`, CLI `check` |
+| `scripts/runtime-apply.mjs` | Оркестрация apply/rollback с миграциями схемы и проверкой совместимости (зависимости процесса инжектируются; покрывается unit-тестами) |
+| `scripts/runtime.mjs` | Супервизор: выбор активного релиза, скан/доступные обновления (с фильтром совместимости схемы), backend-ребёнок, health-check, crash-restart, gateway/прокси/статика, `/runtime/status`, `/runtime/releases`, `/runtime/apply`, `/runtime/updater/check`, apply/rollback с миграциями, периодический updater, состояние `.dev-brain/runtime/`, лог `.dev-brain/logs/runtime.log` |
+| `server/src/database/schema-version.json` | Текущая `schemaVersion`/`minSchemaVersion` и список версий миграций; читается `release.mjs` для манифеста |
+| `server/src/database/migrations.ts` | Контролируемые SQL-миграции схемы БД (baseline v1 идемпотентна для существующей БД) |
+| `server/src/database/migrate.ts` | Раннер миграций (`getSchemaVersion`, `runPendingMigrations`, `rollbackMigrationsTo`, `canRollbackSchemaTo`), таблица `schema_meta`, CLI `--status`/`--rollback` |
+| `tests/updater.test.mjs` | Unit-тесты манифеста/совместимости схемы, updater (скачивание, sha256/подпись, структура, path traversal/symlink/каналы) и сценариев apply/rollback с миграциями |
 | `scripts/runtime-desk.mjs` | Запуск desktop-окна против runtime-gateway, ожидание готовности, старт/остановка супервизора при необходимости |
 | `web/src-tauri/tauri.runtime.conf.json` | Tauri-конфиг `tauri dev` без Vite (`devUrl: http://127.0.0.1:5173`, пустой `beforeDevCommand`) |
 | `web/src-tauri/src/lib.rs` | В `setup` навигация окна на `DEV_BRAIN_DESKTOP_URL` (только loopback `http(s)`) |
@@ -54,8 +71,8 @@
 | `web/src/shared/api/config.ts` | Транспорт web/desktop: относительные URL через gateway в desktop-runtime |
 | `package.json` | Скрипты `release`, `runtime`/`dev:self`, `runtime:desk`/`dev:self:desk`, `runtime:desk:app` |
 | `.dev-brain/releases/<id>/` | Сгенерированные релизы (gitignored): `manifest.json`, `server/`, `web/` |
-| `.dev-brain/runtime/` | Состояние runtime (gitignored): `active.json`, `status.json`, `enabled` |
-| `.dev-brain/logs/` | `release-build.log`, `runtime.log` (gitignored) |
+| `.dev-brain/runtime/` | Состояние runtime (gitignored): `active.json`, `status.json`, `enabled`, необязательный `config.json` (источник/канал внешнего updater) |
+| `.dev-brain/logs/` | `release-build.log`, `runtime.log`, `updater.log` (gitignored) |
 
 ## Как реализовано
 
@@ -92,6 +109,8 @@
   отсутствовал/пуст), `release-notes/<version>.json`, корневой `package.json`; при ошибке записи
   файлы откатываются, а каталог релиза удаляется. При любой ошибке временный каталог удаляется,
   `ready`-релиз не остаётся, скрипт печатает шаг/stderr и завершается с кодом 1.
+- `--channel stable|beta` (по умолчанию `stable`); в `manifest.json` также пишутся
+  `schemaVersion`/`minSchemaVersion` из `server/src/database/schema-version.json`.
 - Очистка (`cleanupOldReleases`): готовые релизы (`manifest.status === "ready"`) сортируются по
   `builtAt` desc, затем `id` desc; сохраняются N последних, текущий публикуемый релиз и активный
   релиз из `.dev-brain/runtime/active.json` (даже если он старше N). Каталоги без `manifest.json`,
@@ -122,8 +141,65 @@
   `compareReleasesDesc`. Список обновляется периодическим сканом каждые 5 с и при
   `GET /runtime/status`; при изменении статус перезаписывается. Авто-применения нет.
 - Публичный объект релиза (`toPublicRelease`) всегда содержит `id`, `commit`, `builtAt`,
-  `branch`; `version` и `changelog` добавляются только если это непустые строки. Старые
-  манифесты без них продолжают работать.
+  `branch`; `version`/`changelog` и опциональные `channel`/`source`/`schemaVersion`/
+  `minSchemaVersion` добавляются только при наличии валидных значений. Старые манифесты без
+  новых полей продолжают работать.
+- Формат манифеста (`scripts/release-manifest.mjs`):
+  - локальный релиз: `id`, `version`, `commitHash`, `branch`, `builtAt`, `status`, `changelog`,
+    `artifacts: { server: "server", web: "web" }`, `source: "local"`, `channel`,
+    `schemaVersion`, `minSchemaVersion`;
+  - удалённый релиз (`source: "remote"`): дополнительно обязательны `channel`, `archiveUrl`
+    (http/https, может быть относительным в feed и резолвится от URL метаданных),
+    `archiveSize` (целое > 0, байты), `sha256` (hex 64), `builtAt` (ISO-дата) и `version`
+    (валидный semver); `signature` — Ed25519-подпись (base64) сырых байтов архива. При
+    настроенном ключе проверки неподписанный/невалидно подписанный релиз отклоняется;
+  - обратная совместимость: отсутствующие `source`/`channel`/`schemaVersion`/
+    `minSchemaVersion` трактуются как `local`/`stable`/`1`/`1`; некорректные значения делают
+    релиз не-ready (с причиной в `inspectRelease`) или отклоняются валидатором внешнего feed.
+- Каналы и версии: конфиг задаёт один канал (`stable` по умолчанию или `beta`); feed может
+  отдавать один манифест или `{ releases: [...] }` (выбирается максимальная semver-версия
+  подходящего канала). Манифест с другим `channel` отклоняется. Prerelease-версии
+  допустимы только в канале `beta`; в `stable` отклоняются. Обновлением в UI считается
+  только релиз строго новее активного по `compareReleasesDesc`.
+
+### Внешний updater (`scripts/updater.mjs`)
+
+- Конфиг: `.dev-brain/runtime/config.json` — секция `updater` (или плоский объект) с полями
+  `url` (синоним `feedUrl`, http/https URL метаданных), `channel` (`stable`/`beta`, по
+  умолчанию `stable`), `checkIntervalMs` (целое >= 1000, по умолчанию 6 ч),
+  `timeoutMs` (по умолчанию 15000), `publicKey` (PEM-строка или путь к PEM-файлу
+  Ed25519), `maxArchiveBytes` (по умолчанию 512 МБ). Env-переопределения:
+  `DEV_BRAIN_UPDATER_URL`/`DEV_BRAIN_UPDATER_FEED_URL`, `DEV_BRAIN_UPDATER_CHANNEL`,
+  `DEV_BRAIN_UPDATER_INTERVAL_MS`, `DEV_BRAIN_UPDATER_TIMEOUT_MS`,
+  `DEV_BRAIN_UPDATER_PUBLIC_KEY`. Без URL (и без env) внешняя проверка отключена; ошибка
+  конфига отключает проверку и пишется в лог/статус `updater.lastError`.
+- Протокол проверки: GET метаданных (таймаут, ошибки HTTP/JSON → ошибка в лог, релиз не
+  публикуется) → выбор/валидация удалённого манифеста → если релиз с таким `id` уже
+  опубликован локально (`manifest.json` в `.dev-brain/releases/<id>/`) — `already-present`
+  без скачивания → скачивание архива (проверка `Content-Length` и фактического размера
+  против `archiveSize`, лимит `maxArchiveBytes`) → `sha256` → проверка Ed25519-подписи
+  (если настроен `publicKey`) → безопасная распаковка `tar.gz` во временный каталог
+  `.dev-brain/releases/.tmp-updater-*` → проверка структуры (`manifest.json`, совпадение
+  `id`/`version` с feed, `server/main.js`, `web/index.html`, артефакты `server/`/`web/`) →
+  канонический `manifest.json` (`status: "ready"`, `source: "remote"`) пишется последним →
+  атомарный `rename` в `.dev-brain/releases/<id>/`. При любой ошибке `.tmp-*` удаляется,
+  ready-релиз не остаётся; старые `.tmp-updater-*` чистятся.
+- Безопасность распаковки: только обычные файлы и каталоги tar; symlink/hardlink/спецфайлы
+  запрещены; абсолютные пути, `..`, обратные слэши и выход за каталог распаковки запрещены;
+  лимиты на распакованный размер и число записей (защита от zip-бомбы). Архивы — `tar.gz`
+  (`.tgz`).
+- Лог: `.dev-brain/logs/updater.log` (строки с ISO-временем/уровнем) и дублирование в
+  `runtime.log` при вызове из супервизора; ошибки не роняют супервизор и не меняют `phase`.
+- Запуск: CLI `node scripts/updater.mjs check` / `npm run update:check` (печатает JSON
+  результата, код 1 при ошибке); в runtime — периодически по `checkIntervalMs` (первая
+  проверка через `min(2 с, interval)` после старта и после каждой проверки планируется
+  следующая) и вручную `POST /runtime/updater/check` (loopback-only, single-flight:
+  `202 { accepted: true, status }` или `202 { accepted: false, inProgress: true, status }`;
+  не настроено → `400 { error, status }`). Состояние в `/runtime/status.updater`:
+  `{ configured, enabled, channel, checking, lastCheckAt, lastResult: { ok, status,
+  releaseId, skipped } | null, lastError, nextCheckAt }` — новые опциональные поля;
+  клиентский `parseRuntimeStatus` их читает мягко и не ломается на старом статусе.
+  После публикации релиза runtime обновляет `available` и `status.json`.
 - UI-правило доступного обновления (`selectAvailableUpdate` в
   `web/src/modules/runtime/releases.ts`): выбирается самый новый релиз из `available`, который
   строго новее активного по тем же правилам `compareReleasesDesc` (если активного нет — самый
@@ -175,6 +251,40 @@
 - Все операции запуска/остановки/apply/restart сериализуются promise-мьютексом
   (`withBackendLock`).
 
+### Схема БД, миграции и совместимость при apply
+
+- Схема БД обновляется только контролируемыми миграциями (`server/src/database/`):
+  TypeORM подключается с `synchronize: false`; `app.module.ts` перед созданием
+  подключения вызывает `runPendingMigrations()` (в dev и production одинаково). Baseline-миграция
+  версии 1 идемпотентна (`CREATE TABLE/INDEX IF NOT EXISTS`, типы в `DO`-блоках) и
+  безопасна для существующей БД, созданной ранее через `synchronize`. Версия схемы
+  хранится в таблице `schema_meta` (`id = 1`, `version`, `updated_at`); каждая миграция
+  выполняется в транзакции (`BEGIN`/`COMMIT`, при ошибке `ROLLBACK` и версия не меняется).
+- `server/src/database/schema-version.json`: `schemaVersion` (максимальная версия схемы,
+  до которой поднимает БД этот релиз) и `minSchemaVersion` (минимальная версия схемы,
+  с которой совместим код релиза). Оба значения попадают в `manifest.json` при
+  `npm run release`; старые манифесты без полей считаются вердией 1/1.
+- Совместимость релиза со схемой: `minSchemaVersion <= schema <= schemaVersion`.
+  - Даунгрейд схемы запрещён: `POST /runtime/apply` отклоняет релиз с `schemaVersion`
+    меньше текущей схемы (синхронно `400`, если известно, иначе в `runApply` до остановки
+    backend; `lastApply.ok: false` с понятной ошибкой).
+  - `available`/`scan` фильтрует релизы, неприменимые к текущей схеме (даунгрейд).
+  - Если релиз поднимает схему (`schemaVersion > current`), runtime перед остановкой
+    активного backend загружает `server/database/migrate.js` целевого релиза и выполняет
+    `runPendingMigrations` (в транзакциях). Ошибка миграции оставляет активный backend
+    работать: `phase: "failed"`, `error`/`lastApply.error` с причиной, `activeRelease`
+    не меняется. Перед миграцией проверяется, что предыдущий активный релиз совместим с
+    новой схемой или целевой релиз поддерживает откат схемы (`canRollbackSchemaTo`);
+    иначе применение отклоняется до миграции/остановки backend.
+  - При неудачном health-check кандидата: если предыдущий релиз совместим с текущей схемой —
+    обычный откат backend; если нет — runtime откатывает схему через `rollbackMigrationsTo`
+    (down-миграции целевого релиза) и только затем поднимает предыдущий backend. Если откат
+    схемы невозможен/не удался, предыдущий backend не запускается (ошибка с причиной в
+    `error`/`lastApply`, crash-restart предыдущего не планируется).
+  - После успешного apply версия схемы сохраняется в памяти супервизора (`knownSchemaVersion`),
+    при старте читается из активного релиза (`refreshKnownSchemaVersion`); если модуль
+    миграций у старого релиза отсутствует, используется `manifest.schemaVersion`.
+
 ### Control API `/runtime/*`, apply/rollback и состояние
 
 - Доступ к `/runtime/*` разрешён только loopback-адресам сокета (`127.0.0.1`, `::1`,
@@ -194,9 +304,16 @@
     },
     "reloadRequired": false,
     "target": { ... } | null,
+    "updater": {
+      "configured": true, "enabled": true, "channel": "stable", "checking": false,
+      "lastCheckAt": "...", "lastResult": { "ok": true, "status": "published", "releaseId": "...", "skipped": false },
+      "lastError": null, "nextCheckAt": "..."
+    },
     "updatedAt": "..."
   }
   ```
+  `updater` — опциональное дополнение к статусу (старые парсеры/клиенты без него работают);
+  `POST /runtime/updater/check` — ручной запуск внешней проверки (см. «Внешний updater»).
   `version`/`changelog` в публичных релизах присутствуют только при наличии непустых строк;
   `lastApply` равен `null` до первого apply; `target` — применяемый релиз во время
   `applying`/`rolling_back` (иначе `null`); `reloadRequired` выставляется `true` после успешного
@@ -215,7 +332,13 @@
     `phase: "applying"`, `target = релиз`, `error: null`, `reloadRequired: false`, статус
     пишется на диск и сразу возвращается `202 { accepted: true, status }`; переключение идёт
     асинхронно (`void runApply`).
-- Сценарий `runApply` (под мьютексом, `startedAt` в начале):
+- Сценарий `runApply` (под мьютексом, `startedAt` в начале; оркестрация —
+  `scripts/runtime-apply.mjs`):
+  0. Прочитать текущую версию схемы БД (модуль `migrate.js` релиза/известная), проверить
+     совместимость (`evaluateApplySchema`), при необходимости выполнить миграции до
+     `schemaVersion` релиза (до остановки backend; ошибка → `phase: "failed"` и активный
+     backend продолжает работать), проверить `canRollbackSchemaTo` для несовместимого с
+     новой схемой предыдущего релиза.
   1. Остановить текущий backend (убить дерево, дождаться закрытия порта) и запустить backend
      кандидата, дождаться health.
   2. Успех: кандидат становится supervised/activeBackend, `activeRelease` = новый релиз,
@@ -225,8 +348,10 @@
      rolledBackTo: null, error: null, startedAt, finishedAt }`, статус пишется.
   3. Неудача health-check: убить кандидата, дождаться закрытия порта. Если был предыдущий
      активный релиз — `phase: "rolling_back"`, `target` остаётся кандидатом, статус пишется;
-     запустить backend предыдущего релиза и проверить health (файлы старого релиза не удаляются,
-     `active.json` не меняется). При успешном откате `lastApply.rolledBackTo = previous.id`;
+     при необходимости (схема после миграции несовместима с предыдущим релизом) выполнить
+     откат схемы down-миграциями целевого релиза; запустить backend предыдущего релиза и
+     проверить health (файлы старого релиза не удаляются, `active.json` не меняется). При
+     успешном откате `lastApply.rolledBackTo = previous.id`;
      при неудачном — откат завершается ошибкой. Итог: `phase: "failed"`, `error` = причина
      отказа кандидата + факт/ошибка отката, `reloadRequired: false`, `target: null`,
      `lastApply = { releaseId кандидата, ok: false, rolledBackTo | null, error, startedAt,
@@ -254,10 +379,12 @@
 ### Клиентский UI обновления (`web/src/modules/runtime/`, `Help → About`)
 
 - Запросы строго same-origin, без `/api` и без `Authorization`; таймауты: статус/история 8 с,
-  apply 20 с. `requestRuntimeStatus` при `200` парсит `parseRuntimeStatus`: требуется
+  apply 20 с, ручная проверка обновлений 10 с. `requestRuntimeStatus` при `200` парсит `parseRuntimeStatus`: требуется
   JSON-объект с `runtime === true`, валидной фазой, массивом `available`, корректными
-  `active`/`target` (объект или `null`); `version`/`changelog` сохраняются только непустыми
-  строками; иначе `null` без исключений.
+  `active`/`target` (объект или `null`); `version`/`changelog` (и опциональные
+  `channel`/`source`/`schemaVersion`/`minSchemaVersion`) сохраняются только валидными
+  значениями; необязательный объект `updater` читается мягко (отсутствие/невалидность не
+  ломает статус); иначе `null` без исключений.
 - Runtime-режим включается (`enabled = true`) только при валидном ответе `/runtime/status`.
   Первый `start()` запускает немедленный опрос; при повторных подписках таймер/слушатели не
   дублируются; при отписке последнего подписчика таймер и слушатели `focus`/
@@ -308,6 +435,11 @@
     кнопка «Обновить версию» (`data-about-apply`), вызывающая `requestUpdate(update)`; иначе
     «Установлена последняя версия — обновлений нет.» и кнопка «Проверить обновления»
     (`data-about-check`), вызывающая `refresh()` + перезагрузку истории с индикацией загрузки;
+    если в статусе `updater.configured === true`, кнопка запускает внешнюю проверку
+    `checkForUpdates()` (POST `/runtime/updater/check`, ожидание `updater.checking === false`
+    по статусу до 60 с, ошибка проверки → `actionError`), затем обновляет статус и историю;
+    ошибка последней проверки `updater.lastError` (если нет другой видимой ошибки)
+    показывается строкой `data-about-updater-error`;
   - при фазах `applying`/`rolling_back`/локальном apply в секции показывается блок
     `data-about-applying` с фазой, целевым релизом (`target`/`pendingRelease`) и текстом о
     недоступности действий; кнопки обновления `disabled`;
@@ -402,9 +534,14 @@
 - Нет авто-применения релизов и автосборки после squash-мержа: новый релиз собирается вручную
   командой `npm run release`, после чего его нужно явно применить (`POST /runtime/apply` или
   About).
-- Нет внешних источников/каналов обновления, подписей, контрольных сумм, `minSchemaVersion` и
-  публикации тегов/GitHub Release (`t-20261230-224246-8`); релизы только локальные в
-  `.dev-brain/releases/`.
+- Внешний updater скачивает только архивы `tar.gz`; источник — статический HTTP(S) JSON
+  (один манифест или `{ releases }`), аутентификация/нестандартные фиды и автоматическая
+  публикация тегов/GitHub Release не реализованы — архив и удалённый манифест (с `sha256`,
+  `archiveSize`, `archiveUrl`, опционально `signature`) готовятся внешним пайплайном.
+- Публикация тегов/GitHub Release и автосборка после merge средой не выполняются.
+- Автоматического downgrade схемы БД нет: релиз с `schemaVersion` меньше текущей схемы
+  отклоняется; откат схемы выполняется только down-миграциями целевого релиза при
+  неудачном откате backend.
 - Runtime-режиму нужны готовые релизы в `.dev-brain/releases/`; без них супервизор выходит с
   ошибкой. Для запуска из исходников используется классический `npm run dev` (nest watch + Vite),
   который не связан с runtime-супервизором.
@@ -413,10 +550,13 @@
   знать новых маршрутов/полей.
 - `/runtime/*` защищён только проверкой loopback-адреса и отсутствием CORS; отдельной
   аутентификации/авторизации у control API нет (рассчитан на локальный запуск из того же origin).
-- UI не предлагает даунгрейд, но `POST /runtime/apply` принимает любой ready-неактивный релиз,
-  включая более старый; UI-правило строго более новой версии — только клиентское.
-- Нет e2e-тестов UI/сервера и тестов супервизора/apply; покрыты только чистые правила
-  релизных заметок (`tests/release.test.mjs`) и языковое ядро/шлюз.
+- UI не предлагает даунгрейд; `POST /runtime/apply` принимает ready-неактивный релиз старше
+  активного, только если он совместим с текущей схемой БД и не является даунгрейдом схемы.
+  UI-правило строго более новой версии — клиентское.
+- Нет e2e-тестов UI/сервера и живого интеграционного теста супервизора с PostgreSQL; покрыты
+  чистые правила релизных заметок (`tests/release.test.mjs`), формат манифеста/совместимость
+  схемы, внешний updater и сценарии apply/rollback с миграциями (`tests/updater.test.mjs`),
+  языковое ядро/шлюз.
 - Контроль версии Tauri-бинарника/внешнего установщика не выполняется: обновляется только
   web-статика и backend внутри релиза; `npm run start`/`build` по-прежнему требуют пересборки.
 
@@ -426,7 +566,13 @@
   `scripts/release.mjs`, скрипт `release` в `package.json` (правила версий/changelog —
   `scripts/release-notes.mjs`, см. `.spec/2-архитектура-и-запуск/2-1-changelog-и-релизные-заметки.md`).
 - Супервизор, gateway/прокси/статика, `/runtime/status`, `/runtime/releases`, `/runtime/apply`,
-  apply/rollback, crash-restart, состояние и лог: `scripts/runtime.mjs`.
+  `/runtime/updater/check`, apply/rollback, crash-restart, состояние и лог: `scripts/runtime.mjs`;
+  оркестрация apply/rollback с миграциями — `scripts/runtime-apply.mjs`; формат манифеста и
+  совместимость схемы — `scripts/release-manifest.mjs`.
+- Внешний updater и его конфиг: `scripts/updater.mjs`, `.dev-brain/runtime/config.json`,
+  env `DEV_BRAIN_UPDATER_*`, скрипты `updater`/`update:check` в `package.json`.
+- Миграции и версия схемы БД: `server/src/database/schema-version.json`,
+  `server/src/database/migrations.ts`, `server/src/database/migrate.ts`, `server/src/app.module.ts`.
 - Клиентский стор/запросы/выбор обновления/форматирование/компоненты:
   `web/src/modules/runtime/` (`types.ts`, `api.ts`, `store.ts`, `releases.ts`, `format.ts`,
   `components/RuntimeConfirmDialog.tsx`, `RuntimeApplyOverlay.tsx`, `RuntimeErrorNotice.tsx`,
@@ -440,4 +586,4 @@
   `RUNTIME_DESK_READY_TIMEOUT_MS`, `DEV_BRAIN_DESKTOP_URL`, `DEV_BRAIN_ROOT`, env backend) —
   таблица в `.spec/2-архитектура-и-запуск/2-архитектура-и-запуск.md`.
 - Состояние runtime: `.dev-brain/runtime/active.json`, `.dev-brain/runtime/status.json`,
-  `.dev-brain/runtime/enabled`.
+  `.dev-brain/runtime/enabled`, `.dev-brain/runtime/config.json` (необязательный).

@@ -127,6 +127,51 @@ Control API (только loopback-запросы, без CORS):
   поднимает предыдущий релиз, пишет `phase: "failed"` и ошибку в `error`/`lastApply`; gateway
   при этом продолжает работать.
 
+### Внешняя доставка обновлений и миграции БД
+
+Схема БД обновляется контролируемыми миграциями (`server/src/database/`, `synchronize: false`);
+при apply runtime выполняет миграции релиза до старта нового backend и проверяет
+совместимость `schemaVersion`/`minSchemaVersion`, а при сбое откатывает backend (и схему
+down-миграциями, если нужно). Ошибка миграции не останавливает активную версию.
+
+Внешний updater проверяет настраиваемый HTTP(S) источник обновлений (манифест релиза или
+`{ "releases": [...] }`), скачивает архив `tar.gz`, проверяет размер, `sha256` и (если настроен
+ключ) Ed25519-подпись, безопасно распаковывает и атомарно публикует релиз в
+`.dev-brain/releases/<id>/` как `ready` (`source: "remote"`). Авто-применения нет — релиз
+появляется в `Help → About` как доступное обновление.
+
+Конфиг — необязательный `.dev-brain/runtime/config.json` (без URL проверка отключена):
+
+```json
+{
+  "updater": {
+    "url": "https://updates.example.com/dev-brain/feed.json",
+    "channel": "stable",
+    "checkIntervalMs": 21600000,
+    "timeoutMs": 15000,
+    "publicKey": "-----BEGIN PUBLIC KEY-----\n..."
+  }
+}
+```
+
+или env-переменные `DEV_BRAIN_UPDATER_URL`, `DEV_BRAIN_UPDATER_CHANNEL` (`stable`/`beta`;
+prerelease-версии допустимы только в `beta`), `DEV_BRAIN_UPDATER_INTERVAL_MS`,
+`DEV_BRAIN_UPDATER_TIMEOUT_MS`, `DEV_BRAIN_UPDATER_PUBLIC_KEY` (PEM-строка или путь к файлу).
+Проверка запускается периодически в runtime, по кнопке «Проверить обновления» в About
+(`POST /runtime/updater/check`) и вручную из CLI:
+
+```bash
+npm run update:check
+# или: node scripts/updater.mjs check
+```
+
+Состояние проверки (`updater.configured/channel/checking/lastCheckAt/lastError`) видно в
+`GET /runtime/status`, ошибки и результаты пишутся в `.dev-brain/logs/updater.log` и
+`runtime.log`. Формат удалённого манифеста: `source: "remote"`, `channel`, `archiveUrl`,
+`archiveSize`, `sha256`, `builtAt`, `version`, `schemaVersion`/`minSchemaVersion`,
+опционально `signature` (Ed25519-подпись base64 сырых байтов архива). Архив — `tar.gz` с
+`manifest.json`, `server/main.js`, `web/index.html` в корне.
+
 ## Переменные окружения
 
 | Переменная | По умолчанию | Описание |
@@ -136,6 +181,9 @@ Control API (только loopback-запросы, без CORS):
 | `API_PORT` | `3001` | Порт NestJS |
 | `WEB_PORT` | `5173` | Порт WebUI |
 | `RUNTIME_HEALTH_TIMEOUT_MS` | `45000` | Таймаут health-check `/api/health` при старте/apply runtime |
+| `DEV_BRAIN_UPDATER_URL` / `DEV_BRAIN_UPDATER_CHANNEL` | — / `stable` | URL метаданных и канал внешнего updater (`stable`/`beta`); без URL проверка отключена |
+| `DEV_BRAIN_UPDATER_INTERVAL_MS` / `DEV_BRAIN_UPDATER_TIMEOUT_MS` | `21600000` / `15000` | Интервал периодической проверки и таймаут HTTP updater |
+| `DEV_BRAIN_UPDATER_PUBLIC_KEY` | — | Ed25519-ключ проверки подписи архива (PEM или путь к файлу) |
 | `VITE_API_URL` | `http://127.0.0.1:3001` | Origin API для desktop UI (в web задаёт цель Vite-прокси) |
 | `VITE_SOCKET_URL` | — | Явный origin Socket.IO (переопределяет автоопределение) |
 | `JWT_SECRET` | `change-me-in-production` | Секрет JWT |
@@ -153,6 +201,9 @@ dev-brain/
 ├── data/harness-presets.json # Пресеты моделей harness
 ├── scripts/wait-for-api.mjs  # Ожидание готовности API перед стартом WebUI
 ├── scripts/runtime.mjs       # Runtime-супервизор: gateway :5173 + backend из релиза + apply/rollback
+├── scripts/updater.mjs       # Внешний updater: скачивание/проверка/публикация удалённого релиза
+├── scripts/release-manifest.mjs # Формат манифеста и совместимость схемы БД
+├── scripts/runtime-apply.mjs # Оркестрация apply/rollback с миграциями схемы
 ├── server/                   # NestJS API (модульная структура по фичам)
 │   └── src/
 │       ├── auth/             # JWT-авторизация, дефолтный админ

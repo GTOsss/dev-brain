@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { requestRuntimeApply, requestRuntimeStatus } from './api';
+import { requestRuntimeApply, requestRuntimeStatus, requestRuntimeUpdaterCheck } from './api';
 import type { RuntimeRelease, RuntimeStatus } from './types';
 
 export const RUNTIME_PENDING_RELEASE_KEY = 'dev-brain:runtime-pending-release';
@@ -20,6 +20,7 @@ export interface RuntimeState {
   confirmRelease: RuntimeRelease | null;
   start: () => () => void;
   refresh: () => Promise<void>;
+  checkForUpdates: () => Promise<{ ok: boolean; error?: string }>;
   requestUpdate: (release: RuntimeRelease | string) => void;
   cancelUpdate: () => void;
   confirmUpdate: () => void;
@@ -332,6 +333,47 @@ export const useRuntimeStore = create<RuntimeState>((set, get) => ({
   },
 
   refresh: () => refreshRuntimeStatus(),
+
+  checkForUpdates: async () => {
+    const result = await requestRuntimeUpdaterCheck();
+    if (result.status) {
+      applyStatus(result.status, false);
+    }
+    if (result.kind === 'error') {
+      set({ actionError: result.message, dismissedError: null });
+      scheduleNextPoll();
+      return { ok: false, error: result.message };
+    }
+    if (result.kind === 'notConfigured') {
+      await refreshRuntimeStatus();
+      return { ok: true };
+    }
+    // Внешняя проверка запущена (или уже идёт) — ждём её завершения по статусу.
+    const startedAt = Date.now();
+    for (let attempt = 0; attempt < 120; attempt += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      const status = await requestRuntimeStatus();
+      if (status) {
+        applyStatus(status, false);
+        if (!status.updater?.checking) {
+          if (status.updater?.lastError) {
+            const message = `Не удалось проверить обновления: ${status.updater.lastError}`;
+            set({ actionError: message, dismissedError: null });
+            return { ok: false, error: message };
+          }
+          return { ok: true };
+        }
+      }
+      if (Date.now() - startedAt > 60000) {
+        const message = 'Не удалось проверить обновления: проверка не завершилась вовремя';
+        set({ actionError: message, dismissedError: null });
+        return { ok: false, error: message };
+      }
+    }
+    const message = 'Не удалось проверить обновления: проверка не завершилась вовремя';
+    set({ actionError: message, dismissedError: null });
+    return { ok: false, error: message };
+  },
 
   requestUpdate: (releaseOrId) => {
     const state = get();

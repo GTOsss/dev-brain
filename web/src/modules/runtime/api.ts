@@ -5,11 +5,14 @@ import type {
   RuntimeRelease,
   RuntimeReleaseNote,
   RuntimeStatus,
+  RuntimeUpdaterCheckResult,
+  RuntimeUpdaterStatus,
 } from './types';
 
 const STATUS_URL = '/runtime/status';
 const APPLY_URL = '/runtime/apply';
 const RELEASES_URL = '/runtime/releases';
+const UPDATER_CHECK_URL = '/runtime/updater/check';
 const STATUS_TIMEOUT_MS = 8000;
 const APPLY_TIMEOUT_MS = 20000;
 
@@ -54,7 +57,39 @@ function parseRelease(value: unknown): RuntimeRelease | null {
   if (version !== undefined) release.version = version;
   const changelog = parseOptionalNonEmptyString(value.changelog);
   if (changelog !== undefined) release.changelog = changelog;
+  const channel = parseOptionalNonEmptyString(value.channel);
+  if (channel !== undefined) release.channel = channel;
+  const source = parseOptionalNonEmptyString(value.source);
+  if (source !== undefined) release.source = source;
+  if (typeof value.schemaVersion === 'number' && Number.isInteger(value.schemaVersion)) {
+    release.schemaVersion = value.schemaVersion;
+  }
+  if (typeof value.minSchemaVersion === 'number' && Number.isInteger(value.minSchemaVersion)) {
+    release.minSchemaVersion = value.minSchemaVersion;
+  }
   return release;
+}
+
+function parseUpdaterStatus(value: unknown): RuntimeUpdaterStatus | undefined {
+  if (!isRecord(value)) return undefined;
+  const lastResultRaw = isRecord(value.lastResult) ? value.lastResult : null;
+  return {
+    configured: value.configured === true,
+    enabled: value.enabled === true,
+    channel: parseString(value.channel),
+    checking: value.checking === true,
+    lastCheckAt: parseNullableString(value.lastCheckAt),
+    lastError: parseNullableString(value.lastError),
+    lastResult: lastResultRaw
+      ? {
+          ok: lastResultRaw.ok === true,
+          status: parseNullableString(lastResultRaw.status),
+          releaseId: parseNullableString(lastResultRaw.releaseId),
+          skipped: lastResultRaw.skipped === true,
+        }
+      : null,
+    nextCheckAt: parseNullableString(value.nextCheckAt),
+  };
 }
 
 function parseLastApply(value: unknown): RuntimeLastApply | null {
@@ -101,6 +136,7 @@ export function parseRuntimeStatus(raw: unknown): RuntimeStatus | null {
     if (!target) return null;
   }
 
+  const updater = parseUpdaterStatus(raw.updater);
   return {
     runtime: true,
     phase: raw.phase,
@@ -110,6 +146,7 @@ export function parseRuntimeStatus(raw: unknown): RuntimeStatus | null {
     lastApply: parseLastApply(raw.lastApply),
     reloadRequired: raw.reloadRequired === true,
     target,
+    ...(updater ? { updater } : {}),
     updatedAt: parseString(raw.updatedAt),
   };
 }
@@ -205,6 +242,56 @@ export async function requestRuntimeReleases(): Promise<RuntimeReleaseNote[] | n
   } catch {
     return null;
   }
+}
+
+/**
+ * POST `/runtime/updater/check` — ручной запуск внешней проверки обновлений.
+ * Внешний источник может быть не настроен (400) — это штатная ситуация.
+ */
+export async function requestRuntimeUpdaterCheck(): Promise<RuntimeUpdaterCheckResult> {
+  let response: Response;
+  try {
+    response = await fetchWithTimeout(
+      UPDATER_CHECK_URL,
+      {
+        method: 'POST',
+        cache: 'no-store',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: '{}',
+      },
+      10000,
+    );
+  } catch (error) {
+    const reason =
+      error instanceof Error && error.name === 'AbortError'
+        ? 'runtime-супервизор не ответил вовремя'
+        : 'не удалось связаться с runtime-супервизором';
+    return {
+      kind: 'error',
+      message: `Не удалось проверить обновления: ${reason}`,
+      status: null,
+    };
+  }
+  const raw = await readJsonBody(response);
+  const body = isRecord(raw) ? raw : null;
+  const status =
+    body && 'status' in body ? parseRuntimeStatus((body as { status?: unknown }).status) : null;
+  const serverError =
+    body && typeof body.error === 'string' && body.error.trim() ? body.error.trim() : null;
+  if (response.status === 202 && body) {
+    if (body.accepted === true) return { kind: 'accepted', status };
+    if (body.accepted === false && body.inProgress === true) {
+      return { kind: 'inProgress', status };
+    }
+  }
+  if (response.status === 400) {
+    return { kind: 'notConfigured', status, message: serverError ?? undefined } as RuntimeUpdaterCheckResult;
+  }
+  return {
+    kind: 'error',
+    message: serverError ?? `Не удалось проверить обновления (HTTP ${response.status}).`,
+    status,
+  };
 }
 
 export type RuntimeApplyResult =

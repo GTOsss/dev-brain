@@ -87,6 +87,7 @@ export function AboutDialog({ open, onClose }: AboutDialogProps) {
   const applying = useRuntimeStore(isRuntimeApplyInProgress);
   const requestUpdate = useRuntimeStore((s) => s.requestUpdate);
   const refresh = useRuntimeStore((s) => s.refresh);
+  const checkForUpdates = useRuntimeStore((s) => s.checkForUpdates);
   const dismissError = useRuntimeStore((s) => s.dismissError);
 
   const [checking, setChecking] = useState(false);
@@ -241,11 +242,18 @@ export function AboutDialog({ open, onClose }: AboutDialogProps) {
     history.length > 0 ? history : !historyLoading && fallbackNote ? [fallbackNote] : [];
   const preferredVersions = [availableUpdate?.version, active?.version];
 
+  const updater = enabled ? status?.updater ?? null : null;
+  const updaterError = updater?.lastError && !visibleError ? updater.lastError : null;
+
   const handleCheck = async () => {
     if (checking || applyingNow) return;
     setChecking(true);
     try {
-      await refresh();
+      if (updater?.configured) {
+        await checkForUpdates();
+      } else {
+        await refresh();
+      }
       await loadHistory();
     } finally {
       setChecking(false);
@@ -343,6 +351,15 @@ export function AboutDialog({ open, onClose }: AboutDialogProps) {
                     >
                       <X size={13} />
                     </button>
+                  </div>
+                )}
+
+                {updaterError && (
+                  <div
+                    data-about-updater-error="true"
+                    className="rounded-md border border-amber-500/30 bg-amber-500/5 px-3 py-2 text-amber-200/90"
+                  >
+                    Внешняя проверка обновлений: {updaterError}
                   </div>
                 )}
 

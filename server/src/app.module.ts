@@ -10,6 +10,7 @@ import { OpencodeModule } from './opencode/opencode.module';
 import { HarnessModule } from './harness/harness.module';
 import { LanguagesModule } from './languages/languages.module';
 import { TasksModule } from './tasks/tasks.module';
+import { runPendingMigrations } from './database/migrate';
 
 @Module({
   imports: [
@@ -19,18 +20,35 @@ import { TasksModule } from './tasks/tasks.module';
     }),
     TypeOrmModule.forRootAsync({
       inject: [ConfigService],
-      useFactory: (config: ConfigService) => ({
-        type: 'postgres',
-        host: config.get<string>('DB_HOST', 'localhost'),
-        port: Number(config.get<string>('DB_PORT', '5433')),
-        username: config.get<string>('DB_USER', 'dev_brain'),
-        password: config.get<string>('DB_PASSWORD', 'dev_brain'),
-        database: config.get<string>('DB_NAME', 'dev_brain'),
-        autoLoadEntities: true,
-        synchronize: true,
-        retryAttempts: 15,
-        retryDelay: 2000,
-      }),
+      useFactory: async (config: ConfigService) => {
+        const dbConfig = {
+          host: config.get<string>('DB_HOST', 'localhost'),
+          port: Number(config.get<string>('DB_PORT', '5433')),
+          username: config.get<string>('DB_USER', 'dev_brain'),
+          password: config.get<string>('DB_PASSWORD', 'dev_brain'),
+          database: config.get<string>('DB_NAME', 'dev_brain'),
+        };
+        // Схема БД обновляется только контролируемыми миграциями (server/src/database),
+        // а не TypeORM synchronize. Миграции идемпотентны: если runtime-супервизор уже
+        // выполнил их перед стартом релиза, здесь они просто проверят версию.
+        await runPendingMigrations({
+          env: {
+            DB_HOST: dbConfig.host,
+            DB_PORT: String(dbConfig.port),
+            DB_USER: dbConfig.username,
+            DB_PASSWORD: dbConfig.password,
+            DB_NAME: dbConfig.database,
+          },
+        });
+        return {
+          type: 'postgres',
+          ...dbConfig,
+          autoLoadEntities: true,
+          synchronize: false,
+          retryAttempts: 15,
+          retryDelay: 2000,
+        };
+      },
     }),
     AuthModule,
     UsersModule,
