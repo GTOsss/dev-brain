@@ -1,5 +1,50 @@
 # Changelog
 
+## [0.8.0] - 2027-01-02
+
+- [`a261162`](https://github.com/GTOsss/dev-brain/commit/a261162a09c55eaa35ea4f072afecad66fa685a9) — chore(release): подготовить релиз 0.7.0
+- [`d8250e0`](https://github.com/GTOsss/dev-brain/commit/d8250e0acf96d37be558798aac9827334cf3ad52) — feat(projects): добавить шаблон skill merge в системные файлы проекта
+- [`d0200c6`](https://github.com/GTOsss/dev-brain/commit/d0200c68766550fd0b8e9a96bd8de07f82c78af4) — fix(git): commitMainView — подтверждение rollback по регламенту модальных окон [t-20270101-152708]
+- [`519d30a`](https://github.com/GTOsss/dev-brain/commit/519d30a14ac084035d9cbd978e226f3e947008c6) — fix(ui): languageSettingsDialog — регламент модальных окон и замена window.confirm [t-20270101-152705]
+- [`d75d74b`](https://github.com/GTOsss/dev-brain/commit/d75d74b431d06f145d14e9c0ca62b09d1b9cf467) — fix(ui): systemFilesDialog — привести к регламенту модальных окон [t-20270101-152704]
+- [`54af22d`](https://github.com/GTOsss/dev-brain/commit/54af22db2311f00e252ad9490899c92bd2849486) — fix(ui): folderPickerDialog — привести к регламенту модальных окон [t-20270101-152703]
+- [`5cb8a64`](https://github.com/GTOsss/dev-brain/commit/5cb8a64a499dcd889fa097eca6641b1be6654fe1) — fix(ui): runtimeConfirmDialog — привести к регламенту модальных окон [t-20270101-152702]
+- [`22b39ba`](https://github.com/GTOsss/dev-brain/commit/22b39babe5d49b598df2291df0258f1d86c7263e) — chore(gitignore): добавить каталоги merge-batches и merge-conflicts в игнор
+- [`4cbe4f5`](https://github.com/GTOsss/dev-brain/commit/4cbe4f5f2fc929e05e41337624dd550f195fded1) — chore(tasks): изменить статус задачи на draft
+- [`3258492`](https://github.com/GTOsss/dev-brain/commit/3258492866c47bbafb6a01314c235ec262072368) — chore: рефакторинг спеки [t-20270101-180436]
+- [`4e403a0`](https://github.com/GTOsss/dev-brain/commit/4e403a066ceb35796ab3eadfa41b0de48a44fc62) — fix(ui): aboutDialog — привести к регламенту модальных окон [t-20270101-152701]
+- [`7973a26`](https://github.com/GTOsss/dev-brain/commit/7973a268221707bd09b17f7e0410ed3130f96540) — chore(task-manager): добавить черновик задачи об улучшении UI списка ai-сессий
+- [`5da99fc`](https://github.com/GTOsss/dev-brain/commit/5da99fc64e81ef0dbd1b4886687a9bb9daa06a21) — docs(spec): разделить спеку «Список AI-сессий» (8-1) на несколько файлов [t-20270101-180436]
+- [`9ae5479`](https://github.com/GTOsss/dev-brain/commit/9ae5479deae4466622447357e06d86ed9b5d0356) — feat(settings): вынести инструкции harness в пользовательский файл в .dev-brain проекта [t-20261231-141600]
+- [`f281091`](https://github.com/GTOsss/dev-brain/commit/f2810911627017f93be0721a4e3d44699c1a2fe1) — chore: улучшить UI/UX в списке ai-сессий [t-20270101-185906]
+- [`4d6eae9`](https://github.com/GTOsss/dev-brain/commit/4d6eae928d3ad0b3de520cafa1ea5817d191468e) — chore(task-manager): добавить задачу о фокусе в композере при создании worktree
+- [`bcce37e`](https://github.com/GTOsss/dev-brain/commit/bcce37e6d1603aa414a6e86449ae1d1ddc3db982) — chore(task-manager): добавить задачу о хот-кее для мержа выполненной задачи
+- [`6869ea3`](https://github.com/GTOsss/dev-brain/commit/6869ea360da769d0b7075f37d603b2bc6d28eb5a) — feat(sessions): улучшить UI/UX в списке ai-сессий [t-20270101-185906]
+- [`9bcc08a`](https://github.com/GTOsss/dev-brain/commit/9bcc08a06ae561e907b2d408d2d19a1d216e0818) — chore: фокус при создании сессии в worktree [t-20270101-231450]
+- [`4788a2a`](https://github.com/GTOsss/dev-brain/commit/4788a2ad160c90e50f35c16eac9926cb90418c54) — chore(task): добавить задачу об улучшении отображения harness сессии
+- [`b621f70`](https://github.com/GTOsss/dev-brain/commit/b621f703d110e366e1fb7423f757e8eb5a9a5603) — docs(task-manager): добавить черновик задачи об улучшении UI/UX dev brain
+- [`fadb201`](https://github.com/GTOsss/dev-brain/commit/fadb201ebe3414eeecbfdc5f232559a19dc802a0) — chore: хот-кей на мерж выполненой задачи [t-20270101-231747]
+- [`ea5b2d3`](https://github.com/GTOsss/dev-brain/commit/ea5b2d360f6f955a0eee315ddd12e884ca3b7996) — fix(sessions): возврат фокуса в композер после создания worktree [t-20270101-231450]
+- [`2e03c65`](https://github.com/GTOsss/dev-brain/commit/2e03c65697be1ef7d3f94385650e19e531e2d30e) — chore: улучшенный UI/UX dev brain [t-20270101-232421]
+- [`ee9a208`](https://github.com/GTOsss/dev-brain/commit/ee9a20842acd49624f373adac9d3902006257fe5) — chore: улучшенное отображение harness сессии [t-20270101-232239]
+- [`a2d6dd7`](https://github.com/GTOsss/dev-brain/commit/a2d6dd711cc6c48995cb07c185422e1de65de936) — feat(ui): визуальное приглушение неактивных областей по фокусу [t-20270101-232421]
+- [`25b9ec1`](https://github.com/GTOsss/dev-brain/commit/25b9ec155c83d7651b07d7540cea31c30ccb32dd) — feat(settings): вынести инструкции harness в пользовательский файл в .dev-brain проекта [t-20261231-141600]
+- [`5e70801`](https://github.com/GTOsss/dev-brain/commit/5e7080100ff8330729ba8ec691501fedcbe8412c) — feat(worktree): хоткей и Alt-подсказка для вмерживания отдельной ветки в AI-сессии [t-20270101-231747]
+- [`74b3952`](https://github.com/GTOsss/dev-brain/commit/74b3952d4269236e54a205d6416e2f485a293f44) — chore: время выполнения задачи со всем каскадом действий [t-20261231-002305]
+- [`3ea3169`](https://github.com/GTOsss/dev-brain/commit/3ea316998519e81f3939d76e24e12cee8889ce55) — feat(updater): внешняя доставка обновлений Dev Brain через release-манифест и безопасные миграции [t-20261230-224246-8]
+- [`296f2be`](https://github.com/GTOsss/dev-brain/commit/296f2bed667bd9a48b686fcd859959e28ca57b24) — fix(worktree): исправить ложный NOT_FOUND merge-job при вмерживании worktree [t-20261231-024927]
+- [`5323529`](https://github.com/GTOsss/dev-brain/commit/53235297eac5ed017ed1e5d89102b9104c54732f) — chore: авторизация в opencode-go [t-20261230-132414]
+- [`45329b6`](https://github.com/GTOsss/dev-brain/commit/45329b6fbc58521bf9ca07b3d252bb8b7fe91753) — feat(sessions): сворачивать детали harness в единый аккордеон AI-сессии [t-20270101-232239]
+- [`9371ad7`](https://github.com/GTOsss/dev-brain/commit/9371ad7273d52b76ceb97349b5d30266517dd1fa) — feat(settings): вынести инструкции harness в пользовательский файл в .dev-brain проекта [t-20261231-141600]
+- [`b21629a`](https://github.com/GTOsss/dev-brain/commit/b21629a638612d10e5a117285d779ed472a254da) — fix(worktree): защитить merge-job от ложного NOT_FOUND при пропаже job-файла [t-20261231-024927]
+- [`5bd8c7a`](https://github.com/GTOsss/dev-brain/commit/5bd8c7a7857ea67b32bb40818cd17d2e129cb46c) — feat(sessions): время выполнения задачи со всем каскадом действий [t-20261231-002305]
+- [`2cfa787`](https://github.com/GTOsss/dev-brain/commit/2cfa78793ababe03c40259f93aa55f7cc603c515) — feat(updater): внешняя доставка обновлений Dev Brain через release-манифест и безопасные миграции [t-20261230-224246-8]
+- [`ab30c49`](https://github.com/GTOsss/dev-brain/commit/ab30c49fbfe65898cfd2b329ae210e2ece2b774c) — docs(agents): добавить требование коммитить изменения после релиза
+- [`b11498b`](https://github.com/GTOsss/dev-brain/commit/b11498b7de6d8ad4d892069ad783186fbdb556c1) — chore(task-manager): добавить черновики задач
+- [`ffcaf4c`](https://github.com/GTOsss/dev-brain/commit/ffcaf4cbd69a0d0a1e74a8e698e4cffeeb7e4e3b) — chore(tasks): обновить задачу о списке коммитов и добавить задачу о компактном виде AI-сессий
+- [`ce85c53`](https://github.com/GTOsss/dev-brain/commit/ce85c539e506911fde1faffc13ff472c13977ebc) — feat(harness): авторизация в opencode-go [t-20261230-132414]
+- [`f09f77d`](https://github.com/GTOsss/dev-brain/commit/f09f77d48504b071c18f1bd617b923b007509d0e) — fix: исправить типы статуса git и аккордеона harness для сборки релиза
+
 ## [0.7.0] - 2027-01-01
 
 - [`4303df5`](https://github.com/GTOsss/dev-brain/commit/4303df5aa0af39078f90917bfd543590f5ca7111) — fix(opencode): определить права агента dev-brain-ro
