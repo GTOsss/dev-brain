@@ -84,6 +84,13 @@ npm run db:up
 psql -h localhost -p 5433 -U dev_brain -d dev_brain
 ```
 
+Перенести данные из PostgreSQL во встроенную SQLite (идемпотентно, например после перехода на 0.9.0):
+
+```bash
+npm run db:migrate:sqlite
+# проверить без записи: node scripts/migrate-postgres-to-sqlite.mjs --dry-run
+```
+
 ## Продакшн-режим (сборка и запуск desktop-приложения из собранных файлов)
 
 ```bash
