@@ -607,7 +607,7 @@ export class OpencodeService {
           id?: string;
           type?: string;
           text?: string;
-          time?: { created?: number };
+          time?: { created?: number; completed?: number };
           content?: Array<Record<string, unknown>>;
         }>;
       };
@@ -638,6 +638,11 @@ export class OpencodeService {
         }
       }
 
+      const readTime = (value: unknown): number | null =>
+        typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : null;
+      let recoveredStartedAt = readTime(messages[userIndex]?.time?.created);
+      let recoveredFinishedAt: number | null = null;
+
       const actions: OpencodeAction[] = [];
       const timeline: OpencodeTimelineSegment[] = [];
       const appendSegment = (type: 'text' | 'reasoning', chunk: string) => {
@@ -656,6 +661,15 @@ export class OpencodeService {
         if (message.type === 'user') break;
         if (message.type !== 'assistant') continue;
         sawAssistant = true;
+        const assistantCreated = readTime(message.time?.created);
+        const assistantCompleted = readTime(message.time?.completed);
+        if (recoveredStartedAt === null && assistantCreated !== null) {
+          recoveredStartedAt = assistantCreated;
+        }
+        const assistantFinished = assistantCompleted ?? assistantCreated;
+        if (assistantFinished !== null) {
+          recoveredFinishedAt = assistantFinished;
+        }
         const parts = Array.isArray(message.content) ? message.content : [];
         for (const part of parts) {
           if (!part || typeof part !== 'object') continue;
@@ -742,6 +756,8 @@ export class OpencodeService {
         reasoning,
         actions,
         timeline,
+        ...(recoveredStartedAt !== null ? { startedAt: recoveredStartedAt } : {}),
+        ...(recoveredFinishedAt !== null ? { finishedAt: recoveredFinishedAt } : {}),
       };
     } catch {
       return null;
@@ -1637,6 +1653,8 @@ export class OpencodeService {
         steps: 0,
         files: [],
         contextUsage: null,
+        startedAt: null,
+        finishedAt: Date.now(),
         error: message,
       };
     };
@@ -1733,6 +1751,8 @@ export class OpencodeService {
       let sseAbort: AbortController | null = null;
       let stopping = false;
       let promptStarted = false;
+      let runStartedAtMs: number | null = null;
+      let runFinishedAtMs: number | null = null;
       let pendingPermissionCount = 0;
       let resolveDone!: () => void;
       const donePromise = new Promise<void>((r) => {
@@ -1803,6 +1823,7 @@ export class OpencodeService {
       const complete = (error?: string) => {
         if (completed) return;
         completed = true;
+        if (runFinishedAtMs === null) runFinishedAtMs = Date.now();
         if (watchdogTimer) {
           clearInterval(watchdogTimer);
           watchdogTimer = null;
@@ -2888,6 +2909,12 @@ export class OpencodeService {
             return;
           }
           promptStarted = true;
+          runStartedAtMs = Date.now();
+          emit({
+            type: 'runStarted',
+            content: 'Harness начал выполнение',
+            startedAt: runStartedAtMs,
+          });
           const promptBody: Record<string, unknown> = { text: prompt };
           if (options.files && options.files.length > 0) {
             promptBody.files = options.files;
@@ -2942,6 +2969,7 @@ export class OpencodeService {
           }
           if (!resultResolved) {
             resultResolved = true;
+            if (runFinishedAtMs === null) runFinishedAtMs = Date.now();
             resolve({
               text,
               reasoning: getReasoning(),
@@ -2953,6 +2981,8 @@ export class OpencodeService {
               files,
               contextUsage,
               title: sessionTitle,
+              startedAt: runStartedAtMs,
+              finishedAt: runFinishedAtMs,
               interrupted,
               error: errorText,
             });

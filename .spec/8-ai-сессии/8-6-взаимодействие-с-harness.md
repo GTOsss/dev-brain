@@ -131,6 +131,26 @@ UI панели и списка AI-сессий — в `.spec/8-ai-сессии/
   `meta.interrupted=true`, плашка «Генерация остановлена пользователем», без ошибки «ответ
   утерян» и без восстановления. При незапущенном prompt/ожидании формы или разрешения
   остановка завершает воркер локально.
+- Таймер выполнения прогона: в тулбаре открытой AI-сессии (`WorkspacePage`, рядом с кнопкой
+  Stop и статусными бейджами) показывается компактный таймер активного прогона при `pending`
+  (`data-session-run-timer="running"`), а при простое — таймер последнего завершённого прогона
+  этой сессии (`data-session-run-timer="done"`). При наведении (`title`/`aria-label`) —
+  детализация из трёх величин: прошло с момента отправки сообщения (`finishedAt - sentAt` или
+  текущее время во время прогона), задержка запуска harness (`startedAt - sentAt`, до старта
+  тикает как текущее ожидание) и время работы harness (`finishedAt - startedAt` или текущее
+  время; ожидание формы/подтверждения входит в работу). Интервалы считаются по настенным часам,
+  отрицательные значения и `NaN` не показываются, недоступные метки — `—`. Таймер обновляется
+  раз в секунду через общие секундные часы (`web/src/shared/clock.ts`, один `setInterval` на
+  всех подписчиков, тик только при видимой вкладке); последний завершённый прогон берётся из
+  `meta.runTiming` сообщений истории, поэтому таймер сохраняется после F5, реконнекта и
+  перезапуска сервера. Для старых сообщений/прогонов без `runTiming` таймер не показывается.
+  Метки прогона: `sentAt` — серверное время сохранения пользовательского сообщения, `startedAt`
+  — фактический момент отправки промпта в OpenCode (`runStarted` в `OpencodeService.run`),
+  `finishedAt` — завершение прогона. Live-состояние отдаёт `liveRunTiming` в `session:state` и
+  обновляется событием `session:run-timing`; итоговые метки сохраняются в
+  `MessageMeta.runTiming` итогового сообщения ассистента (успех, ошибка, `Stop`/`interrupted`,
+  `lost`, восстановленный из OpenCode ответ; при разрезании формы — на итоговом сообщении
+  прогона, не на промежуточном префиксе).
 - Контекст: после каждого `session.step.ended` и в конце прогона `opencode.service` читает
   `GET /api/experimental/session/:id/context/usage` (`usedTokens` = `window.measured` или
   `estimatedTotal`, `contextWindow` = `window.limit`, при 0 — `limit.context` модели из
@@ -333,10 +353,10 @@ UI панели и списка AI-сессий — в `.spec/8-ai-сессии/
 | `server/src/opencode/opencode.service.ts` | Запуск OpenCode-сервера в проекте, обработка SSE, сборка результата (text/reasoning/timeline/usage/files/contextUsage/title/interrupted), `session.renamed` и чтение `title` из `GET /api/session/:id`, `interrupt` через `/api/session/:id/interrupt`, выбор агента прогона (`dev-brain-ro` при `roMode`, иначе `OPENCODE_AGENT`/`build`) и permissions сессии (`SAFE_MODE_PERMISSIONS`, RO-правила, связка safe+RO), `buildOpencodeConfig` с `agents.title` и `agents['dev-brain-ro']`, загрузка пользовательских инструкций `.dev-brain/harness-instructions.md` по `projectRoot` (fallback на встроенные, отдельный файл с хэшем и свой `opencode.json` на прогон), чтение `/context/usage` и лимита модели, `recoverSessionAnswer` (экспорт сессии OpenCode), `deleteSession` (`opencode session delete <id> --standalone` в подготовленном окружении), проверка/перенос `location.directory` сессии (`/api/session/:id/move`), диагностика cwd (`diagnostic`), `completeText`, `streamText`, окружение (`_data`/`_temp`/`_system`, `PWD`/`INIT_CWD`/`OPENCODE_WORKDIR`)/авторизация |
 | `server/src/opencode/opencode-session-location.ts` | Нормализация/сравнение каталогов прогона и извлечение `location.directory` из ответа OpenCode (`normalizeSessionDirectory`, `isSameSessionDirectory`, `extractOpencodeSessionDirectory`) |
 | `server/src/opencode/harness-instructions.ts` | Встроенный текст общих инструкций harness (`HARNESS_INSTRUCTIONS`, правило про `glob`/`hidden: true` и `path` для `.spec`/`.task-manager`/`.opencode`) и чтение пользовательского `.dev-brain/harness-instructions.md` (`loadProjectHarnessInstructions`, `PROJECT_HARNESS_INSTRUCTIONS_*`) |
-| `server/src/opencode/opencode.types.ts` | Контракт `OpencodeEvent/Action/Form/Permission/Result/ContextUsage/ActionComment/Assessment/RecoveredAnswer`, `OpencodeRunOptions.projectRoot`, `OpencodePromptFile`, события `title`/`diagnostic`, `OpencodeResult.title`, `MessageMeta` (`contextUsage`, `interrupted`, `recoveredFrom`, `lost`, `error`, `attachments`) |
-| `server/src/opencode/harness-runner.service.ts` | Управление detached-прогонами на диске (`_runs/<sessionId>`), архивирование прогонов в `_history`, `followRun`, control-очередь (`stopRun`), `deleteSessionArtifacts` (best-effort удаление `_runs`/`_history` сессии при удалении чата), спавн воркера с `cwd = projectPath` и `PWD`/`INIT_CWD = projectPath`, проброс `files` вложений, `roMode` и `projectRoot` в `job.json` |
-| `server/src/opencode/harness-worker.ts` | Detached-воркер одного прогона: `events.jsonl` (включая `diagnostic` с cwd/env), `state.json`, `result.json`, `worker.pid`, опрос `control/*.json` (`stop`, `form-*`, `permission-reply`), проброс `job.files`/`job.roMode`/`job.projectRoot` в `OpencodeService.run` |
-| `server/src/opencode/harness-launcher.ts`, `harness-runner.types.ts`, `opencode.module.ts` | Запуск воркера-сироты, типы (`HarnessJob.projectPath`/`projectRoot`/`safeMode`/`roMode`/`files`), модуль |
+| `server/src/opencode/opencode.types.ts` | Контракт `OpencodeEvent/Action/Form/Permission/Result/ContextUsage/ActionComment/Assessment/RecoveredAnswer`, `OpencodeRunOptions.projectRoot`, `OpencodePromptFile`, события `title`/`diagnostic`/`runStarted`, `OpencodeResult.title`/`startedAt`/`finishedAt`, `SessionRunTiming`, `MessageMeta` (`contextUsage`, `interrupted`, `recoveredFrom`, `lost`, `error`, `attachments`, `runTiming`) |
+| `server/src/opencode/harness-runner.service.ts` | Управление detached-прогонами на диске (`_runs/<sessionId>`), архивирование прогонов в `_history`, `followRun`, control-очередь (`stopRun`), `deleteSessionArtifacts` (best-effort удаление `_runs`/`_history` сессии при удалении чата), спавн воркера с `cwd = projectPath` и `PWD`/`INIT_CWD = projectPath`, проброс `files` вложений, `roMode`, `projectRoot` и `sentAt` в `job.json` |
+| `server/src/opencode/harness-worker.ts` | Detached-воркер одного прогона: `events.jsonl` (включая `diagnostic` с cwd/env и `runStarted` с `startedAt`), `state.json`, `result.json` (со `startedAt`/`finishedAt`), `worker.pid`, опрос `control/*.json` (`stop`, `form-*`, `permission-reply`), проброс `job.files`/`job.roMode`/`job.projectRoot` в `OpencodeService.run` |
+| `server/src/opencode/harness-launcher.ts`, `harness-runner.types.ts`, `opencode.module.ts` | Запуск воркера-сироты, типы (`HarnessJob.projectPath`/`projectRoot`/`safeMode`/`roMode`/`files`/`sentAt`), модуль |
 | `server/src/harness/ro-agent-config.ts` | RO-агент OpenCode `dev-brain-ro`: системный промпт, `permissions` (чтение/поиск `allow`, мутации `deny`), `RO_AGENT_PERMISSIONS` и `buildRoSessionPermissions(safeMode)` для связки с safe mode |
 | `server/src/harness/harness-presets.service.ts` | Модель пресета для запуска прогона (пресеты и `opencode.json` — см. 8-8) |
 | `server/src/entities/session.entity.ts`, `message.entity.ts`, `session-run.entity.ts` | Сущности БД |
@@ -345,7 +365,10 @@ UI панели и списка AI-сессий — в `.spec/8-ai-сессии/
 
 | Файл | Роль |
 | --- | --- |
-| `web/src/modules/sessions/store.ts` | Zustand-стор: сокет, REST, всё live-состояние, обработчики событий harness (включая `session:run-finished` → toast о завершении прогона), actions (`send`, `stopGeneration`, формы, разрешения) |
+| `web/src/modules/sessions/store.ts` | Zustand-стор: сокет, REST, всё live-состояние (включая `liveRunTiming` и событие `session:run-timing`), обработчики событий harness (включая `session:run-finished` → toast о завершении прогона), actions (`send`, `stopGeneration`, формы, разрешения) |
+| `web/src/modules/sessions/runTimer.ts` | Расчёт и форматирование таймера прогона: `buildRunTimerValues` (прошло с отправки, задержка старта, время работы), `formatRunDuration`, `findLastRunTiming` по сообщениям истории |
+| `web/src/modules/sessions/components/SessionRunTimer.tsx` | Таймер прогона в тулбаре AI-сессии: тикает через `useSecondClockNow` при `pending`, после завершения показывает последний `meta.runTiming`; детализация в `title`/`aria-label`, хуки `data-session-run-timer="running\|done"` и `data-session-run-timer-total/delay/work` |
+| `web/src/shared/clock.ts` | Общие секундные часы `useSecondClockNow` (один интервал на подписчиков, тик только при видимой вкладке); `taskClock.ts` реэкспортирует их как `useTaskClockNow` |
 | `web/src/modules/notifications/store.ts` | Состояние in-app уведомлений о завершении прогонов (`notifications`, `pushRunFinishedNotification`, `clearRunNotifications`), тексты исходов и автозакрытие |
 | `web/src/modules/notifications/systemNotification.ts` | Системное уведомление через Notification API при скрытом/неактивном окне и выданном разрешении, безопасная обработка отказов/недоступности API |
 | `web/src/modules/notifications/components/RunNotificationToastHost.tsx` | Глобальный хост toast-уведомлений, смонтирован в `AppLayout`; клик открывает сессию (`openSessionById`), крестик закрывает |
@@ -364,7 +387,7 @@ UI панели и списка AI-сессий — в `.spec/8-ai-сессии/
 | `web/src/modules/sessions/components/SessionPermissionPanel.tsx` | Карточка подтверждения безопасного режима с подсказкой/оценкой |
 | `web/src/modules/sessions/components/HintMarkdown.tsx` | Компактный Markdown-рендер подсказки |
 | `web/src/modules/sessions/components/ContextUsageBadge.tsx` | Компактный бейдж контекста в композере: иконка, процент, токены/окно, прогресс-бар, tooltip; без статического текста «Контекст:» |
-| `web/src/modules/workspace/pages/WorkspacePage.tsx` | Панель AI-сессии: тулбар (меню пресета, кнопка Stop), лента, нижний док, `SESSION_DOCK_HEIGHT`, Alt-хоткеи; передаёт `contextUsage` в `SessionComposer`; запрос единого фокуса при смене сессии (`requestSessionContentFocus`), `Esc` в панели → фокус в ленту (`data-ai-session-panel`) |
+| `web/src/modules/workspace/pages/WorkspacePage.tsx` | Панель AI-сессии: тулбар (меню пресета, кнопка Stop, таймер прогона `SessionRunTimer`), лента, нижний док, `SESSION_DOCK_HEIGHT`, Alt-хоткеи; передаёт `contextUsage` в `SessionComposer`; запрос единого фокуса при смене сессии (`requestSessionContentFocus`), `Esc` в панели → фокус в ленту (`data-ai-session-panel`) |
 | `web/src/modules/sessions/components/AiSessionsPanel.tsx` | Список AI-сессий; `openSession` после `select` запрашивает единый фокус `requestSessionContentFocus(id)` |
 | `web/src/shared/types.ts` | Типы `Message`, `MessageMeta.attachments`, `SessionAttachmentMeta`/`SessionAttachment`, `MessageAction`, `OpencodeContextUsage`, `OpencodeForm*`, `SessionPermission`, `HarnessPreset` |
 
@@ -416,8 +439,13 @@ UI панели и списка AI-сессий — в `.spec/8-ai-сессии/
 Сервер → комната:
 
 - `session:state { sessionId, pending, messages, streaming?, reasoningStreaming?, liveStatus?,
-  liveActions?, liveTimeline?, liveForms?, livePermissions?, liveContextUsage? }` (только
-  отправителю на `session:join`; в pending включает `liveContextUsage`).
+  liveActions?, liveTimeline?, liveForms?, livePermissions?, liveContextUsage?,
+  liveRunTiming? }` (только отправителю на `session:join`; в pending включает
+  `liveContextUsage` и `liveRunTiming` — `{ sentAt, startedAt, finishedAt: null }` или `null`).
+- `session:run-timing { sessionId, runTiming: SessionRunTiming | null }` — live-обновление меток
+  активного прогона: при сохранении пользовательского сообщения (`sentAt`), при фактическом
+  старте harness (`runStarted` → `startedAt`) и при восстановлении прогона после рестарта
+  сервера (`resumeRun`).
 - `message:created` (`Message`), `message:delta { sessionId, delta }`, `message:reasoning
   { sessionId, delta }`, `message:status { sessionId, status }`, `message:done` (`Message`),
   `live:reset { sessionId }`.
@@ -449,11 +477,11 @@ UI панели и списка AI-сессий — в `.spec/8-ai-сессии/
 ### Live-состояние и таймлайн
 
 `LiveSessionState` в `sessions.gateway.ts`: `{ text, reasoning, status, actions[], timeline[],
-forms[], permissions[], contextUsage, pendingFormAnswer, lastCommittedMessageId }` — в памяти на
-время прогона, при reconnect отдаётся в `session:state` (включая `liveContextUsage`). Клиентский
-аналог в сторе: `streaming`, `reasoningStreaming`, `liveStatus`, `liveActions`, `liveTimeline`,
-`forms`, `formError`, `permissions`, `liveContextUsage`, `pending`, `stopping`,
-`actionCommentStreaming`.
+forms[], permissions[], contextUsage, runTiming, pendingFormAnswer, lastCommittedMessageId }` — в
+памяти на время прогона, при reconnect отдаётся в `session:state` (включая `liveContextUsage` и
+`liveRunTiming`). Клиентский аналог в сторе: `streaming`, `reasoningStreaming`, `liveStatus`,
+`liveActions`, `liveTimeline`, `forms`, `formError`, `permissions`, `liveContextUsage`,
+`liveRunTiming`, `pending`, `stopping`, `actionCommentStreaming`.
 
 Таймлайн строится и в `opencode.service` (сохраняемый результат), и в gateway (live): при первом
 `delta`/`reasoning` добавляется/продолжается сегмент `{ type: 'text' | 'reasoning', content }`,
@@ -641,6 +669,37 @@ forms[], permissions[], contextUsage, pendingFormAnswer, lastCommittedMessageId 
   рядом с кнопкой отправки; при отсутствии данных показывает компактный значок `Gauge` с
   пояснением в tooltip (без текстовой заглушки).
 
+### Таймер прогона и метки времени
+
+- Тип `SessionRunTiming` (`server/src/opencode/opencode.types.ts`, `web/src/shared/types.ts`):
+  `{ sentAt: number | null; startedAt: number | null; finishedAt?: number | null }` — абсолютные
+  метки unix ms по настенным часам. `sentAt` фиксируется в `SessionsGateway.onSend` при
+  сохранении пользовательского сообщения (и кладётся в `session_runs.sent_at` и `job.json`),
+  `startedAt` — в `OpencodeService.run` непосредственно перед `POST /api/session/:id/prompt`
+  (`promptStarted`), `finishedAt` — при завершении прогона (`OpencodeResult.finishedAt` или
+  `Date.now()` в gateway).
+- Реальное время и восстановление: `OpencodeService.run` эмитит событие `runStarted`
+  (`startedAt`); `harness-worker` пишет его в `events.jsonl` с `ts`, а также `startedAt`/
+  `finishedAt` в `result.json`. Gateway сохраняет `startedAt` в `session_runs.started_at`
+  (`updateRun`), держит `LiveSessionState.runTiming` и шлёт `session:run-timing` клиентам.
+  При рестарте сервера `resumeRun` восстанавливает `sentAt` из `job.json`/`session_runs`, а
+  `startedAt` — из `session_runs` и/или повторного прочтения `events.jsonl` (`followRun`
+  проигрывает `runStarted`). Если меток нет (старые прогоны/потерянные данные), они остаются
+  `null` — клиент не показывает ложные нули.
+- Сохранение на итоговом сообщении: `consumeRun` пишет `meta.runTiming` в сообщение ассистента
+  при любом исходе (успех, ошибка, `Stop`/`interrupted`, `lost`, восстановленный из OpenCode
+  ответ — с `startedAt`/`finishedAt` из экспорта OpenCode, если доступны); `failRun` — в
+  сообщение об ошибке; `recoverOrFailRun` — в восстановленное сообщение. Для ответов,
+  разрезанных формой, `runTiming` есть только на итоговом сообщении прогона (промежуточный
+  префикс его не получает). Метки занимают `session_runs.sent_at`/`started_at` (`double
+  precision`, nullable; `synchronize: true` создаёт колонки автоматически).
+- Клиент: `useSessionsStore` хранит `liveRunTiming` (из `session:state`/`session:run-timing`,
+  сбрасывается в `EMPTY_LIVE`; при `live:reset` сохраняется, т.к. прогон продолжается после
+  формы). `WorkspacePage` передаёт в `SessionRunTimer` статус `pending` и `liveRunTiming` либо
+  `findLastRunTiming(messages)` (последний `meta.runTiming` из истории). Завершённый таймер
+  статичен и не подписывается на часы; активный подписывается на `useSecondClockNow` и тикает
+  раз в секунду. Клиентская проверка NaN/отрицательных интервалов и подписи — в `runTimer.ts`.
+
 ### Формы вопросов
 
 - Воркер получает `{ replyForm, cancelForm }` (`POST /api/session/:id/form/:formId/reply`,
@@ -725,6 +784,14 @@ forms[], permissions[], contextUsage, pendingFormAnswer, lastCommittedMessageId 
   `sessions.gateway.ts` → `harness-runner.service.ts`/`harness-runner.types.ts` →
   `harness-worker.ts`/`opencode.types.ts`; пользовательский файл —
   `.dev-brain/harness-instructions.md`; тест — `server/test/harness-instructions.test.ts`.
+- Таймер прогона и метки времени: `SessionRunTiming`/`MessageMeta.runTiming` в
+  `server/src/opencode/opencode.types.ts` и `web/src/shared/types.ts`; `sentAt`/`startedAt` в
+  `server/src/entities/session-run.entity.ts`, `SessionsService.createRun`/`updateRun`;
+  `SessionsGateway.onSend`/`consumeRun`/`resumeRun`/`failRun`/`recoverOrFailRun`/`applyLiveEvent`
+  (`runStarted`), `OpencodeService.run` (`runStarted`, `startedAt`/`finishedAt` в результате),
+  `harness-worker.ts`, `harness-runner.service.ts` (`sentAt` в `job.json`); клиент —
+  `SessionRunTimer.tsx`, `runTimer.ts`, `web/src/shared/clock.ts`, `store.ts`
+  (`liveRunTiming`, `session:run-timing`), `WorkspacePage.tsx`.
 - Логика OpenCode/события/таймауты/файлы: `server/src/opencode/opencode.service.ts`
   (`run`, `handleEvent`, `collectProjectManifest`, `completeText`, `streamText`,
   `recoverSessionAnswer`, `deleteSession`, `prepareEnvironment`/`migrateLegacyDataDir`).

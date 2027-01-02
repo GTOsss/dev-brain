@@ -23,6 +23,7 @@ import type {
   SessionAttachmentMeta,
   SessionOrigin,
   SessionPermission,
+  SessionRunTiming,
   SessionWorktree,
   SessionWorktreeMergeResult,
   WorktreeConflictFileDetails,
@@ -478,6 +479,7 @@ const EMPTY_LIVE = {
   formError: null as { formId: string | null; message: string } | null,
   permissions: [] as SessionPermission[],
   liveContextUsage: null as OpencodeContextUsage | null,
+  liveRunTiming: null as SessionRunTiming | null,
   stopping: false,
 };
 
@@ -540,6 +542,8 @@ interface SessionsState {
   formError: { formId: string | null; message: string } | null;
   permissions: SessionPermission[];
   liveContextUsage: OpencodeContextUsage | null;
+  /** Метки времени активного прогона (отправка пользователем и фактический старт harness). */
+  liveRunTiming: SessionRunTiming | null;
   stopping: boolean;
   /** Идёт создание/отмена worktree по сессии (индикация на тумблере и блокировка отправки). */
   worktreeBusy: Record<string, boolean>;
@@ -646,6 +650,7 @@ export const useSessionsStore = create<SessionsState>((set, get) => ({
   formError: null,
   permissions: [],
   liveContextUsage: null,
+  liveRunTiming: null,
   stopping: false,
   worktreeBusy: {},
   worktreeErrors: {},
@@ -785,6 +790,7 @@ export const useSessionsStore = create<SessionsState>((set, get) => ({
         liveForms?: OpencodeForm[];
         livePermissions?: SessionPermission[];
         liveContextUsage?: OpencodeContextUsage | null;
+        liveRunTiming?: SessionRunTiming | null;
       }) => {
         if (payload.sessionId !== get().activeSessionId) return;
         set((state) => {
@@ -817,8 +823,19 @@ export const useSessionsStore = create<SessionsState>((set, get) => ({
             ...(payload.liveContextUsage !== undefined
               ? { liveContextUsage: payload.liveContextUsage }
               : {}),
+            ...(payload.liveRunTiming !== undefined
+              ? { liveRunTiming: payload.liveRunTiming }
+              : {}),
           };
         });
+      },
+    );
+
+    currentSocket.on(
+      'session:run-timing',
+      (payload: { sessionId: string; runTiming: SessionRunTiming | null }) => {
+        if (payload.sessionId !== get().activeSessionId) return;
+        set({ liveRunTiming: payload.runTiming ?? null });
       },
     );
 
@@ -1507,6 +1524,7 @@ export const useSessionsStore = create<SessionsState>((set, get) => ({
     set((state) => ({
       pending: true,
       ...EMPTY_LIVE,
+      liveRunTiming: { sentAt: Date.now(), startedAt: null, finishedAt: null },
       actionError:
         state.actionError &&
         state.actionError.scope === 'session' &&

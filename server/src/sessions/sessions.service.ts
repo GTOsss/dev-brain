@@ -2677,6 +2677,7 @@ export class SessionsService implements OnModuleInit {
     sessionId: string;
     assistantMessageId: string;
     opencodeSessionId?: string | null;
+    sentAt?: number | null;
   }) {
     const run = this.runs.create({
       id: input.id,
@@ -2685,6 +2686,11 @@ export class SessionsService implements OnModuleInit {
       opencodeSessionId: input.opencodeSessionId ?? null,
       status: SessionRunStatus.STARTING,
       error: null,
+      sentAt:
+        typeof input.sentAt === 'number' && Number.isFinite(input.sentAt)
+          ? input.sentAt
+          : null,
+      startedAt: null,
       finishedAt: null,
     });
     return this.runs.save(run);
@@ -2693,7 +2699,10 @@ export class SessionsService implements OnModuleInit {
   async updateRun(
     id: string,
     patch: Partial<
-      Pick<SessionRun, 'status' | 'error' | 'opencodeSessionId' | 'finishedAt'>
+      Pick<
+        SessionRun,
+        'status' | 'error' | 'opencodeSessionId' | 'finishedAt' | 'startedAt'
+      >
     >,
   ) {
     await this.runs.update({ id }, patch);

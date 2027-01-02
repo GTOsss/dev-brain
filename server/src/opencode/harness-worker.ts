@@ -170,6 +170,8 @@ const writeResult = (result: OpencodeResult) => {
   renameSync(tmpPath, resultPath);
 };
 
+let runStartedAt: number | null = null;
+
 const failResult = (message: string): OpencodeResult => ({
   text: '',
   reasoning: '',
@@ -180,6 +182,8 @@ const failResult = (message: string): OpencodeResult => ({
   steps: 0,
   files: [],
   contextUsage: null,
+  startedAt: runStartedAt,
+  finishedAt: Date.now(),
   error: message,
 });
 
@@ -241,7 +245,12 @@ const main = async () => {
       roMode: parsed.roMode === true,
       projectRoot: parsed.projectRoot ?? parsed.projectPath ?? null,
       ...(parsed.files && parsed.files.length > 0 ? { files: parsed.files } : {}),
-      onEvent: (event) => writeEvent(event),
+      onEvent: (event) => {
+        if (event.type === 'runStarted' && typeof event.startedAt === 'number') {
+          runStartedAt = event.startedAt;
+        }
+        writeEvent(event);
+      },
       onSessionId: (sessionId) => {
         opencodeSessionId = sessionId;
         writeEvent({ type: 'session', sessionId });

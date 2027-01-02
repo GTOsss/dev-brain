@@ -53,6 +53,7 @@ import type {
   OpencodePermissionRequest,
   OpencodeRecoveredAnswer,
   OpencodeTimelineSegment,
+  SessionRunTiming,
 } from '../opencode/opencode.types';
 
 interface AuthenticatedSocket extends Socket {
@@ -75,6 +76,8 @@ interface LiveSessionState {
   permissions: OpencodePendingPermission[];
   /** Последний снимок заполненности контекстного окна OpenCode-сессии. */
   contextUsage: OpencodeContextUsage | null;
+  /** Метки времени активного прогона: отправка пользователем и фактический старт harness. */
+  runTiming: SessionRunTiming | null;
   /** Ответ на вопрос, который нужно зафиксировать в истории перед продолжением ответа. */
   pendingFormAnswer: PendingFormAnswer | null;
   /** Последнее сохранённое промежуточное сообщение (на случай пустого продолжения). */
@@ -87,6 +90,10 @@ interface RunRef {
   assistantMessageId: string;
   /** true, если строка session_runs уже создана в БД */
   persisted: boolean;
+  /** Момент отправки сообщения пользователем (unix ms). */
+  sentAt?: number | null;
+  /** Фактический старт выполнения harness (unix ms). */
+  startedAt?: number | null;
 }
 
 type RunFinishOutcome = 'completed' | 'failed' | 'interrupted';
@@ -110,9 +117,31 @@ function createLiveState(): LiveSessionState {
     forms: [],
     permissions: [],
     contextUsage: null,
+    runTiming: null,
     pendingFormAnswer: null,
     lastCommittedMessageId: null,
   };
+}
+
+function toTimestamp(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : null;
+}
+
+/**
+ * Собирает метки времени прогона для `MessageMeta.runTiming`: без известного
+ * якоря (отправки или старта) возвращает null, а недоступные метки — null,
+ * чтобы клиент не показывал ложные значения.
+ */
+function buildRunTiming(input: {
+  sentAt?: number | null;
+  startedAt?: number | null;
+  finishedAt?: number | null;
+}): SessionRunTiming | null {
+  const sentAt = toTimestamp(input.sentAt);
+  const startedAt = toTimestamp(input.startedAt);
+  const finishedAt = toTimestamp(input.finishedAt);
+  if (sentAt === null && startedAt === null) return null;
+  return { sentAt, startedAt, finishedAt };
 }
 
 function appendLiveSegment(
@@ -659,6 +688,8 @@ export class SessionsGateway implements OnGatewayConnection, OnGatewayDisconnect
               sessionId: run.sessionId,
               assistantMessageId: run.assistantMessageId,
               persisted: true,
+              sentAt: run.sentAt ?? null,
+              startedAt: run.startedAt ?? null,
             },
             run.opencodeSessionId,
             { errorMessage: LOST_RUN_ERROR },
@@ -795,6 +826,7 @@ export class SessionsGateway implements OnGatewayConnection, OnGatewayDisconnect
               liveForms: live.forms,
               livePermissions: live.permissions,
               liveContextUsage: live.contextUsage,
+              liveRunTiming: live.runTiming,
             }
           : {}),
       });
@@ -1045,12 +1077,16 @@ export class SessionsGateway implements OnGatewayConnection, OnGatewayDisconnect
       sessionId,
       assistantMessageId: randomUUID(),
       persisted: false,
+      sentAt: null,
+      startedAt: null,
     };
+    let sentAt: number | null = null;
 
     try {
       // Гарантируем, что отправитель в комнате сессии, даже если session:join ещё не выполнился.
       await client.join(room);
 
+      sentAt = Date.now();
       const userMessage = await this.sessions.addMessage(
         sessionId,
         MessageRole.USER,
@@ -1060,6 +1096,12 @@ export class SessionsGateway implements OnGatewayConnection, OnGatewayDisconnect
           : undefined,
       );
       this.server.to(room).emit('message:created', userMessage);
+      runRef.sentAt = sentAt;
+      live.runTiming = { sentAt, startedAt: null, finishedAt: null };
+      this.emitToRoom(room, 'session:run-timing', {
+        sessionId,
+        runTiming: live.runTiming,
+      });
       if (attachmentIds.length > 0) {
         await this.attachments.markSent(sessionId, attachmentIds).catch(() => undefined);
       }
@@ -1264,6 +1306,7 @@ export class SessionsGateway implements OnGatewayConnection, OnGatewayDisconnect
           sessionId,
           assistantMessageId: runRef.assistantMessageId,
           opencodeSessionId: session.opencodeSessionId,
+          sentAt: sentAt ?? runRef.sentAt ?? null,
         });
         runRef.persisted = true;
         // Задача(и) сессии теперь «В работе» — сообщаем клиентам об обновлении статусов.
@@ -1294,11 +1337,13 @@ export class SessionsGateway implements OnGatewayConnection, OnGatewayDisconnect
             : {}),
           cliToken,
           cliApiUrl,
+          sentAt: sentAt ?? runRef.sentAt ?? null,
         });
         await this.consumeRun(job, live);
       } catch (error) {
         const message = `Не удалось запустить harness: ${errorMessage(error)}`;
         this.logger.error(`Не удалось запустить harness для сессии ${sessionId}: ${errorMessage(error)}`);
+        runRef.startedAt = live.runTiming?.startedAt ?? null;
         await this.failRun(runRef, message);
       }
     } catch (error) {
@@ -1342,6 +1387,8 @@ export class SessionsGateway implements OnGatewayConnection, OnGatewayDisconnect
                   sessionId: activeRun.sessionId,
                   assistantMessageId: activeRun.assistantMessageId,
                   persisted: true,
+                  sentAt: activeRun.sentAt ?? job?.sentAt ?? null,
+                  startedAt: activeRun.startedAt ?? null,
                 },
                 job?.opencodeSessionId ?? activeRun.opencodeSessionId,
                 {
@@ -1368,8 +1415,25 @@ export class SessionsGateway implements OnGatewayConnection, OnGatewayDisconnect
               sessionId,
               assistantMessageId: job.assistantMessageId,
               opencodeSessionId: job.opencodeSessionId ?? null,
+              sentAt: job.sentAt ?? null,
             })
             .catch(() => undefined);
+        }
+
+        // Восстанавливаем метки активного прогона для таймера: отправка — из job.json
+        // или session_runs, старт — из session_runs (а если его там нет, его вернёт
+        // событие runStarted при дочитывании events.jsonl в followRun).
+        const restoredSentAt = toTimestamp(job.sentAt) ?? toTimestamp(activeRun?.sentAt);
+        const restoredStartedAt = toTimestamp(activeRun?.startedAt);
+        live.runTiming =
+          restoredSentAt !== null || restoredStartedAt !== null
+            ? { sentAt: restoredSentAt, startedAt: restoredStartedAt, finishedAt: null }
+            : null;
+        if (live.runTiming) {
+          this.emitToRoom(`session:${sessionId}`, 'session:run-timing', {
+            sessionId,
+            runTiming: live.runTiming,
+          });
         }
 
         const state = await this.harnessRuns.getRunState(sessionId).catch(() => null);
@@ -1400,13 +1464,36 @@ export class SessionsGateway implements OnGatewayConnection, OnGatewayDisconnect
       .updateRun(job.runId, { status: SessionRunStatus.RUNNING })
       .catch(() => undefined);
 
+    const jobSentAt = toTimestamp(job.sentAt);
+    if (jobSentAt !== null && (!live.runTiming || live.runTiming.sentAt === null)) {
+      live.runTiming = {
+        sentAt: jobSentAt,
+        startedAt: live.runTiming?.startedAt ?? null,
+        finishedAt: null,
+      };
+    }
+
     let result: Awaited<ReturnType<HarnessRunnerService['followRun']>> = null;
     try {
       result = await this.harnessRuns.followRun(sessionId, {
         onSessionId: async (opencodeSessionId) => {
           await this.persistOpencodeSession(job, opencodeSessionId, false);
         },
-        onEvent: (event) => this.applyLiveEvent(sessionId, live, event),
+        onEvent: async (event) => {
+          if (
+            event.type === 'runStarted' &&
+            typeof event.startedAt === 'number' &&
+            Number.isFinite(event.startedAt)
+          ) {
+            await this.sessions
+              .updateRun(job.runId, {
+                status: SessionRunStatus.RUNNING,
+                startedAt: event.startedAt,
+              })
+              .catch(() => undefined);
+          }
+          await this.applyLiveEvent(sessionId, live, event);
+        },
       });
     } catch (error) {
       const message = `Не удалось прочитать состояние harness: ${errorMessage(error)}`;
@@ -1417,6 +1504,8 @@ export class SessionsGateway implements OnGatewayConnection, OnGatewayDisconnect
           sessionId,
           assistantMessageId: job.assistantMessageId,
           persisted: true,
+          sentAt: jobSentAt ?? live.runTiming?.sentAt ?? null,
+          startedAt: live.runTiming?.startedAt ?? null,
         },
         message,
       );
@@ -1520,6 +1609,12 @@ export class SessionsGateway implements OnGatewayConnection, OnGatewayDisconnect
     }
 
     const contextUsage = result?.contextUsage ?? live.contextUsage ?? null;
+    const runTiming = buildRunTiming({
+      sentAt: live.runTiming?.sentAt ?? jobSentAt ?? null,
+      startedAt:
+        live.runTiming?.startedAt ?? result?.startedAt ?? recovered?.startedAt ?? null,
+      finishedAt: result?.finishedAt ?? recovered?.finishedAt ?? Date.now(),
+    });
     const meta: MessageMeta = {
       ...(recovered
         ? {
@@ -1546,6 +1641,7 @@ export class SessionsGateway implements OnGatewayConnection, OnGatewayDisconnect
             }),
       ...(errorText ? { error: errorText } : {}),
       ...(lost ? { lost: true } : {}),
+      ...(runTiming ? { runTiming } : {}),
     };
 
     try {
@@ -1567,6 +1663,11 @@ export class SessionsGateway implements OnGatewayConnection, OnGatewayDisconnect
           content,
           { actions, meta },
         );
+      } else if (runTiming && !assistantMessage.meta?.runTiming) {
+        const updated = await this.sessions.updateMessage(assistantMessage.id, {
+          meta: { ...(assistantMessage.meta ?? {}), runTiming },
+        });
+        if (updated) assistantMessage = updated;
       }
       this.emitToRoom(room, 'message:done', assistantMessage);
       await this.applyRunCompletionUnread(sessionId);
@@ -1725,11 +1826,17 @@ export class SessionsGateway implements OnGatewayConnection, OnGatewayDisconnect
       : null;
     if (recovered && this.hasRecoveredContent(recovered)) {
       try {
+        const runTiming = buildRunTiming({
+          sentAt: run.sentAt ?? null,
+          startedAt: run.startedAt ?? recovered.startedAt ?? null,
+          finishedAt: recovered.finishedAt ?? Date.now(),
+        });
         const meta: MessageMeta = {
           sessionId: recovered.sessionId,
           reasoning: recovered.reasoning || null,
           timeline: recovered.timeline.length > 0 ? recovered.timeline : null,
           recoveredFrom: 'opencode',
+          ...(runTiming ? { runTiming } : {}),
         };
         const assistantMessage = await this.sessions.upsertAssistantMessage(
           run.sessionId,
@@ -1772,6 +1879,11 @@ export class SessionsGateway implements OnGatewayConnection, OnGatewayDisconnect
     options: { lost?: boolean } = {},
   ): Promise<void> {
     const room = `session:${run.sessionId}`;
+    const runTiming = buildRunTiming({
+      sentAt: run.sentAt ?? null,
+      startedAt: run.startedAt ?? null,
+      finishedAt: Date.now(),
+    });
     let assistantMessage = null as Awaited<
       ReturnType<SessionsService['findMessageById']>
     > | null;
@@ -1784,9 +1896,18 @@ export class SessionsGateway implements OnGatewayConnection, OnGatewayDisconnect
           message,
           {
             id: run.assistantMessageId,
-            meta: { error: message, ...(options.lost ? { lost: true } : {}) },
+            meta: {
+              error: message,
+              ...(options.lost ? { lost: true } : {}),
+              ...(runTiming ? { runTiming } : {}),
+            },
           },
         );
+      } else if (runTiming && !assistantMessage.meta?.runTiming) {
+        const updated = await this.sessions.updateMessage(assistantMessage.id, {
+          meta: { ...(assistantMessage.meta ?? {}), runTiming },
+        });
+        if (updated) assistantMessage = updated;
       }
     } catch (error) {
       this.logger.error(
@@ -2035,6 +2156,19 @@ export class SessionsGateway implements OnGatewayConnection, OnGatewayDisconnect
         sessionId,
         status: event.content,
       });
+    } else if (event.type === 'runStarted') {
+      const startedAt = toTimestamp(event.startedAt);
+      if (startedAt !== null) {
+        live.runTiming = {
+          sentAt: live.runTiming?.sentAt ?? null,
+          startedAt,
+          finishedAt: null,
+        };
+        this.emitToRoom(room, 'session:run-timing', {
+          sessionId,
+          runTiming: live.runTiming,
+        });
+      }
     } else if (event.type === 'tool') {
       const index = live.actions.findIndex((action) => action.id === event.action.id);
       let nextAction = event.action;

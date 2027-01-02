@@ -181,6 +181,17 @@ export type OpencodeTimelineSegment =
   | { type: 'text'; content: string }
   | { type: 'action'; actionId: string };
 
+/**
+ * Метки времени прогона harness (unix ms, настенные часы):
+ * отправка сообщения пользователем, фактический старт выполнения (промпт в OpenCode)
+ * и завершение прогона. Недоступные метки — `null`, чтобы таймер не показывал ложные данные.
+ */
+export interface SessionRunTiming {
+  sentAt: number | null;
+  startedAt: number | null;
+  finishedAt?: number | null;
+}
+
 export interface OpencodeResult {
   text: string;
   reasoning: string;
@@ -195,6 +206,10 @@ export interface OpencodeResult {
   contextUsage?: OpencodeContextUsage | null;
   /** Короткое название сессии, сгенерированное OpenCode (`session.renamed`/`GET /api/session/:id`). */
   title?: string | null;
+  /** Фактический старт выполнения harness — момент отправки промпта в OpenCode (unix ms). */
+  startedAt?: number | null;
+  /** Момент завершения прогона (unix ms). */
+  finishedAt?: number | null;
   /** Прогон прерван пользователем (Stop/interrupt). */
   interrupted?: boolean;
   error?: string;
@@ -226,6 +241,8 @@ export interface MessageMeta {
   lost?: boolean | null;
   /** Вложения пользовательского сообщения (файлы лежат в DATA_DIR/session-attachments). */
   attachments?: SessionAttachmentMeta[] | null;
+  /** Метки времени прогона harness для таймера в тулбаре сессии. */
+  runTiming?: SessionRunTiming | null;
 }
 
 /** Ответ ассистента, восстановленный из `opencode session export`. */
@@ -235,12 +252,16 @@ export interface OpencodeRecoveredAnswer {
   reasoning: string;
   actions: OpencodeAction[];
   timeline: OpencodeTimelineSegment[];
+  /** Метки времени из экспорта OpenCode (насколько известны). */
+  startedAt?: number | null;
+  finishedAt?: number | null;
 }
 
 export type OpencodeEvent =
   | { type: 'delta'; content: string }
   | { type: 'reasoning'; content: string }
   | { type: 'status'; content: string }
+  | { type: 'runStarted'; content: string; startedAt: number }
   | { type: 'context'; content: string; context: OpencodeContextUsage }
   | { type: 'tool'; content: string; action: OpencodeAction }
   | { type: 'step'; content: string }

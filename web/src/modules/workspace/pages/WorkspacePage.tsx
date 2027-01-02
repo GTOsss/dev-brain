@@ -32,6 +32,8 @@ import { SessionComposer, type ComposerInsertRequest } from '@/modules/sessions/
 import { SessionFormPanel } from '@/modules/sessions/components/SessionFormPanel';
 import { SessionMessageList } from '@/modules/sessions/components/SessionMessageList';
 import { SessionPermissionPanel } from '@/modules/sessions/components/SessionPermissionPanel';
+import { SessionRunTimer } from '@/modules/sessions/components/SessionRunTimer';
+import { findLastRunTiming } from '@/modules/sessions/runTimer';
 import { SpecPicker } from '@/modules/sessions/components/SpecPicker';
 import { SpecChip } from '@/modules/sessions/components/SpecChips';
 import { requestSessionContentFocus } from '@/modules/sessions/sessionFocus';
@@ -139,6 +141,7 @@ export function WorkspacePage() {
     formError,
     permissions,
     liveContextUsage,
+    liveRunTiming,
     stopping,
     busySessionIds,
     worktreeBusy,
@@ -733,6 +736,7 @@ export function WorkspacePage() {
   const contextUsage = pending
     ? (liveContextUsage ?? persistedContextUsage)
     : (persistedContextUsage ?? liveContextUsage);
+  const lastRunTiming = pending ? null : findLastRunTiming(messages);
   const hasChatContent =
     messages.length > 0 ||
     pending ||
@@ -932,6 +936,12 @@ export function WorkspacePage() {
                 <X size={11} />
               </button>
             </div>
+          )}
+
+          {pending ? (
+            <SessionRunTimer running timing={liveRunTiming} />
+          ) : (
+            <SessionRunTimer running={false} timing={lastRunTiming} />
           )}
 
           {pending && (

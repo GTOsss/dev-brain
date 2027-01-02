@@ -41,6 +41,8 @@ export interface HarnessJob {
   roMode?: boolean;
   config: HarnessRunConfig;
   createdAt: number;
+  /** Момент отправки сообщения пользователем (unix ms) — для таймера прогона. */
+  sentAt?: number | null;
 }
 
 export type HarnessLogEvent = OpencodeEvent | { type: 'session'; sessionId: string };

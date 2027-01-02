@@ -47,6 +47,14 @@ export class SessionRun {
   @Column({ type: 'text', nullable: true })
   error: string | null;
 
+  /** Момент отправки сообщения пользователем (unix ms) — для таймера прогона. */
+  @Column({ name: 'sent_at', type: 'double precision', nullable: true })
+  sentAt: number | null;
+
+  /** Фактический старт выполнения harness — отправка промпта в OpenCode (unix ms). */
+  @Column({ name: 'started_at', type: 'double precision', nullable: true })
+  startedAt: number | null;
+
   @CreateDateColumn({ name: 'created_at' })
   createdAt: Date;
 

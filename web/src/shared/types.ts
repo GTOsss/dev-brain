@@ -724,12 +724,25 @@ export interface SessionAttachment extends SessionAttachmentMeta {
   sessionId: string;
 }
 
+/**
+ * Метки времени прогона harness (unix ms):
+ * отправка сообщения пользователем, фактический старт выполнения (промпт в OpenCode)
+ * и завершение прогона. Недоступные метки — `null`.
+ */
+export interface SessionRunTiming {
+  sentAt: number | null;
+  startedAt: number | null;
+  finishedAt?: number | null;
+}
+
 export interface MessageMeta {
   sessionId?: string | null;
   usage?: MessageUsage | null;
   steps?: number;
   /** Снимок заполненности контекстного окна OpenCode-сессии. */
   contextUsage?: OpencodeContextUsage | null;
+  /** Метки времени прогона harness для таймера в тулбаре сессии. */
+  runTiming?: SessionRunTiming | null;
   /** Ответ был остановлен пользователем через кнопку Stop. */
   interrupted?: boolean | null;
   reasoning?: string | null;

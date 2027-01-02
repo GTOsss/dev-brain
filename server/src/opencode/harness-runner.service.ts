@@ -99,6 +99,8 @@ export class HarnessRunnerService {
     cliToken?: string | null;
     /** Базовый URL API для CLI `dev-brain`. */
     cliApiUrl?: string | null;
+    /** Момент отправки сообщения пользователем (unix ms) — для таймера прогона. */
+    sentAt?: number | null;
   }): Promise<HarnessJob> {
     const dir = this.runDir(input.sessionId);
     // Не удаляем молча незавершённый/предыдущий прогон: сохраняем его след в архиве.
@@ -120,6 +122,9 @@ export class HarnessRunnerService {
       ...(input.files && input.files.length > 0 ? { files: input.files } : {}),
       config: this.buildConfig(),
       createdAt: Date.now(),
+      ...(typeof input.sentAt === 'number' && Number.isFinite(input.sentAt)
+        ? { sentAt: input.sentAt }
+        : {}),
     };
 
     const jobPath = path.join(dir, 'job.json');
