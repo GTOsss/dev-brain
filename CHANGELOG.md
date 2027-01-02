@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.10.0] - 2027-01-02
+
+- [`d4b7bcc`](https://github.com/GTOsss/dev-brain/commit/d4b7bcccd050d734f45eefcb9ded089c289d456a) — chore(release): зафиксировать релизные заметки 0.9.1
+- [`11e0c6a`](https://github.com/GTOsss/dev-brain/commit/11e0c6ab077edf3a86501fb9df7c26e80981433d) — feat(db): добавить перенос данных из PostgreSQL в SQLite
+- [`3e23821`](https://github.com/GTOsss/dev-brain/commit/3e238215e6e08a915293ecc208344d308d573906) — fix(packaging): исправить сборку Windows-инсталлятора
+
 ## [0.9.1] - 2027-01-02
 
 - [`daf5712`](https://github.com/GTOsss/dev-brain/commit/daf57124bb4fc78a8d1c8621c8686424be5df4da) — chore(release): подготовить релиз 0.9.0
