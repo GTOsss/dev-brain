@@ -1,0 +1,243 @@
+{
+  "version": "0.9.0",
+  "date": "2027-01-02",
+  "tag": "v0.9.0",
+  "repositoryUrl": "https://github.com/GTOsss/dev-brain",
+  "previousVersion": "0.8.1",
+  "range": {
+    "from": "12344c8e998c7ace8854de35818670bd66700ff1",
+    "to": "104c3604839d3c5d6db6115de7e71c2d56dec3e3"
+  },
+  "commits": [
+    {
+      "hash": "c776a63fe32c9876bfbd7cec251d283b37e48421",
+      "shortHash": "c776a63",
+      "subject": "chore(release): подготовить релиз 0.8.1",
+      "body": "",
+      "author": "Timofey Goncharov",
+      "date": "2027-01-02T13:11:22+03:00",
+      "paths": [
+        "CHANGELOG.md",
+        "package.json",
+        "release-notes/0.8.1.json",
+        "release-notes/0.8.1.md"
+      ],
+      "type": "chore",
+      "scope": "release",
+      "breaking": false,
+      "technical": true
+    },
+    {
+      "hash": "d34119588de9ae290bb348f59aa00b3849316f3b",
+      "shortHash": "d341195",
+      "subject": "chore(tasks): добавить задачу о настраиваемом приглушении ui при смене фокуса",
+      "body": "",
+      "author": "Timofey Goncharov",
+      "date": "2027-01-02T13:24:06+03:00",
+      "paths": [
+        ".task-manager/t-20270102-101937.md"
+      ],
+      "type": "chore",
+      "scope": "tasks",
+      "breaking": false,
+      "technical": true
+    },
+    {
+      "hash": "6d6910f0d2e6ef615d08cd3ccf4b5861333471da",
+      "shortHash": "6d6910f",
+      "subject": "chore: настраиваемое приглушение UI при изменении фокуса [t-20270102-101937]",
+      "body": "",
+      "author": "Dev Brain",
+      "date": "2027-01-02T13:24:19+03:00",
+      "paths": [
+        "\".spec/4-\\321\\200\\320\\260\\320\\261\\320\\276\\321\\207\\320\\260\\321\\217-\\320\\276\\320\\261\\320\\273\\320\\260\\321\\201\\321\\202\\321\\214/4-\\321\\200\\320\\260\\320\\261\\320\\276\\321\\207\\320\\260\\321\\217-\\320\\276\\320\\261\\320\\273\\320\\260\\321\\201\\321\\202\\321\\214.md\"",
+        ".task-manager/t-20270102-101937.md"
+      ],
+      "type": "chore",
+      "scope": null,
+      "breaking": false,
+      "technical": true
+    },
+    {
+      "hash": "4859c4e7418fabe5848e9a7eedd693d451842f94",
+      "shortHash": "4859c4e",
+      "subject": "chore: aI-сессии компактный view для свитчей и кнопок [t-20270102-003539]",
+      "body": "",
+      "author": "Dev Brain",
+      "date": "2027-01-02T13:27:29+03:00",
+      "paths": [
+        ".task-manager/t-20270102-003539.md"
+      ],
+      "type": "chore",
+      "scope": null,
+      "breaking": false,
+      "technical": true
+    },
+    {
+      "hash": "47eb0c7b845a1a683bf257c2aeb9282c5b1d2d30",
+      "shortHash": "47eb0c7",
+      "subject": "docs(task-manager): добавить задачу о windows-инсталляторе с публикацией в github releases",
+      "body": "",
+      "author": "Timofey Goncharov",
+      "date": "2027-01-02T13:33:09+03:00",
+      "paths": [
+        ".task-manager/t-20270102-103147.md"
+      ],
+      "type": "docs",
+      "scope": "task-manager",
+      "breaking": false,
+      "technical": true
+    },
+    {
+      "hash": "47c744144cee6ccb9dcd1ce0d89189bb435c458a",
+      "shortHash": "47c7441",
+      "subject": "chore(task): вернуть задачу в черновик и уточнить подход к подсветке",
+      "body": "",
+      "author": "Timofey Goncharov",
+      "date": "2027-01-02T13:36:52+03:00",
+      "paths": [
+        ".task-manager/t-20270102-101937.md"
+      ],
+      "type": "chore",
+      "scope": "task",
+      "breaking": false,
+      "technical": true
+    },
+    {
+      "hash": "b8629f8392ad86715e2f81f1630a81bfd3ce8cfb",
+      "shortHash": "b8629f8",
+      "subject": "chore: должна быть возможность запуска AI-сессии сразу из раздела спека-и-задачи [t-20270102-002655]",
+      "body": "",
+      "author": "Dev Brain",
+      "date": "2027-01-02T13:40:04+03:00",
+      "paths": [
+        ".task-manager/t-20270102-002655.md"
+      ],
+      "type": "chore",
+      "scope": null,
+      "breaking": false,
+      "technical": true
+    },
+    {
+      "hash": "322ff6e610d21a4a47205a79ac1f945de960e0f8",
+      "shortHash": "322ff6e",
+      "subject": "feat(settings): настраиваемое приглушение UI при изменении фокуса [t-20270102-101937]",
+      "body": "",
+      "author": "Dev Brain",
+      "date": "2027-01-02T13:41:15+03:00",
+      "paths": [
+        "\".spec/4-\\321\\200\\320\\260\\320\\261\\320\\276\\321\\207\\320\\260\\321\\217-\\320\\276\\320\\261\\320\\273\\320\\260\\321\\201\\321\\202\\321\\214/4-\\321\\200\\320\\260\\320\\261\\320\\276\\321\\207\\320\\260\\321\\217-\\320\\276\\320\\261\\320\\273\\320\\260\\321\\201\\321\\202\\321\\214.md\"",
+        ".task-manager/t-20270102-101937.md"
+      ],
+      "type": "feat",
+      "scope": "settings",
+      "breaking": false,
+      "technical": true
+    },
+    {
+      "hash": "40dd598151b40c034fe107e0ea0c6f048efebf57",
+      "shortHash": "40dd598",
+      "subject": "feat(settings): настраиваемое приглушение UI при изменении фокуса [t-20270102-101937]",
+      "body": "",
+      "author": "Timofey Goncharov",
+      "date": "2027-01-02T13:43:53+03:00",
+      "paths": [
+        ".task-manager/t-20270102-101937.md"
+      ],
+      "type": "feat",
+      "scope": "settings",
+      "breaking": false,
+      "technical": true
+    },
+    {
+      "hash": "a7ccdc835fa25db0a498f8b4f1eb1055e9e7de68",
+      "shortHash": "a7ccdc8",
+      "subject": "chore: при alt + insert порядок предлагаемых сущностей задача, спека, директория [t-20270102-002320]",
+      "body": "",
+      "author": "Timofey Goncharov",
+      "date": "2027-01-02T13:52:24+03:00",
+      "paths": [
+        ".task-manager/t-20270102-002320.md"
+      ],
+      "type": "chore",
+      "scope": null,
+      "breaking": false,
+      "technical": true
+    },
+    {
+      "hash": "cb8e85b910b7676ba85db65cd3b00d1900377776",
+      "shortHash": "cb8e85b",
+      "subject": "feat(ui): настраиваемая подсветка активной зоны рабочей области по фокусу [t-20270102-101937]",
+      "body": "",
+      "author": "Timofey Goncharov",
+      "date": "2027-01-02T13:53:54+03:00",
+      "paths": [
+        "\".spec/10-\\320\\267\\320\\260\\320\\264\\320\\260\\321\\207\\320\\270-\\320\\270-\\321\\201\\320\\277\\320\\265\\321\\206\\320\\270\\321\\204\\320\\270\\320\\272\\320\\260\\321\\206\\320\\270\\321\\217/10-1-\\321\\202\\320\\260\\321\\201\\320\\272-\\320\\274\\320\\265\\320\\275\\320\\265\\320\\264\\320\\266\\320\\265\\321\\200.md\"",
+        "\".spec/10-\\320\\267\\320\\260\\320\\264\\320\\260\\321\\207\\320\\270-\\320\\270-\\321\\201\\320\\277\\320\\265\\321\\206\\320\\270\\321\\204\\320\\270\\320\\272\\320\\260\\321\\206\\320\\270\\321\\217/10-2-\\321\\200\\320\\260\\320\\267\\320\\264\\320\\265\\320\\273-\\321\\201\\320\\277\\320\\265\\321\\206\\320\\270\\321\\204\\320\\270\\320\\272\\320\\260\\321\\206\\320\\270\\320\\270.md\"",
+        "\".spec/4-\\321\\200\\320\\260\\320\\261\\320\\276\\321\\207\\320\\260\\321\\217-\\320\\276\\320\\261\\320\\273\\320\\260\\321\\201\\321\\202\\321\\214/4-\\321\\200\\320\\260\\320\\261\\320\\276\\321\\207\\320\\260\\321\\217-\\320\\276\\320\\261\\320\\273\\320\\260\\321\\201\\321\\202\\321\\214.md\"",
+        ".task-manager/t-20270102-101937.md",
+        "packages/language-core/src/index.cjs",
+        "packages/language-core/src/index.d.ts",
+        "server/src/languages/registry/project-settings.service.ts",
+        "web/src/app/layout/AppLayout.tsx",
+        "web/src/modules/settings/projectSettingsCoordinator.ts",
+        "web/src/modules/workspace/store.ts",
+        "web/src/styles.css"
+      ],
+      "type": "feat",
+      "scope": "ui",
+      "breaking": false,
+      "technical": false
+    },
+    {
+      "hash": "104c3604839d3c5d6db6115de7e71c2d56dec3e3",
+      "shortHash": "104c360",
+      "subject": "feat(packaging): windows-инсталлятор Dev Brain с публикацией на GitHub Releases [t-20270102-103147]",
+      "body": "",
+      "author": "Timofey Goncharov",
+      "date": "2027-01-02T13:56:04+03:00",
+      "paths": [
+        ".env.example",
+        ".github/workflows/windows-release.yml",
+        ".gitignore",
+        "\".spec/2-\\320\\260\\321\\200\\321\\205\\320\\270\\321\\202\\320\\265\\320\\272\\321\\202\\321\\203\\321\\200\\320\\260-\\320\\270-\\320\\267\\320\\260\\320\\277\\321\\203\\321\\201\\320\\272/2-2-runtime-\\320\\270-\\320\\276\\320\\261\\320\\275\\320\\276\\320\\262\\320\\273\\320\\265\\320\\275\\320\\270\\320\\265-\\320\\262\\320\\265\\321\\200\\321\\201\\320\\270\\320\\270.md\"",
+        "\".spec/2-\\320\\260\\321\\200\\321\\205\\320\\270\\321\\202\\320\\265\\320\\272\\321\\202\\321\\203\\321\\200\\320\\260-\\320\\270-\\320\\267\\320\\260\\320\\277\\321\\203\\321\\201\\320\\272/2-\\320\\260\\321\\200\\321\\205\\320\\270\\321\\202\\320\\265\\320\\272\\321\\202\\321\\203\\321\\200\\320\\260-\\320\\270-\\320\\267\\320\\260\\320\\277\\321\\203\\321\\201\\320\\272.md\"",
+        "\".spec/3-\\320\\277\\320\\276\\320\\273\\321\\214\\320\\267\\320\\276\\320\\262\\320\\260\\321\\202\\320\\265\\320\\273\\320\\270-\\320\\270-\\320\\264\\320\\276\\321\\201\\321\\202\\321\\203\\320\\277/3-\\320\\277\\320\\276\\320\\273\\321\\214\\320\\267\\320\\276\\320\\262\\320\\260\\321\\202\\320\\265\\320\\273\\320\\270-\\320\\270-\\320\\264\\320\\276\\321\\201\\321\\202\\321\\203\\320\\277.md\"",
+        ".task-manager/t-20270102-103147.md",
+        "README.md",
+        "package-lock.json",
+        "package.json",
+        "scripts/desktop-entry.mjs",
+        "scripts/package.mjs",
+        "scripts/runtime.mjs",
+        "server/package.json",
+        "server/src/app.module.ts",
+        "server/src/auth/auth.service.ts",
+        "server/src/database/db-config.ts",
+        "server/src/database/migrate.ts",
+        "server/src/database/migrations.ts",
+        "server/src/entities/message.entity.ts",
+        "server/src/entities/project.entity.ts",
+        "server/src/entities/session-run.entity.ts",
+        "server/src/entities/session.entity.ts",
+        "server/src/entities/user.entity.ts",
+        "server/src/harness/harness-presets.service.ts",
+        "server/src/main.ts",
+        "server/src/setup/setup.controller.ts",
+        "server/src/setup/setup.module.ts",
+        "server/src/setup/setup.service.ts",
+        "server/src/static-web.ts",
+        "server/test/db-sqlite.test.ts",
+        "web/src-tauri/src/lib.rs",
+        "web/src-tauri/tauri.conf.json",
+        "web/src/app/layout/AppLayout.tsx",
+        "web/src/app/layout/EnvironmentNotice.tsx",
+        "web/src/modules/auth/pages/LoginPage.tsx"
+      ],
+      "type": "feat",
+      "scope": "packaging",
+      "breaking": false,
+      "technical": false
+    }
+  ]
+}

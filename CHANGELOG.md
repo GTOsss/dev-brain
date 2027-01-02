@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.9.0] - 2027-01-02
+
+- [`c776a63`](https://github.com/GTOsss/dev-brain/commit/c776a63fe32c9876bfbd7cec251d283b37e48421) — chore(release): подготовить релиз 0.8.1
+- [`d341195`](https://github.com/GTOsss/dev-brain/commit/d34119588de9ae290bb348f59aa00b3849316f3b) — chore(tasks): добавить задачу о настраиваемом приглушении ui при смене фокуса
+- [`6d6910f`](https://github.com/GTOsss/dev-brain/commit/6d6910f0d2e6ef615d08cd3ccf4b5861333471da) — chore: настраиваемое приглушение UI при изменении фокуса [t-20270102-101937]
+- [`4859c4e`](https://github.com/GTOsss/dev-brain/commit/4859c4e7418fabe5848e9a7eedd693d451842f94) — chore: aI-сессии компактный view для свитчей и кнопок [t-20270102-003539]
+- [`47eb0c7`](https://github.com/GTOsss/dev-brain/commit/47eb0c7b845a1a683bf257c2aeb9282c5b1d2d30) — docs(task-manager): добавить задачу о windows-инсталляторе с публикацией в github releases
+- [`47c7441`](https://github.com/GTOsss/dev-brain/commit/47c744144cee6ccb9dcd1ce0d89189bb435c458a) — chore(task): вернуть задачу в черновик и уточнить подход к подсветке
+- [`b8629f8`](https://github.com/GTOsss/dev-brain/commit/b8629f8392ad86715e2f81f1630a81bfd3ce8cfb) — chore: должна быть возможность запуска AI-сессии сразу из раздела спека-и-задачи [t-20270102-002655]
+- [`322ff6e`](https://github.com/GTOsss/dev-brain/commit/322ff6e610d21a4a47205a79ac1f945de960e0f8) — feat(settings): настраиваемое приглушение UI при изменении фокуса [t-20270102-101937]
+- [`40dd598`](https://github.com/GTOsss/dev-brain/commit/40dd598151b40c034fe107e0ea0c6f048efebf57) — feat(settings): настраиваемое приглушение UI при изменении фокуса [t-20270102-101937]
+- [`a7ccdc8`](https://github.com/GTOsss/dev-brain/commit/a7ccdc835fa25db0a498f8b4f1eb1055e9e7de68) — chore: при alt + insert порядок предлагаемых сущностей задача, спека, директория [t-20270102-002320]
+- [`cb8e85b`](https://github.com/GTOsss/dev-brain/commit/cb8e85b910b7676ba85db65cd3b00d1900377776) — feat(ui): настраиваемая подсветка активной зоны рабочей области по фокусу [t-20270102-101937]
+- [`104c360`](https://github.com/GTOsss/dev-brain/commit/104c3604839d3c5d6db6115de7e71c2d56dec3e3) — feat(packaging): windows-инсталлятор Dev Brain с публикацией на GitHub Releases [t-20270102-103147]
+
 ## [0.8.1] - 2027-01-02
 
 - [`47e72c9`](https://github.com/GTOsss/dev-brain/commit/47e72c95078ab925a9056fc814ce12f7afd14321) — chore(release): подготовить релиз 0.8.0
