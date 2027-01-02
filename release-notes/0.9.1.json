@@ -1,0 +1,46 @@
+{
+  "version": "0.9.1",
+  "date": "2027-01-02",
+  "tag": "v0.9.1",
+  "repositoryUrl": "https://github.com/GTOsss/dev-brain",
+  "previousVersion": "0.9.0",
+  "range": {
+    "from": "104c3604839d3c5d6db6115de7e71c2d56dec3e3",
+    "to": "c907648e2a498032bdc61ba2f257dc8a229441ee"
+  },
+  "commits": [
+    {
+      "hash": "daf57124bb4fc78a8d1c8621c8686424be5df4da",
+      "shortHash": "daf5712",
+      "subject": "chore(release): подготовить релиз 0.9.0",
+      "body": "",
+      "author": "Timofey Goncharov",
+      "date": "2027-01-02T14:00:10+03:00",
+      "paths": [
+        "CHANGELOG.md",
+        "package.json",
+        "release-notes/0.9.0.json",
+        "release-notes/0.9.0.md"
+      ],
+      "type": "chore",
+      "scope": "release",
+      "breaking": false,
+      "technical": true
+    },
+    {
+      "hash": "c907648e2a498032bdc61ba2f257dc8a229441ee",
+      "shortHash": "c907648",
+      "subject": "chore(gitignore): добавить sqlite- и todo-файлы в игнорируемые",
+      "body": "",
+      "author": "Timofey Goncharov",
+      "date": "2027-01-02T14:07:47+03:00",
+      "paths": [
+        ".gitignore"
+      ],
+      "type": "chore",
+      "scope": "gitignore",
+      "breaking": false,
+      "technical": true
+    }
+  ]
+}

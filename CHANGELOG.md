@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.9.1] - 2027-01-02
+
+- [`daf5712`](https://github.com/GTOsss/dev-brain/commit/daf57124bb4fc78a8d1c8621c8686424be5df4da) — chore(release): подготовить релиз 0.9.0
+- [`c907648`](https://github.com/GTOsss/dev-brain/commit/c907648e2a498032bdc61ba2f257dc8a229441ee) — chore(gitignore): добавить sqlite- и todo-файлы в игнорируемые
+
 ## [0.9.0] - 2027-01-02
 
 - [`c776a63`](https://github.com/GTOsss/dev-brain/commit/c776a63fe32c9876bfbd7cec251d283b37e48421) — chore(release): подготовить релиз 0.8.1
