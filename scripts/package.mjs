@@ -231,7 +231,8 @@ function prepareRuntimeStaging(release, version) {
   cpSync(release.dir, path.join(stagingDir, 'releases', release.id), { recursive: true });
 
   // Встроенный Node.js (та же версия, что собрала проект; ABI совпадает с better-sqlite3).
-  const nodeTarget = path.join(stagingDir, process.platform === 'win32' ? 'node.exe' : 'node');
+  const nodeName = process.platform === 'win32' ? 'node.exe' : 'node';
+  const nodeTarget = path.join(stagingDir, nodeName);
   copyFileInto(process.execPath, nodeTarget);
 
   const serverPackage = readJson(path.join(root, 'server', 'package.json'));
@@ -261,7 +262,7 @@ function prepareRuntimeStaging(release, version) {
 
   const requiredPaths = [
     'scripts/desktop-entry.mjs',
-    nodeTarget,
+    nodeName,
     'node_modules/@nestjs/core/package.json',
     'node_modules/express/package.json',
     'node_modules/http-proxy-middleware/package.json',
@@ -353,9 +354,11 @@ function collectArtifacts(version, release, installerArtifacts) {
   const archiveName = `dev-brain-${version}-runtime.tar.gz`;
   const archivePath = path.join(outDir, archiveName);
   try {
+    // Относительный путь без буквы диска: GNU tar на Windows иначе считает `C:` хостом.
+    const archiveFromRelease = path.relative(release.dir, archivePath).split(path.sep).join('/');
     const tarResult = spawnSync(
       'tar',
-      ['-czf', archivePath, 'manifest.json', 'server', 'web'],
+      ['-czf', archiveFromRelease, 'manifest.json', 'server', 'web'],
       { cwd: release.dir, encoding: 'utf8', windowsHide: true },
     );
     if (tarResult.status === 0 && existsSync(archivePath)) {

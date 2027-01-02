@@ -404,10 +404,12 @@
   из `package.json`), собирает `web/dist` (`build:core` + `build:front`) и staging runtime в
   `.dev-brain/package/runtime/`: `node.exe`, production-зависимости сервера через изолированный
   `npm install --omit=dev` (включая `@nestjs/*`, `express`, `http-proxy-middleware`,
-  `better-sqlite3`, `@vtsls/language-server`, `@vscode/tree-sitter-wasm`, `typescript`),
+  `better-sqlite3`, `@vtsls/language-server`, `@vscode/tree-sitter-wasm`, `typescript`;
+  `better-sqlite3` держится в пределах `^12`, совместимых с peer-диапазоном TypeORM),
   `scripts/{runtime,runtime-apply,release-manifest,release-notes,updater,desktop-entry}.mjs`,
   `release-notes/`, `language-packs/`, `data/*.json`, `packages/language-core` и
-  `releases/<id>/{manifest.json,server,web}`. Обязательные файлы проверяются до сборки Tauri.
+  `releases/<id>/{manifest.json,server,web}`. Обязательные файлы (включая имя `node.exe`/`node`
+  по платформе) проверяются до сборки Tauri.
 - Tauri-сборка использует временный конфиг `web/src-tauri/tauri.package.conf.json`
   (`version` из релиза/`package.json` и `bundle.resources: { "resources/runtime/": "runtime/" }`),
   ресурсы копируются в `web/src-tauri/resources/runtime` и удаляются после `tauri build`.

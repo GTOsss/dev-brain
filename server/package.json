@@ -24,7 +24,7 @@
     "@vtsls/language-server": "^0.3.0",
     "adm-zip": "^0.6.1",
     "bcryptjs": "^2.4.3",
-    "better-sqlite3": "^13.2.0",
+    "better-sqlite3": "^12.11.1",
     "chokidar": "^3.6.0",
     "class-transformer": "^0.5.1",
     "class-validator": "^0.14.1",
