@@ -291,7 +291,8 @@ async function findStashByMessage(repoRoot: string, branch: string): Promise<str
   return null;
 }
 
-async function ensureDevBrainExcluded(repoRoot: string): Promise<void> {
+async function ensureGitExcludeEntries(repoRoot: string, entries: string[]): Promise<void> {
+  if (entries.length === 0) return;
   try {
     const gitPath = await execGit(['rev-parse', '--git-path', 'info/exclude'], repoRoot);
     const excludeFile = path.resolve(repoRoot, gitPath.trim());
@@ -302,13 +303,58 @@ async function ensureDevBrainExcluded(repoRoot: string): Promise<void> {
       content = '';
     }
     const lines = content.split(/\r?\n/).map((line) => line.trim());
-    if (lines.includes('.dev-brain/') || lines.includes('.dev-brain')) return;
+    const missing = entries.filter(
+      (entry) =>
+        !lines.includes(entry) && !lines.includes(entry.replace(/\/$/, '')),
+    );
+    if (missing.length === 0) return;
     await fs.mkdir(path.dirname(excludeFile), { recursive: true });
     const prefix = content && !content.endsWith('\n') ? `${content}\n` : content;
-    await fs.writeFile(excludeFile, `${prefix}.dev-brain/\n`, 'utf8');
+    await fs.writeFile(excludeFile, `${prefix}${missing.join('\n')}\n`, 'utf8');
   } catch {
-    // исключение .dev-brain не критично для мержа
+    // Исключения в .git/info/exclude не критичны для мержа.
   }
+}
+
+async function ensureDevBrainExcluded(repoRoot: string): Promise<void> {
+  await ensureGitExcludeEntries(repoRoot, ['.dev-brain/']);
+}
+
+/**
+ * Паттерны `.git/info/exclude` для собственных merge-каталогов приложения
+ * (`DATA_DIR/merge-jobs`, `merge-batches`, `merge-conflicts`), если `DATA_DIR`
+ * находится внутри вмерживаемого репозитория. Нужны, чтобы legacy-путь мержа
+ * (без `baseSnapshot`) не забирал job/lock/batch/conflict-файлы в
+ * `git stash push --include-untracked` и не считал их правками пользователя.
+ */
+export function mergeDataExcludeEntries(
+  repoRoot: string,
+  dataDir: string | null | undefined,
+): string[] {
+  if (!dataDir) return [];
+  const root = path.resolve(repoRoot);
+  const resolvedData = path.resolve(dataDir);
+  const relative = path.relative(root, resolvedData);
+  if (
+    relative === '..' ||
+    relative.startsWith(`..${path.sep}`) ||
+    path.isAbsolute(relative)
+  ) {
+    return [];
+  }
+  const base = relative ? `${relative.split(path.sep).join('/')}/` : '';
+  return ['merge-jobs', 'merge-batches', 'merge-conflicts'].map(
+    (name) => `${base}${name}/`,
+  );
+}
+
+export async function ensureMergeDataExcluded(
+  repoRoot: string,
+  dataDir: string | null | undefined,
+): Promise<void> {
+  const entries = mergeDataExcludeEntries(repoRoot, dataDir);
+  if (entries.length === 0) return;
+  await ensureGitExcludeEntries(repoRoot, entries);
 }
 
 export async function appendWorktreeMergeLog(
@@ -332,6 +378,19 @@ export async function appendWorktreeMergeLog(
   }
 }
 
+const ATOMIC_RENAME_RETRY_DELAYS_MS = [10, 25, 50, 100, 200];
+
+function isRetryableRenameError(error: unknown): boolean {
+  const code = (error as NodeJS.ErrnoException | null)?.code;
+  return (
+    code === 'EPERM' ||
+    code === 'EACCES' ||
+    code === 'EBUSY' ||
+    code === 'EEXIST' ||
+    code === 'ENOTEMPTY'
+  );
+}
+
 export async function writeJsonAtomic(filePath: string, value: unknown): Promise<void> {
   const dir = path.dirname(filePath);
   await fs.mkdir(dir, { recursive: true });
@@ -340,17 +399,34 @@ export async function writeJsonAtomic(filePath: string, value: unknown): Promise
     `.${path.basename(filePath)}.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2)}.tmp`,
   );
   await fs.writeFile(tmpPath, JSON.stringify(value, null, 2), 'utf8');
+  let lastError: unknown = null;
+  // Сначала пытаемся атомарно заменить файл без удаления целевого: так читатель
+  // не видит окно отсутствия job-файла (особенно на Windows, где rename поверх
+  // существующего файла может временно падать из-за занятости/антивируса).
+  for (let attempt = 0; attempt <= ATOMIC_RENAME_RETRY_DELAYS_MS.length; attempt += 1) {
+    try {
+      await fs.rename(tmpPath, filePath);
+      return;
+    } catch (error) {
+      lastError = error;
+      if (!isRetryableRenameError(error)) break;
+      const delay = ATOMIC_RENAME_RETRY_DELAYS_MS[attempt];
+      if (delay === undefined) break;
+      await sleep(delay);
+    }
+  }
+  if (!isRetryableRenameError(lastError)) {
+    await fs.rm(tmpPath, { force: true }).catch(() => undefined);
+    throw lastError;
+  }
+  // Последний шанс, если повторный rename так и не прошёл: удаляем целевой
+  // файл и сразу переименовываем. Окно отсутствия файла сведено к минимуму.
+  await fs.rm(filePath, { force: true }).catch(() => undefined);
   try {
     await fs.rename(tmpPath, filePath);
   } catch (error) {
-    // Windows иногда не переименовывает поверх существующего файла.
-    await fs.rm(filePath, { force: true }).catch(() => undefined);
-    try {
-      await fs.rename(tmpPath, filePath);
-    } catch {
-      await fs.rm(tmpPath, { force: true }).catch(() => undefined);
-      throw error;
-    }
+    await fs.rm(tmpPath, { force: true }).catch(() => undefined);
+    throw error;
   }
 }
 
@@ -513,6 +589,8 @@ export interface ExecuteMergeOptions {
   log?: boolean;
   /** Хранилище активных разрешений конфликтов (есть в detached worker). */
   conflictStore?: ConflictStore;
+  /** `DATA_DIR` приложения: его merge-каталоги исключаются из stash, если лежат в репозитории. */
+  dataDir?: string;
 }
 
 async function persistConflictOnConflict(
@@ -737,6 +815,7 @@ async function executeSnapshotMergeJob(
     }
 
     repoRoot = await resolveRepoRoot(projectPath);
+    await ensureMergeDataExcluded(repoRoot, options.dataDir);
     expectedHead = await revParse(compareRef, repoRoot);
     if (!expectedHead) {
       throw new MergeJobError('GIT_ERROR', 'Не удалось определить HEAD основной ветки', {
@@ -1143,6 +1222,7 @@ export async function executeMergeJob(
     }
 
     repoRoot = await resolveRepoRoot(projectPath);
+    await ensureMergeDataExcluded(repoRoot, options.dataDir);
     expectedHead = await revParse(compareRef, repoRoot);
     if (!expectedHead) {
       throw new MergeJobError('GIT_ERROR', 'Не удалось определить HEAD основной ветки', {
@@ -1680,6 +1760,7 @@ export async function executeConflictCompletion(
       );
     }
     repoRoot = await resolveRepoRoot(projectPath);
+    await ensureMergeDataExcluded(repoRoot, options.dataDir);
     await persist(
       { baseBranch, expectedHead },
       { stage: 'prepared', detail: `resolve conflict ${conflictState.conflictId}` },
@@ -2094,6 +2175,7 @@ export async function executeConflictCompletion(
 
 export interface RecoverOptions {
   log?: boolean;
+  dataDir?: string;
 }
 
 /**
@@ -2138,6 +2220,7 @@ export async function recoverInterruptedJob(
   let repoRoot = projectPath;
   try {
     repoRoot = await resolveRepoRoot(projectPath);
+    await ensureMergeDataExcluded(repoRoot, options.dataDir);
     let baseBranch = state.baseBranch;
     if (!baseBranch) {
       try {

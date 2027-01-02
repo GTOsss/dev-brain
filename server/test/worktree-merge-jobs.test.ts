@@ -456,6 +456,115 @@ test('worker merge: авто-коммит worktree и alreadyMerged-идемпо
   }
 });
 
+test('legacy-мерж: DATA_DIR внутри репозитория не попадает в git stash и не ломает возврат правок', async () => {
+  const { baseDir, repoDir } = createRepo();
+  try {
+    const dataDir = path.join(repoDir, 'data');
+    write(repoDir, 'base.txt', 'base\n');
+    write(repoDir, 'user.txt', 'user-old\n');
+    write(repoDir, 'staged.txt', 'staged-old\n');
+    commitAll(repoDir, 'init');
+
+    git(repoDir, 'checkout', '-b', 'dev-brain/data-inside-repo');
+    write(repoDir, 'base.txt', 'from-branch\n');
+    write(repoDir, 'branch-new.txt', 'new\n');
+    commitAll(repoDir, 'branch work');
+    git(repoDir, 'checkout', 'main');
+
+    write(repoDir, 'user.txt', 'user-local\n');
+    write(repoDir, 'staged.txt', 'staged-local\n');
+    git(repoDir, 'add', 'staged.txt');
+    write(repoDir, 'notes/untracked.txt', 'untracked-local\n');
+
+    // DATA_DIR намеренно лежит внутри вмерживаемого репозитория и не в .gitignore.
+    const jobs = createJobs(dataDir);
+    const started = await jobs.startJob({
+      sessionId: 's-data-inside',
+      projectPath: repoDir,
+      worktree: worktreeStub('dev-brain/data-inside-repo'),
+      commitMessage: 'feat(test): data inside repo (t-8)',
+    });
+
+    const finished = await jobs.waitForJob(repoDir, started.jobId);
+    assert.equal(finished.stage, 'done');
+    assert.equal(finished.error, null);
+    assert.equal(finished.result?.merged, true);
+    assert.ok(finished.result?.commitHash);
+
+    // Правки пользователя возвращены из stash, сам stash пуст (job-файл не уехал в него).
+    assert.equal(readFileSync(path.join(repoDir, 'user.txt'), 'utf8'), 'user-local\n');
+    assert.equal(readFileSync(path.join(repoDir, 'staged.txt'), 'utf8'), 'staged-local\n');
+    assert.equal(readFileSync(path.join(repoDir, 'notes/untracked.txt'), 'utf8'), 'untracked-local\n');
+    assert.equal(git(repoDir, 'stash', 'list'), '');
+    assert.equal(readFileSync(path.join(repoDir, 'base.txt'), 'utf8'), 'from-branch\n');
+    assert.equal(readFileSync(path.join(repoDir, 'branch-new.txt'), 'utf8'), 'new\n');
+
+    // Файлы состояния приложения остались на месте и исключены из git status.
+    assert.equal(existsSync(jobs.jobPath(repoDir, started.jobId)), true);
+    const status = git(repoDir, 'status', '--porcelain');
+    assert.equal(status.includes('data/'), false);
+    assert.equal(status.includes('merge-jobs'), false);
+    assert.equal(await jobs.readLock(repoDir), null);
+  } finally {
+    rmSync(baseDir, { recursive: true, force: true });
+  }
+});
+
+test('waitForJob переживает кратковременную пропажу job-файла активного job\'а', async () => {
+  const { baseDir, repoDir, dataDir } = createRepo();
+  try {
+    write(repoDir, 'base.txt', 'base\n');
+    commitAll(repoDir, 'init');
+    git(repoDir, 'checkout', '-b', 'dev-brain/missing-job-file');
+    write(repoDir, 'branch.txt', 'from-branch\n');
+    commitAll(repoDir, 'branch work');
+    git(repoDir, 'checkout', 'main');
+
+    const jobs = createJobs(dataDir);
+    process.env.DEV_BRAIN_MERGE_TEST_DELAY_MS = '1500';
+    let started: WorktreeMergeJob;
+    try {
+      started = await jobs.startJob({
+        sessionId: 's-missing-file',
+        projectPath: repoDir,
+        worktree: worktreeStub('dev-brain/missing-job-file'),
+        commitMessage: 'feat(test): missing file (t-9)',
+      });
+    } finally {
+      delete process.env.DEV_BRAIN_MERGE_TEST_DELAY_MS;
+    }
+
+    // Дожидаемся, пока worker запишет свой PID, затем имитируем окно отсутствия job-файла.
+    await waitFor(async () => {
+      const job = await jobs.readJob(repoDir, started.jobId);
+      return job?.workerPid ? job : null;
+    });
+    const jobFile = jobs.jobPath(repoDir, started.jobId);
+    const savedJob = readFileSync(jobFile, 'utf8');
+    rmSync(jobFile, { force: true });
+
+    setTimeout(() => {
+      writeFileSync(jobFile, savedJob, 'utf8');
+    }, 300);
+
+    const finished = await jobs.waitForJob(repoDir, started.jobId);
+    assert.equal(finished.stage, 'done');
+    assert.equal(finished.result?.merged, true);
+    assert.equal(await jobs.readLock(repoDir), null);
+
+    // Реально отсутствующий job по-прежнему даёт NOT_FOUND.
+    await assert.rejects(
+      jobs.waitForJob(repoDir, 'job-1000000000000-deadbeef'),
+      (error: any) => {
+        assert.equal(error?.code, 'NOT_FOUND');
+        return true;
+      },
+    );
+  } finally {
+    rmSync(baseDir, { recursive: true, force: true });
+  }
+});
+
 test('SessionsService: структурированные ошибки ACTIVE_RUN/NOT_FOUND и статус merge-status', async () => {
   const { baseDir, repoDir, dataDir } = createRepo();
   try {

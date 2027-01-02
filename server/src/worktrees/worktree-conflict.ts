@@ -431,27 +431,55 @@ function tailAfterHunks(
   return baseLines.slice(tailStart, cluster.end).join('');
 }
 
-function atomicWriteJson(filePath: string, value: unknown): Promise<void> {
-  return (async () => {
-    const dir = path.dirname(filePath);
-    await fs.mkdir(dir, { recursive: true });
-    const tmpPath = path.join(
-      dir,
-      `.${path.basename(filePath)}.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2)}.tmp`,
-    );
-    await fs.writeFile(tmpPath, JSON.stringify(value, null, 2), 'utf8');
+const ATOMIC_RENAME_RETRY_DELAYS_MS = [10, 25, 50, 100, 200];
+
+function isRetryableRenameError(error: unknown): boolean {
+  const code = (error as NodeJS.ErrnoException | null)?.code;
+  return (
+    code === 'EPERM' ||
+    code === 'EACCES' ||
+    code === 'EBUSY' ||
+    code === 'EEXIST' ||
+    code === 'ENOTEMPTY'
+  );
+}
+
+function atomicSleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function atomicWriteJson(filePath: string, value: unknown): Promise<void> {
+  const dir = path.dirname(filePath);
+  await fs.mkdir(dir, { recursive: true });
+  const tmpPath = path.join(
+    dir,
+    `.${path.basename(filePath)}.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2)}.tmp`,
+  );
+  await fs.writeFile(tmpPath, JSON.stringify(value, null, 2), 'utf8');
+  let lastError: unknown = null;
+  for (let attempt = 0; attempt <= ATOMIC_RENAME_RETRY_DELAYS_MS.length; attempt += 1) {
     try {
       await fs.rename(tmpPath, filePath);
+      return;
     } catch (error) {
-      await fs.rm(filePath, { force: true }).catch(() => undefined);
-      try {
-        await fs.rename(tmpPath, filePath);
-      } catch {
-        await fs.rm(tmpPath, { force: true }).catch(() => undefined);
-        throw error;
-      }
+      lastError = error;
+      if (!isRetryableRenameError(error)) break;
+      const delay = ATOMIC_RENAME_RETRY_DELAYS_MS[attempt];
+      if (delay === undefined) break;
+      await atomicSleep(delay);
     }
-  })();
+  }
+  if (!isRetryableRenameError(lastError)) {
+    await fs.rm(tmpPath, { force: true }).catch(() => undefined);
+    throw lastError;
+  }
+  await fs.rm(filePath, { force: true }).catch(() => undefined);
+  try {
+    await fs.rename(tmpPath, filePath);
+  } catch (error) {
+    await fs.rm(tmpPath, { force: true }).catch(() => undefined);
+    throw error;
+  }
 }
 
 async function readJson<T>(filePath: string): Promise<T | null> {

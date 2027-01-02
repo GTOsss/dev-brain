@@ -61,6 +61,8 @@ async function main(): Promise<void> {
   }
 
   const conflictStore = conflictStoreFromJobPath(jobPath);
+  // `<DATA_DIR>/merge-jobs/<projectKey>/<jobId>.json`
+  const dataDir = path.resolve(path.dirname(jobPath), '..', '..');
   const onUpdate = async (next: WorktreeMergeJob): Promise<void> => {
     await writeJsonAtomic(jobPath, next);
     if (crashAt && !crashed && next.stage === crashAt) {
@@ -70,8 +72,8 @@ async function main(): Promise<void> {
   };
   const state =
     initial.mode === 'complete'
-      ? await executeConflictCompletion(initial, onUpdate, { log: true, conflictStore })
-      : await executeMergeJob(initial, onUpdate, { log: true, conflictStore });
+      ? await executeConflictCompletion(initial, onUpdate, { log: true, conflictStore, dataDir })
+      : await executeMergeJob(initial, onUpdate, { log: true, conflictStore, dataDir });
 
   if (isTerminalStage(state.stage)) {
     await releaseLock(state);

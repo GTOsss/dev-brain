@@ -547,7 +547,10 @@ export class WorktreesService {
       result: null,
       error: null,
     };
-    const state = await executeMergeJob(job, async () => undefined, { log: false });
+    const state = await executeMergeJob(job, async () => undefined, {
+      log: false,
+      dataDir: this.harnessPresets.getDataDir(),
+    });
     if (state.error) {
       throw new WorktreeMergeException(state.error);
     }

@@ -411,14 +411,20 @@
   через `ts-node/register/transpile-only`), `spawn(..., { detached: true, stdio: 'ignore' })`.
 - Файлы состояния — `<DATA_DIR>/merge-jobs/<projectKey>/<jobId>.json`
   (`projectKey` = первые 16 символов sha1 от `path.resolve(projectPath)`), `lock.json` —
-  mutex проекта. Запись журнала идёт через temp+rename (`writeJsonAtomic`), но на Windows
-  при ошибке `rename` целевой файл предварительно удаляется (`fs.rm`) и `rename`
-  повторяется — в этот момент читатель может увидеть отсутствие файла; `readJsonFile`
-  трактует любую ошибку чтения/парсинга как `null`. Если `DATA_DIR` находится внутри
-  вмерживаемого репозитория, файлы `merge-jobs`/`merge-batches`/`merge-conflicts` могут
-  попасть в `git stash push --include-untracked` legacy-пути (без `baseSnapshot`), если не
-  игнорируются git, — на время stash job-файл исчезает с диска (в этом репозитории
-  `data/merge-jobs/`, `data/merge-batches/`, `data/merge-conflicts/` добавлены в
+  mutex проекта. Запись журнала идёт через temp+rename (`writeJsonAtomic`): сначала
+  `rename` повторяется без удаления целевого файла (паузы 10/25/50/100/200 мс при
+  `EPERM`/`EACCES`/`EBUSY`/`EEXIST`/`ENOTEMPTY`), и только если все попытки не удались,
+  целевой файл удаляется (`fs.rm`) и `rename` выполняется ещё раз — окно отсутствия файла
+  сведено к минимуму; `readJsonFile` трактует любую ошибку чтения/парсинга как `null`.
+  Если `DATA_DIR` находится внутри вмерживаемого репозитория, перед проверкой рабочей
+  копии/`stash` legacy-пути (без `baseSnapshot`), разрешением конфликта, снимковым путём и
+  восстановлением движок добавляет в `.git/info/exclude` относительные к корню репозитория
+  паттерны `<DATA_DIR>/merge-jobs/`, `<DATA_DIR>/merge-batches/`,
+  `<DATA_DIR>/merge-conflicts/` (`mergeDataExcludeEntries`/`ensureMergeDataExcluded`;
+  worker получает `DATA_DIR` из пути job-файла, сервисы передают его в опциях). Поэтому
+  собственные файлы приложения не попадают в `git status` и
+  `git stash push --include-untracked` даже без записи в `.gitignore` (в этом репозитории
+  `data/merge-jobs/`, `data/merge-batches/`, `data/merge-conflicts/` также добавлены в
   `.gitignore`). Worker пишет стадию до/после
   необратимого шага (write-ahead). Поля job'а:
   `jobId`, `sessionId`, `projectPath`, `branch`, `baseBranch`, `commitMessage`,
@@ -451,9 +457,14 @@
   применяется: `mergedAt` в БД и best-effort cleanup.
 - Лог каждой попытки/восстановления — `.dev-brain/logs/worktree-merge.log` (JSON Lines):
   `{ time, jobId, sessionId, branch, baseBranch, stage, steps, durationMs, stderr, result,
-  error }`. `.dev-brain/` исключается из `git status`/stash (добавляется в
-  `.git/info/exclude`, если ещё не ignored), чтобы служебные файлы не становились
-  правками пользователя.
+  error }`. `.dev-brain/` и merge-каталоги `DATA_DIR` (если `DATA_DIR` внутри
+  репозитория) исключаются из `git status`/stash (добавляются в `.git/info/exclude`,
+  если ещё не ignored), чтобы служебные файлы не становились правками пользователя.
+  `waitForJob` не бросает `NOT_FOUND` на первом же `readJob === null`: пока пропажа
+  укладывается в grace-период (5 с от первого `null`), он повторяет чтение, если lock
+  указывает на этот `jobId` с живым владельцем (или lock создан недавно) либо job был
+  создан/прочитан в пределах grace-периода; реально отсутствующий job (нет файла, lock и
+  привязки к свежему job'у) по-прежнему даёт `NOT_FOUND`.
 - Атомарный git: `git merge-tree --write-tree --name-only -z <expectedHead> <branch>`
   (конфликт → `CONFLICT`, рабочая копия не тронута), `git commit-tree <tree> -p
   <expectedHead> -m <commitMessage>`, `git update-ref refs/heads/<baseBranch> <newCommit>
@@ -1296,14 +1307,16 @@ worktree без задачи: `type: chore`, `scope` = slug имени прое�
   `.dev-brain/logs/worktree-merge.log` копят файлы/строки по всем попыткам (очистка
   старых записей не автоматизирована). Если API упал, а worker ещё жив, на
   `GET /sessions`/повторном запросе сервер ждёт его завершения; `worktree/merge-status`,
-  наоборот, не блокируется на живом worker'е. `waitForJob` трактует первый же
-  `readJob === null` как `NOT_FOUND` для активного job'а (`readJsonFile` возвращает `null`
-  на любую ошибку чтения/парсинга), поэтому ложный `NOT_FOUND` возможен при временном
-  исчезновении job-файла: окно `fs.rm`+`rename` в `writeJsonAtomic` на Windows или удаление
-  `data/merge-jobs/**` через `git stash push --include-untracked` legacy-пути, когда
-  `DATA_DIR` лежит внутри вмерживаемого репозитория без игнора (инцидент
-  `job-1798685292494-717c6afc`). Устойчивость `waitForJob` и защита `DATA_DIR` от stash —
-  задача `t-20261231-024927`.
+  наоборот, не блокируется на живом worker'е. Кратковременная пропажа job-файла
+  (окно `rename` или `git stash`) переживается `waitForJob`: при `readJob === null` он
+  ждёт в пределах grace-периода 5 с, пока lock связан с этим job'ом и его PID жив (или
+  lock/job созданы недавно); если файла нет дольше grace-периода, PID мёртв, а lock и
+  привязка к свежему job'у отсутствуют — возвращается `NOT_FOUND`. Защита от stash —
+  запись `<DATA_DIR>/merge-jobs/`, `merge-batches/`, `merge-conflicts/` в
+  `.git/info/exclude` при `DATA_DIR` внутри репозитория (остальные каталоги `DATA_DIR` не
+  исключаются; если merge-файлы уже отслеживаются git, `info/exclude` их не спасает —
+  нужен `.gitignore`/ручной разбор). Инцидент `job-1798685292494-717c6afc` закрыт
+  задачей `t-20261231-024927`.
 - Сверка с git на `GET /sessions` ленивая (при чтении списка), фонового watcher нет.
   Если ветку удалили вручную уже после того, как её коммиты были вмержены, отличить это
   от потери ветки нельзя: запись получает `missingAt` («ветка потеряна»), а не `mergedAt`.

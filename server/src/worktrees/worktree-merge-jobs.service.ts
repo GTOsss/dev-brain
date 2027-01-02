@@ -35,6 +35,7 @@ export interface StartMergeJobInput {
 
 const LOCK_TTL_MS = 15 * 60 * 1000;
 const POLL_INTERVAL_MS = 100;
+const MISSING_JOB_GRACE_MS = 5000;
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -382,17 +383,58 @@ export class WorktreeMergeJobsService {
     return job;
   }
 
+  /**
+   * Активен ли ещё job, файл которого временно пропал: есть lock на этот jobId
+   * с живым владельцем (или lock создан только что), либо job был создан/прочитан
+   * в пределах grace-периода. Такой пропажой может быть короткое окно `rename`
+   * или `git stash` (job-файл исчезает и возвращается).
+   */
+  private async missingJobIsTransient(
+    projectPath: string,
+    jobId: string,
+    now: number,
+    missingSince: number,
+    lastSeenAt: number | null,
+  ): Promise<boolean> {
+    if (now - missingSince >= MISSING_JOB_GRACE_MS) return false;
+    const lock = await this.readLock(projectPath);
+    if (lock?.jobId === jobId) {
+      const pid = lock.pid || 0;
+      const alive = pid > 0 && isPidAlive(pid);
+      const lockAge = now - (Date.parse(lock.updatedAt || lock.createdAt) || 0);
+      if (alive && lockAge <= LOCK_TTL_MS) return true;
+      if (lockAge <= MISSING_JOB_GRACE_MS) return true;
+    }
+    const createdMatch = /^job-(\d+)-/.exec(jobId);
+    const createdAt = createdMatch ? Number(createdMatch[1]) : NaN;
+    if (Number.isFinite(createdAt) && now - createdAt <= MISSING_JOB_GRACE_MS) return true;
+    if (lastSeenAt !== null && now - lastSeenAt <= MISSING_JOB_GRACE_MS) return true;
+    return false;
+  }
+
   async waitForJob(projectPath: string, jobId: string): Promise<WorktreeMergeJob> {
     const resolved = path.resolve(projectPath);
+    let missingSince: number | null = null;
+    let lastSeenAt: number | null = null;
     for (;;) {
       const job = await this.readJob(resolved, jobId);
       if (!job) {
+        const now = Date.now();
+        if (missingSince === null) missingSince = now;
+        if (
+          await this.missingJobIsTransient(resolved, jobId, now, missingSince, lastSeenAt)
+        ) {
+          await sleep(POLL_INTERVAL_MS);
+          continue;
+        }
         throw new MergeJobError('NOT_FOUND', `merge-job не найден: ${jobId}`, {
           stage: 'prepared',
           recoverable: false,
           jobId,
         });
       }
+      missingSince = null;
+      lastSeenAt = Date.now();
       if (isTerminalStage(job.stage)) {
         // Даём worker'у короткий шанс выйти после записи финальной стадии
         // (особенно на Windows, где живой cwd мешает удалить каталог).
@@ -424,7 +466,7 @@ export class WorktreeMergeJobsService {
       const recovered = await recoverInterruptedJob(
         job,
         async (state) => this.writeJob(resolved, state),
-        { log: true },
+        { log: true, dataDir: this.harnessPresets.getDataDir() },
       );
       if (isTerminalStage(recovered.stage)) {
         await this.releaseLock(resolved, jobId);
@@ -477,7 +519,7 @@ export class WorktreeMergeJobsService {
           const final = await recoverInterruptedJob(
             fresh,
             async (state) => this.writeJob(resolved, state),
-            { log: true },
+            { log: true, dataDir: this.harnessPresets.getDataDir() },
           );
           if (isTerminalStage(final.stage)) {
             await this.releaseLock(resolved, job.jobId);
@@ -489,7 +531,7 @@ export class WorktreeMergeJobsService {
       const final = await recoverInterruptedJob(
         job,
         async (state) => this.writeJob(resolved, state),
-        { log: true },
+        { log: true, dataDir: this.harnessPresets.getDataDir() },
       );
       if (isTerminalStage(final.stage)) {
         await this.releaseLock(resolved, job.jobId);
