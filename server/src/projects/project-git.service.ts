@@ -28,6 +28,7 @@ export type GitFileStatus =
 
 export interface ProjectGitStatusEntry {
   path: string;
+  oldPath?: string;
   status: GitFileStatus;
 }
 
@@ -303,7 +304,9 @@ function parsePorcelainZ(output: string, projectPrefix: string): ProjectGitStatu
     const filePath = token.slice(3);
 
     // В -z формате для переименований/копий после нового пути идёт старый путь.
+    let oldRepoPath: string | undefined;
     if (code.includes('R') || code.includes('C')) {
+      oldRepoPath = tokens[index];
       index += 1;
     }
 
@@ -313,7 +316,14 @@ function parsePorcelainZ(output: string, projectPrefix: string): ProjectGitStatu
 
     const status = classifyStatus(code);
     if (!status) continue;
-    entries.push({ path: projectRelativePath, status });
+    const oldPath = oldRepoPath
+      ? stripProjectPrefix(oldRepoPath, projectPrefix) ?? undefined
+      : undefined;
+    entries.push({
+      path: projectRelativePath,
+      ...(oldPath ? { oldPath } : {}),
+      status,
+    });
   }
 
   return entries;

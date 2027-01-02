@@ -184,6 +184,7 @@ export type GitFileStatus =
 
 export interface ProjectGitStatusEntry {
   path: string;
+  oldPath?: string;
   status: GitFileStatus;
 }
 

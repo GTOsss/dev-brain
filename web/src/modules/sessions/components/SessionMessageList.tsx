@@ -568,7 +568,7 @@ export function SessionMessageList({
       setSelectedStep(nextKey ? { sessionId: sessionIdRef.current, key: nextKey } : null);
       // Шаг внутри свёрнутого аккордеона деталей harness должен стать видимым:
       // раскрываем аккордеон (сам шаг остаётся в прежнем состоянии раскрытия).
-      const accordion = nextStep.closest<HTMLElement>('[data-harness-accordion="true"]');
+      const accordion = nextStep.closest<HTMLDetailsElement>('[data-harness-accordion="true"]');
       if (accordion) {
         const accordionKey = accordion.dataset.harnessAccordionKey;
         if (accordionKey) {
