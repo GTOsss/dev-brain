@@ -1,0 +1,48 @@
+{
+  "version": "0.8.1",
+  "date": "2027-01-02",
+  "tag": "v0.8.1",
+  "repositoryUrl": "https://github.com/GTOsss/dev-brain",
+  "previousVersion": "0.8.0",
+  "range": {
+    "from": "f09f77d48504b071c18f1bd617b923b007509d0e",
+    "to": "12344c8e998c7ace8854de35818670bd66700ff1"
+  },
+  "commits": [
+    {
+      "hash": "47e72c95078ab925a9056fc814ce12f7afd14321",
+      "shortHash": "47e72c9",
+      "subject": "chore(release): подготовить релиз 0.8.0",
+      "body": "",
+      "author": "Timofey Goncharov",
+      "date": "2027-01-02T03:48:08+03:00",
+      "paths": [
+        "CHANGELOG.md",
+        "package.json",
+        "release-notes/0.8.0.json",
+        "release-notes/0.8.0.md"
+      ],
+      "type": "chore",
+      "scope": "release",
+      "breaking": false,
+      "technical": true
+    },
+    {
+      "hash": "12344c8e998c7ace8854de35818670bd66700ff1",
+      "shortHash": "12344c8",
+      "subject": "fix(db): добавить миграцию колонок sent_at и started_at session_runs",
+      "body": "",
+      "author": "Timofey Goncharov",
+      "date": "2027-01-02T13:10:25+03:00",
+      "paths": [
+        "\".spec/2-\\320\\260\\321\\200\\321\\205\\320\\270\\321\\202\\320\\265\\320\\272\\321\\202\\321\\203\\321\\200\\320\\260-\\320\\270-\\320\\267\\320\\260\\320\\277\\321\\203\\321\\201\\320\\272/2-2-runtime-\\320\\270-\\320\\276\\320\\261\\320\\275\\320\\276\\320\\262\\320\\273\\320\\265\\320\\275\\320\\270\\320\\265-\\320\\262\\320\\265\\321\\200\\321\\201\\320\\270\\320\\270.md\"",
+        "server/src/database/migrations.ts",
+        "server/src/database/schema-version.json"
+      ],
+      "type": "fix",
+      "scope": "db",
+      "breaking": false,
+      "technical": false
+    }
+  ]
+}

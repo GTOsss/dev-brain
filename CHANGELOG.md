@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.8.1] - 2027-01-02
+
+- [`47e72c9`](https://github.com/GTOsss/dev-brain/commit/47e72c95078ab925a9056fc814ce12f7afd14321) — chore(release): подготовить релиз 0.8.0
+- [`12344c8`](https://github.com/GTOsss/dev-brain/commit/12344c8e998c7ace8854de35818670bd66700ff1) — fix(db): добавить миграцию колонок sent_at и started_at session_runs
+
 ## [0.8.0] - 2027-01-02
 
 - [`a261162`](https://github.com/GTOsss/dev-brain/commit/a261162a09c55eaa35ea4f072afecad66fa685a9) — chore(release): подготовить релиз 0.7.0
