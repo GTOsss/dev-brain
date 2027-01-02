@@ -49,6 +49,7 @@ const DEFAULT_SETTINGS: ProjectSettings = {
     fullWidth: false,
     blockHeightUnlimited: false,
     alwaysOpenActions: false,
+    focusZoneHighlight: true,
     sidebarWidths: { explorer: 288, ai: 288, commit: 288, tasks: 288, history: 288 },
     specPickerWidth: 288,
     tasksSidebarView: 'all',

@@ -277,6 +277,7 @@ const workspaceSettingsSchema = z
     fullWidth: z.boolean().optional(),
     blockHeightUnlimited: z.boolean().optional(),
     alwaysOpenActions: z.boolean().optional(),
+    focusZoneHighlight: z.boolean().optional(),
     sidebarWidths: z
       .object({
         explorer: z.number().optional(),

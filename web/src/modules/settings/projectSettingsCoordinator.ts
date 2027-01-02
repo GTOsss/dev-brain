@@ -64,6 +64,7 @@ function localWorkspaceSection(): WorkspaceProjectSettings {
     fullWidth: state.fullWidth,
     blockHeightUnlimited: state.blockHeightUnlimited,
     alwaysOpenActions: state.alwaysOpenActions,
+    focusZoneHighlight: state.focusZoneHighlight,
     sidebarWidths: { ...state.sidebarWidths },
     specPickerWidth: state.specPickerWidth,
     tasksSidebarView: state.tasksSidebarView,

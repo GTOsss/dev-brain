@@ -40,6 +40,7 @@ const RAW_TOOLS_KEY = 'dev-brain:raw-tools';
 const FULL_WIDTH_KEY = 'dev-brain:chat-full-width';
 const BLOCK_HEIGHT_UNLIMITED_KEY = 'dev-brain:block-height-unlimited';
 const ALWAYS_OPEN_ACTIONS_KEY = 'dev-brain:always-open-actions';
+const FOCUS_ZONE_HIGHLIGHT_KEY = 'dev-brain:focus-zone-highlight';
 const SIDEBAR_WIDTHS_KEY = 'dev-brain:sidebar-widths';
 const SPEC_PICKER_WIDTH_KEY = 'dev-brain:spec-picker-width';
 
@@ -170,6 +171,10 @@ function readAlwaysOpenActions(): boolean {
   return readBoolean(ALWAYS_OPEN_ACTIONS_KEY, false);
 }
 
+function readFocusZoneHighlight(): boolean {
+  return readBoolean(FOCUS_ZONE_HIGHLIGHT_KEY, true);
+}
+
 function readSpecViewMode(key: string): SpecViewMode {
   try {
     const raw = localStorage.getItem(key);
@@ -249,6 +254,7 @@ interface WorkspaceState {
   fullWidth: boolean;
   blockHeightUnlimited: boolean;
   alwaysOpenActions: boolean;
+  focusZoneHighlight: boolean;
   sidebarWidths: Record<WorkspacePanel, number>;
   specPickerWidth: number;
   applyProjectSettings: (settings: WorkspaceProjectSettings) => void;
@@ -273,6 +279,8 @@ interface WorkspaceState {
   toggleBlockHeightUnlimited: () => void;
   setAlwaysOpenActions: (value: boolean) => void;
   toggleAlwaysOpenActions: () => void;
+  setFocusZoneHighlight: (value: boolean) => void;
+  toggleFocusZoneHighlight: () => void;
   adjustSidebarWidth: (panel: WorkspacePanel, delta: number) => void;
   adjustSpecPickerWidth: (delta: number) => void;
 }
@@ -300,6 +308,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
   fullWidth: readFullWidth(),
   blockHeightUnlimited: readBlockHeightUnlimited(),
   alwaysOpenActions: readAlwaysOpenActions(),
+  focusZoneHighlight: readFocusZoneHighlight(),
   sidebarWidths: readSidebarWidths(),
   specPickerWidth: readNumber(
     SPEC_PICKER_WIDTH_KEY,
@@ -331,6 +340,10 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     if (typeof settings.alwaysOpenActions === 'boolean') {
       writeBoolean(ALWAYS_OPEN_ACTIONS_KEY, settings.alwaysOpenActions);
       next.alwaysOpenActions = settings.alwaysOpenActions;
+    }
+    if (typeof settings.focusZoneHighlight === 'boolean') {
+      writeBoolean(FOCUS_ZONE_HIGHLIGHT_KEY, settings.focusZoneHighlight);
+      next.focusZoneHighlight = settings.focusZoneHighlight;
     }
     if (settings.sidebarWidths) {
       const widths = { ...current.sidebarWidths };
@@ -414,6 +427,15 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
 
   toggleAlwaysOpenActions: () => {
     get().setAlwaysOpenActions(!get().alwaysOpenActions);
+  },
+
+  setFocusZoneHighlight: (value) => {
+    writeBoolean(FOCUS_ZONE_HIGHLIGHT_KEY, value);
+    set({ focusZoneHighlight: value });
+  },
+
+  toggleFocusZoneHighlight: () => {
+    get().setFocusZoneHighlight(!get().focusZoneHighlight);
   },
 
   adjustSidebarWidth: (panel, delta) => {

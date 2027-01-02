@@ -260,6 +260,7 @@ export interface WorkspaceProjectSettings {
   fullWidth?: boolean;
   blockHeightUnlimited?: boolean;
   alwaysOpenActions?: boolean;
+  focusZoneHighlight?: boolean;
   sidebarWidths?: {
     explorer?: number;
     ai?: number;

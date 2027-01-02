@@ -349,15 +349,31 @@
   border-radius: 0.5rem;
 }
 
-/* Визуальное приглушение неактивной области рабочей области по фокусу.
-   Только opacity с коротким переходом: не влияет на раскладку и интерактивность. */
+/* Подсветка активной области рабочей области по фокусу (сайдбар или основная область).
+   Полупрозрачный акцентный слой с внутренней рамкой поверх активной зоны: не влияет
+   на раскладку, клики, клавиатуру и скролл, не перекрывает позиционированные меню и
+   диалоги, плавно появляется/исчезает по opacity. */
 
 [data-workspace-sidebar="true"],
 [data-workspace-main="true"] {
+  position: relative;
+}
+
+[data-workspace-sidebar="true"]::after,
+[data-workspace-main="true"]::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0;
+  background-color: rgba(56, 189, 248, 0.055);
+  box-shadow:
+    inset 0 0 0 1px rgba(56, 189, 248, 0.45),
+    inset 0 0 32px rgba(56, 189, 248, 0.08);
   transition: opacity 140ms ease;
 }
 
-[data-focus-zone="sidebar"] [data-workspace-main="true"],
-[data-focus-zone="main"] [data-workspace-sidebar="true"] {
-  opacity: 0.55;
+[data-focus-zone="sidebar"] [data-workspace-sidebar="true"]::after,
+[data-focus-zone="main"] [data-workspace-main="true"]::after {
+  opacity: 1;
 }

@@ -70,12 +70,14 @@ import {
 } from '@/shared/ui/shortcuts';
 
 /**
- * Визуальное приглушение неактивной области рабочей области по фокусу.
+ * Подсветка активной области рабочей области по фокусу (сайдбар или основная
+ * область, настройка `workspace.focusZoneHighlight`).
  * Слушает focusin/focusout/blur на уровне документа и выставляет на корневом
  * контейнере `data-focus-zone="sidebar" | "main"` (атрибут меняется напрямую
  * в DOM, без ререндеров React-дерева). Фокус вне пары «сайдбар ↔ основная
  * область» (activity bar, меню, диалоги, потеря фокуса окном) даёт
- * нейтральное состояние без приглушения.
+ * нейтральное состояние без подсветки. При выключенной настройке атрибут
+ * снимается и слушатели не монтируются.
  */
 const FOCUS_OVERLAY_SELECTOR = [
   '[aria-modal="true"]',
@@ -89,7 +91,10 @@ const FOCUS_OVERLAY_SELECTOR = [
   '[data-tasks-create-menu="true"]',
 ].join(', ');
 
-function useFocusZoneDimming(rootRef: RefObject<HTMLDivElement | null>) {
+function useFocusZoneHighlight(
+  rootRef: RefObject<HTMLDivElement | null>,
+  enabled: boolean,
+) {
   useEffect(() => {
     const root = rootRef.current;
     if (!root) return;
@@ -103,6 +108,12 @@ function useFocusZoneDimming(rootRef: RefObject<HTMLDivElement | null>) {
         root.removeAttribute('data-focus-zone');
       }
     };
+
+    // Подсветка выключена настройкой — снимаем атрибут и не подписываемся на события.
+    if (!enabled) {
+      setZone(null);
+      return;
+    }
 
     const resolveZone = (target: Element | null): 'sidebar' | 'main' | null => {
       if (!target || !root.contains(target)) return null;
@@ -178,7 +189,7 @@ function useFocusZoneDimming(rootRef: RefObject<HTMLDivElement | null>) {
       window.removeEventListener('focus', handleWindowFocus);
       setZone(null);
     };
-  }, [rootRef]);
+  }, [rootRef, enabled]);
 }
 
 export function AppLayout() {
@@ -200,6 +211,7 @@ export function AppLayout() {
     );
   });
   const { activePanel, sidebarVisible, togglePanel, sidebarWidths } = useWorkspaceStore();
+  const focusZoneHighlight = useWorkspaceStore((s) => s.focusZoneHighlight);
   const tasksSidebarView = useWorkspaceStore((s) => s.tasksSidebarView);
   const setTasksSidebarView = useWorkspaceStore((s) => s.setTasksSidebarView);
   const toggleLanguageSettings = useLanguageSettingsDialogStore((s) => s.toggle);
@@ -224,7 +236,7 @@ export function AppLayout() {
   const f1TimerRef = useRef<number | null>(null);
   const noticeTimerRef = useRef<number | null>(null);
   const workspaceRootRef = useRef<HTMLDivElement | null>(null);
-  useFocusZoneDimming(workspaceRootRef);
+  useFocusZoneHighlight(workspaceRootRef, focusZoneHighlight);
 
   const showNotice = useCallback((text: string) => {
     setF1Notice(text);
