@@ -15,3 +15,5 @@ data/merge-jobs/
 data/merge-batches/
 data/merge-conflicts/
 /temp
+web/src-tauri/resources/
+web/src-tauri/tauri.package.conf.json

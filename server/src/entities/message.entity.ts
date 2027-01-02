@@ -2,6 +2,7 @@ import {
   Column,
   CreateDateColumn,
   Entity,
+  JoinColumn,
   ManyToOne,
   PrimaryGeneratedColumn,
 } from 'typeorm';
@@ -21,21 +22,22 @@ export class Message {
   id: string;
 
   @ManyToOne(() => Session, (session) => session.messages, { onDelete: 'CASCADE' })
+  @JoinColumn({ name: 'session_id' })
   session: Session;
 
   @Column({ name: 'session_id' })
   sessionId: string;
 
-  @Column({ type: 'enum', enum: MessageRole, default: MessageRole.USER })
+  @Column({ type: 'varchar', length: 32, default: MessageRole.USER })
   role: MessageRole;
 
   @Column({ type: 'text' })
   content: string;
 
-  @Column({ type: 'jsonb', nullable: true })
+  @Column({ type: 'json', nullable: true })
   actions: OpencodeAction[] | null;
 
-  @Column({ type: 'jsonb', nullable: true })
+  @Column({ type: 'json', nullable: true })
   meta: MessageMeta | null;
 
   @CreateDateColumn({ name: 'created_at' })

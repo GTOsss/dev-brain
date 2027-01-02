@@ -4,24 +4,27 @@
 
 ## Стек
 
-- **server** — NestJS, TypeScript, TypeORM, PostgreSQL, Socket.IO
+- **server** — NestJS, TypeScript, TypeORM, встроенная SQLite (`better-sqlite3`, диалект по умолчанию), опционально PostgreSQL (`DB_DRIVER=postgres`), Socket.IO
 - **web** — React, TypeScript, Vite, Zustand, Tailwind CSS, React Router
-- **web/src-tauri** — Tauri desktop-оболочка для UI (без переноса логики бэкенда)
-- **infra** — docker-compose.yml (PostgreSQL и Alpine-полигон `playground` для испытаний безопасного режима)
+- **web/src-tauri** — Tauri desktop-оболочка; в установленном приложении сама поднимает встроенный Node.js runtime/gateway/backend из ресурсов
+- **infra** — docker-compose.yml (опциональный PostgreSQL для dev и Alpine-полигон `playground` для испытаний безопасного режима; для обычной работы Docker не нужен)
 
 ## Быстрый старт
 
 ```bash
 npm install
 cp .env.example .env   # при необходимости отредактируйте
-npm run dev            # Postgres в Docker + NestJS :3001 + React WebUI :5173
+npm run dev            # SQLite по умолчанию (без Docker/PostgreSQL) + NestJS :3001 + React WebUI :5173
 ```
 
 В dev-режиме:
 
 - WebUI: http://localhost:5173 (Vite проксирует `/api` и `/socket.io` на :3001)
 - NestJS API: http://localhost:3001/api
-- Администратор по умолчанию: `admin` / `admin` (см. `ADMIN_USERNAME`, `ADMIN_PASSWORD`)
+- БД: SQLite-файл `data/dev-brain.sqlite` (переопределяется `DB_PATH`/`DATA_DIR`); PostgreSQL не требуется
+- Администратор по умолчанию (только dev-режим): `admin` / `admin` (см. `ADMIN_USERNAME`, `ADMIN_PASSWORD`)
+
+Для dev-режима на PostgreSQL в Docker: `npm run dev:postgres` (поднимает `docker compose` и выставляет `DB_DRIVER=postgres`). Полигон safe-режима по-прежнему доступен через `docker compose up -d playground`.
 
 ### Раздельный запуск фронтенда
 
@@ -32,9 +35,35 @@ npm run dev:front:desk   # Desktop-окно Tauri (Vite + Tauri dev)
 
 `dev:front:desk` требует установленный Rust-тулчейн и (на Windows) WebView2. Бэкенд запускается отдельно (`npm run dev:back` или `npm run dev`) и остаётся самостоятельным NestJS-сервером: desktop-приложение содержит только UI и общается с ним по HTTP/Socket.IO/WebSocket так же, как web-версия.
 
+## Windows-инсталлятор и GitHub Releases
+
+Готовый установщик собирается локально на машине разработчика (Windows + Rust/Tauri CLI + Node.js) и **не коммитится в git** — артефакты складываются в `.dev-brain/installer/<version>/` и публикуются в GitHub Releases по тегу `v<version>`.
+
+```bash
+npm run package:windows      # release -> сборка runtime-пакета -> tauri build (NSIS + MSI) -> SHA256SUMS.txt
+npm run publish:windows      # то же + публикация артефактов через GitHub CLI (gh auth login)
+```
+
+Что делает `npm run package:windows` (`scripts/package.mjs`):
+
+1. `scripts/release.mjs` собирает версионируемый релиз в `.dev-brain/releases/<id>/` (если не передан `--skip-release`);
+2. собирает `web/dist` и самодостаточный runtime в `.dev-brain/package/runtime/`: встроенный `node.exe`, production-зависимости сервера (`@nestjs/*`, `better-sqlite3`, `@vtsls/language-server`, `@vscode/tree-sitter-wasm`, `typescript`, ...), скрипты runtime/gateway, `release-notes/`, `language-packs/`, `data/harness-presets.json` и готовый релиз `releases/<id>/`;
+3. копирует runtime в ресурсы Tauri (`web/src-tauri/resources/runtime`, временно, в `.gitignore`) и запускает `tauri build` с целями **NSIS** и **MSI**;
+4. кладёт установщики (`*-setup.exe`, `*.msi`), runtime-архив `dev-brain-<version>-runtime.tar.gz` (для внешнего updater), `SHA256SUMS.txt` и `release-info.json` в `.dev-brain/installer/<version>/`.
+
+Публикация (`--publish` / `npm run publish:windows`) использует `gh release create v<version>` или `gh release upload ... --clobber`, прикладывает установщики, архив, контрольные суммы и заметки из `release-notes/<version>.md`. Автоматизация по тегу — в `.github/workflows/windows-release.yml` (workflow_dispatch / push тега `v*`). Подпись кода (SmartScreen) не обязательна для MVP: сертификат/подпись подключаются через стандартные средства Tauri (`bundle.windows.signCommand`/certificateThumbprint) без изменения логики сборки.
+
+Установленное приложение (Tauri-оболочка в `web/src-tauri/src/lib.rs`):
+
+- использует только ресурсы из своей папки установки (только чтение) и **пользовательский каталог состояния** `%LOCALAPPDATA%\Dev Brain` (переопределяется `DEV_BRAIN_HOME`): там лежат SQLite-БД `data/dev-brain.sqlite`, `data/` (`DATA_DIR`), `.dev-brain/` (релизы, runtime-состояние, логи) и `config.json` со сгенерированным `JWT_SECRET`;
+- сама запускает встроенный `node.exe scripts/desktop-entry.mjs`, который поднимает runtime-супервизор/gateway/backend на `127.0.0.1`, подбирает свободные порты, переиспользует уже запущенный экземпляр (single instance) и сообщает окну URL готовности; при закрытии окна дочернее дерево процессов завершается (`taskkill /T /F` на Windows);
+- при первом запуске не создаёт `admin/admin`: показывает онбординг создания администратора (`POST /api/setup/initialize`); там же и в уведомлении после входа выводится статус внешних зависимостей;
+- внешние зависимости: **Git** и **OpenCode CLI** (`OPENCODE_BIN`, по умолчанию `opencode` в PATH) не бандлятся — приложение проверяет их наличие и показывает понятные инструкции по установке (`GET /api/system/dependencies`); **WebView2** доставляется/проверяется NSIS-бандлером Tauri (`webviewInstallMode: downloadBootstrapper`); **Docker/PostgreSQL не требуются** (Docker нужен только для опционального полигона safe-режима);
+- обновление shell (Tauri-оболочки/Node-пакета) выполняется переустановкой нового инсталлятора; runtime-релизы внутри него обновляются штатным `/runtime/apply` и внешним updater.
+
 ## Desktop-режим (Tauri)
 
-Desktop-оболочка лежит в `web/src-tauri`, использует тот же React-код из `web/` и не содержит логики NestJS. В dev-режиме Tauri открывает Vite dev server, в production — собранный `web/dist`.
+Desktop-оболочка лежит в `web/src-tauri`, использует тот же React-код из `web/` и не содержит логики NestJS. В dev-режиме Tauri открывает Vite dev server, в production — собранный `web/dist`. В установленном из инсталлятора приложении оболочка дополнительно поднимает встроенный runtime из ресурсов (см. раздел выше).
 
 - В web-режиме UI обращается к API относительными путями через прокси того же origin (Vite dev proxy или `static-web.ts` в production).
 - В desktop-режиме UI обращается к API напрямую — по умолчанию `http://127.0.0.1:3001`; адрес можно переопределить через `VITE_API_URL` (origin API) при сборке/запуске.
@@ -46,11 +75,12 @@ Desktop-оболочка лежит в `web/src-tauri`, использует т�
 npm run build:desk       # сборка web + Tauri bundle (требует Rust)
 ```
 
-Порты и имя БД отличаются от `corp-brain`, чтобы оба проекта могли работать одновременно.
+Порты и файл БД отличаются от `corp-brain`, чтобы оба проекта могли работать одновременно.
 
-PostgreSQL доступен с хоста на порту `5433` (внутри Docker-контейнера он слушает `5432`), бэкенд подключается к `localhost:5433`:
+По умолчанию используется встроенная SQLite (`data/dev-brain.sqlite`). Опциональный PostgreSQL из `docker-compose.yml` доступен с хоста на порту `5433` (внутри контейнера — `5432`); включить его в бэкенде можно через `DB_DRIVER=postgres` в `.env`:
 
 ```bash
+npm run db:up
 psql -h localhost -p 5433 -U dev_brain -d dev_brain
 ```
 
@@ -58,7 +88,7 @@ psql -h localhost -p 5433 -U dev_brain -d dev_brain
 
 ```bash
 npm run build          # language-core + сервер + WebUI + Tauri-приложение (target/release)
-npm run start          # Postgres в Docker + NestJS API :3001 + окно Tauri (собранный exe)
+npm run start          # SQLite по умолчанию + NestJS API :3001 + окно Tauri (собранный exe)
 npm run prod           # всё вместе: build, затем start
 ```
 
@@ -71,8 +101,8 @@ npm run prod           # всё вместе: build, затем start
 - `npm run build` — `language-core`, бэкенд, WebUI и Tauri-бинарник (фронтенд собирается один раз);
 - `npm run build:desk` — полная desktop-сборка с бандлами/инсталляторами Tauri.
 
-`npm run start` не пересобирает проект: он поднимает PostgreSQL, запускает собранный
-NestJS API на `API_PORT` (3001) без браузерной раздачи WebUI (`DEV_BRAIN_STATIC_WEB=0`) и
+`npm run start` не пересобирает проект: он использует SQLite по умолчанию (PostgreSQL не
+требуется), запускает собранный NestJS API на `API_PORT` (3001) без браузерной раздачи WebUI (`DEV_BRAIN_STATIC_WEB=0`) и
 открывает собранное Tauri-приложение (`web/src-tauri/target/release/dev-brain-desktop.exe`).
 Tauri-окно использует встроенный `web/dist` и ходит напрямую в API на `127.0.0.1:3001`.
 При закрытии окна бэкенд останавливается. Перед первым запуском (или после изменений кода)
@@ -91,8 +121,7 @@ backend (`API_PORT`, 3001) и обслуживает control API `/runtime/*`. �
 перезапускают backend и не перезагружают UI — версия меняется только по явному apply.
 
 ```bash
-npm run db:up          # PostgreSQL в Docker (один раз / при необходимости)
-npm run runtime        # супервизор + gateway :5173 + API :3001 из активного релиза
+npm run runtime        # супервизор + gateway 127.0.0.1:5173 + API :3001 из активного релиза
 # алиас: npm run dev:self
 ```
 
@@ -176,20 +205,25 @@ npm run update:check
 
 | Переменная | По умолчанию | Описание |
 | --- | --- | --- |
-| `DB_HOST` / `DB_PORT` | `localhost` / `5433` | Подключение к PostgreSQL |
-| `DB_USER` / `DB_PASSWORD` / `DB_NAME` | `dev_brain` | Учётные данные БД |
+| `DB_DRIVER` | `sqlite` | Диалект БД: `sqlite` (встроенная, по умолчанию) или `postgres` |
+| `DB_PATH` | `<DATA_DIR>/dev-brain.sqlite` | Путь к файлу SQLite |
+| `DATA_DIR` | `../data` (от server) / `<DEV_BRAIN_HOME>/data` | Каталог данных (пресеты, паки, OpenCode, вложения) |
+| `DEV_BRAIN_HOME` | — (в репо — корень) | Пользовательский каталог состояния установленного приложения (`%LOCALAPPDATA%\Dev Brain`); в нём `.dev-brain/`, `data/`, `config.json` |
+| `DEV_BRAIN_DESKTOP` | — | `1` включает desktop-режим: БД SQLite, API/gateway на `127.0.0.1`, онбординг вместо `admin/admin`, JWT-секрет из `config.json` |
+| `DB_HOST` / `DB_PORT` | `localhost` / `5433` | Подключение к PostgreSQL (только при `DB_DRIVER=postgres`) |
+| `DB_USER` / `DB_PASSWORD` / `DB_NAME` | `dev_brain` | Учётные данные PostgreSQL |
 | `API_PORT` | `3001` | Порт NestJS |
-| `WEB_PORT` | `5173` | Порт WebUI |
+| `WEB_PORT` | `5173` | Порт WebUI / gateway |
+| `API_HOST` / `WEB_HOST` | `127.0.0.1` для gateway и desktop API | Интерфейс привязки (в desktop-режиме принудительно loopback) |
 | `RUNTIME_HEALTH_TIMEOUT_MS` | `45000` | Таймаут health-check `/api/health` при старте/apply runtime |
 | `DEV_BRAIN_UPDATER_URL` / `DEV_BRAIN_UPDATER_CHANNEL` | — / `stable` | URL метаданных и канал внешнего updater (`stable`/`beta`); без URL проверка отключена |
 | `DEV_BRAIN_UPDATER_INTERVAL_MS` / `DEV_BRAIN_UPDATER_TIMEOUT_MS` | `21600000` / `15000` | Интервал периодической проверки и таймаут HTTP updater |
 | `DEV_BRAIN_UPDATER_PUBLIC_KEY` | — | Ed25519-ключ проверки подписи архива (PEM или путь к файлу) |
 | `VITE_API_URL` | `http://127.0.0.1:3001` | Origin API для desktop UI (в web задаёт цель Vite-прокси) |
 | `VITE_SOCKET_URL` | — | Явный origin Socket.IO (переопределяет автоопределение) |
-| `JWT_SECRET` | `change-me-in-production` | Секрет JWT |
-| `ADMIN_USERNAME` / `ADMIN_PASSWORD` | `admin` / `admin` | Администратор при первом запуске |
-| `DATA_DIR` | `../data` | Директория данных (пресеты harness) |
-| `OPENCODE_BIN` | `opencode` | Исполняемый файл OpenCode CLI |
+| `JWT_SECRET` | `change-me-in-production` (desktop — генерируется) | Секрет JWT |
+| `ADMIN_USERNAME` / `ADMIN_PASSWORD` | `admin` / `admin` | Администратор при первом запуске в dev-режиме (в desktop — онбординг) |
+| `OPENCODE_BIN` | `opencode` | Исполняемый файл OpenCode CLI (не бандлится, проверяется в UI) |
 | `OPENCODE_MODEL` | — | Модель OpenCode по умолчанию (`provider/model`) |
 | `OPENCODE_AGENT` | — | Агент OpenCode |
 
@@ -197,10 +231,12 @@ npm run update:check
 
 ```
 dev-brain/
-├── docker-compose.yml        # PostgreSQL и Alpine-полигон для разработки
+├── docker-compose.yml        # Опциональный PostgreSQL и Alpine-полигон для разработки
 ├── data/harness-presets.json # Пресеты моделей harness
 ├── scripts/wait-for-api.mjs  # Ожидание готовности API перед стартом WebUI
 ├── scripts/runtime.mjs       # Runtime-супервизор: gateway :5173 + backend из релиза + apply/rollback
+├── scripts/desktop-entry.mjs # Запуск установленного desktop-приложения (порты, состояние, single instance)
+├── scripts/package.mjs       # Сборка Windows-инсталлятора (NSIS/MSI), sha256 и публикация в GitHub Releases
 ├── scripts/updater.mjs       # Внешний updater: скачивание/проверка/публикация удалённого релиза
 ├── scripts/release-manifest.mjs # Формат манифеста и совместимость схемы БД
 ├── scripts/runtime-apply.mjs # Оркестрация apply/rollback с миграциями схемы
@@ -212,7 +248,9 @@ dev-brain/
 │       ├── sessions/         # AI-сессии проекта и их сообщения
 │       ├── opencode/         # Контракт и запуск OpenCode harness в корне проекта
 │       ├── harness/          # Пресеты harness
-│       ├── entities/         # TypeORM-сущности (User, Project, Session, Message)
+│       ├── entities/         # TypeORM-сущности (User, Project, Session, Message, SessionRun)
+│       ├── database/         # Диалект-независимые миграции (SQLite/PostgreSQL) и schema_meta
+│       ├── setup/            # Онбординг первого запуска и проверка внешних зависимостей
 │       └── static-web.ts     # Раздача WebUI в production
 └── web/                      # React WebUI (фичевые модули + React Router)
     ├── src-tauri/            # Tauri desktop-оболочка (только UI, без бэкенда)

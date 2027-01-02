@@ -21,9 +21,15 @@ async function bootstrap() {
 
   const apiPort = Number(config.get<string>('API_PORT', '3001'));
   const webPort = Number(config.get<string>('WEB_PORT', '5173'));
+  const desktopMode =
+    String(config.get<string>('DEV_BRAIN_DESKTOP') ?? process.env.DEV_BRAIN_DESKTOP ?? '').trim() === '1';
+  const rawHost = String(config.get<string>('API_HOST') ?? process.env.API_HOST ?? '').trim();
+  const apiHost = rawHost || (desktopMode ? '127.0.0.1' : '');
 
-  const server = (await app.listen(apiPort)) as unknown as Server;
-  console.log(`[api] NestJS сервер запущен: http://localhost:${apiPort}`);
+  const server = apiHost
+    ? ((await app.listen(apiPort, apiHost)) as unknown as Server)
+    : ((await app.listen(apiPort)) as unknown as Server);
+  console.log(`[api] NestJS сервер запущен: http://${apiHost || 'localhost'}:${apiPort}`);
 
   try {
     app.get(LanguagesGateway).attach(server);
@@ -35,7 +41,7 @@ async function bootstrap() {
     (config.get<string>('DEV_BRAIN_STATIC_WEB') ?? '1').trim().toLowerCase(),
   );
   if (config.get<string>('NODE_ENV') === 'production' && staticWebEnabled) {
-    await startWebServer(webPort, apiPort);
+    await startWebServer(webPort, apiPort, apiHost || undefined);
   }
 }
 

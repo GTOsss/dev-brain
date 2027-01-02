@@ -2,6 +2,7 @@ import {
   Column,
   CreateDateColumn,
   Entity,
+  JoinColumn,
   ManyToOne,
   OneToMany,
   PrimaryGeneratedColumn,
@@ -25,12 +26,14 @@ export class Session {
   title: string;
 
   @ManyToOne(() => Project, { onDelete: 'CASCADE' })
+  @JoinColumn({ name: 'project_id' })
   project: Project;
 
   @Column({ name: 'project_id' })
   projectId: string;
 
   @ManyToOne(() => User, { onDelete: 'CASCADE' })
+  @JoinColumn({ name: 'owner_id' })
   owner: User;
 
   @Column({ name: 'owner_id' })
@@ -60,14 +63,14 @@ export class Session {
    * Происхождение сессии (первое сообщение, ссылки на задачи/спеки) —
    * для классификации, точек в списке и preview-тултипа.
    */
-  @Column({ type: 'jsonb', nullable: true })
+  @Column({ type: 'json', nullable: true })
   origin: SessionOrigin | null;
 
   /**
    * Сессионный git-worktree (отдельная ветка): создаётся, если первое
    * сообщение ссылается на задачу с флагом `worktree: true`.
    */
-  @Column({ type: 'jsonb', nullable: true })
+  @Column({ type: 'json', nullable: true })
   worktree: SessionWorktree | null;
 
   /**

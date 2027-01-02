@@ -35,7 +35,13 @@
   проверяется совместимость `schemaVersion`/`minSchemaVersion`; несовместимый откат/даунгрейд
   запрещён, ошибка миграции не останавливает активный backend.
 - Вне runtime-режима элементы обновления отключены, запросы `/runtime/*` не отправляются.
-- Автосборки после merge и автообновления Tauri-бинарника/установщика нет (см. ограничения).
+- Установленное Windows-приложение самодостаточно: Tauri-оболочка запускает встроенный
+  Node.js/runtime из ресурсов, состояние живёт в `%LOCALAPPDATA%\Dev Brain` (`DEV_BRAIN_HOME`),
+  БД — встроенная SQLite, Gateway/API слушают только `127.0.0.1`. `scripts/package.mjs`
+  собирает локально NSIS+MSI-инсталлятор с встроенным runtime и публикует артефакты в
+  GitHub Releases (`gh`), не коммитя их в git.
+- Автосборки после merge и автообновления shell/установщика нет: shell обновляется
+  переустановкой нового инсталлятора, runtime-релизы — штатным `/runtime/apply`/updater (см. ограничения).
 
 ## Карта кода
 
@@ -46,14 +52,19 @@
 | `scripts/release-manifest.mjs` | Чистые правила формата манифеста (старые манифесты без новых полей валидны), каналов/версий, совместимости схемы БД, `evaluateApplySchema`/`evaluateRollbackSchema` |
 | `scripts/updater.mjs` | Внешний updater: конфиг источника/канала, получение метаданных, скачивание архива, проверка размера/`sha256`/Ed25519-подписи, безопасная распаковка `tar.gz`, атомарная публикация в `.dev-brain/releases/<id>/`, лог `.dev-brain/logs/updater.log`, CLI `check` |
 | `scripts/runtime-apply.mjs` | Оркестрация apply/rollback с миграциями схемы и проверкой совместимости (зависимости процесса инжектируются; покрывается unit-тестами) |
-| `scripts/runtime.mjs` | Супервизор: выбор активного релиза, скан/доступные обновления (с фильтром совместимости схемы), backend-ребёнок, health-check, crash-restart, gateway/прокси/статика, `/runtime/status`, `/runtime/releases`, `/runtime/apply`, `/runtime/updater/check`, apply/rollback с миграциями, периодический updater, состояние `.dev-brain/runtime/`, лог `.dev-brain/logs/runtime.log` |
+| `scripts/runtime.mjs` | Супервизор: выбор активного релиза, скан/доступные обновления (с фильтром совместимости схемы), backend-ребёнок, health-check, crash-restart, gateway/прокси/статика (bind `WEB_HOST`, по умолчанию `127.0.0.1`), `/runtime/status`, `/runtime/releases`, `/runtime/apply`, `/runtime/updater/check`, apply/rollback с миграциями, периодический updater, состояние `.dev-brain/runtime/` и `.dev-brain/logs/runtime.log` (под `DEV_BRAIN_HOME`), копирование встроенных релизов/данных и desktop-конфиг (`JWT_SECRET`) |
+| `scripts/desktop-entry.mjs` | Точка входа установленного desktop-приложения (запускается встроенным `node.exe`): пользовательский каталог состояния, переиспользование запущенного экземпляра по `enabled`/`/runtime/status`, подбор свободных портов, запуск `runtime.mjs` с `DEV_BRAIN_HOME`/`DEV_BRAIN_DESKTOP=1`/SQLite, вывод `DEV_BRAIN_READY <url>`, остановка дерева процессов |
+| `scripts/package.mjs` | Сборка Windows-инсталлятора: release → staging самодостаточного runtime (`node.exe`, production-зависимости сервера, скрипты/gateway, релиз, паки/пресеты) → `tauri build` NSIS+MSI → `.dev-brain/installer/<version>/` с `SHA256SUMS.txt`/`release-info.json`/runtime-архивом; `--publish` публикует в GitHub Releases `v<version>` через `gh` |
+| `server/src/database/db-config.ts` | Выбор диалекта БД (`DB_DRIVER`), пути SQLite (`DB_PATH`), каталога данных (`DATA_DIR`/`DEV_BRAIN_HOME`) и параметров PostgreSQL |
+| `server/src/database/migrations.ts` | Диалект-независимые миграции: PostgreSQL `upSql`/`downSql` + SQLite `sqliteUpSql`/`sqliteDownSql` (baseline v1, timing v2) |
+| `server/src/database/migrate.ts` | Единый раннер миграций для SQLite (`better-sqlite3`) и PostgreSQL (`pg`): `getSchemaVersion`, `runPendingMigrations`, `rollbackMigrationsTo`, `canRollbackSchemaTo`, CLI `--status`/`--rollback` |
 | `server/src/database/schema-version.json` | Текущая `schemaVersion`/`minSchemaVersion` и список версий миграций; читается `release.mjs` для манифеста |
-| `server/src/database/migrations.ts` | Контролируемые SQL-миграции схемы БД (baseline v1 идемпотентна для существующей БД; v2 `session_run_timing` добавляет `session_runs.sent_at`/`started_at`) |
-| `server/src/database/migrate.ts` | Раннер миграций (`getSchemaVersion`, `runPendingMigrations`, `rollbackMigrationsTo`, `canRollbackSchemaTo`), таблица `schema_meta`, CLI `--status`/`--rollback` |
 | `tests/updater.test.mjs` | Unit-тесты манифеста/совместимости схемы, updater (скачивание, sha256/подпись, структура, path traversal/symlink/каналы) и сценариев apply/rollback с миграциями |
+| `server/test/db-sqlite.test.ts` | Unit-тесты SQLite: выбор диалекта/пути БД, миграции up/down/идемпотентность, TypeORM-сущности (uuid/json/enum/float/datetime) |
 | `scripts/runtime-desk.mjs` | Запуск desktop-окна против runtime-gateway, ожидание готовности, старт/остановка супервизора при необходимости |
 | `web/src-tauri/tauri.runtime.conf.json` | Tauri-конфиг `tauri dev` без Vite (`devUrl: http://127.0.0.1:5173`, пустой `beforeDevCommand`) |
-| `web/src-tauri/src/lib.rs` | В `setup` навигация окна на `DEV_BRAIN_DESKTOP_URL` (только loopback `http(s)`) |
+| `web/src-tauri/src/lib.rs` | В `setup`: навигация на `DEV_BRAIN_DESKTOP_URL` (только loopback `http(s)`) или запуск встроенного runtime (`node.exe scripts/desktop-entry.mjs` из ресурсов), чтение `DEV_BRAIN_READY <url>`, навигация окна; завершение дерева процессов при закрытии окна/выходе (`taskkill /T /F` на Windows) |
+| `web/src-tauri/tauri.conf.json` | Tauri-конфиг: цели бандла `nsis`+`msi`, `webviewInstallMode: downloadBootstrapper`, NSIS `installMode: currentUser`, иконки/окно |
 | `web/src/modules/runtime/types.ts` | Типы `RuntimePhase`, `RuntimeRelease`, `RuntimeStatus`, `RuntimeLastApply`, `RuntimeApplyResponse`, `RuntimeReleaseNote` и др. |
 | `web/src/modules/runtime/api.ts` | Same-origin запросы `/runtime/status`, `/runtime/releases`, `/runtime/apply` и строгие парсеры |
 | `web/src/modules/runtime/store.ts` | Zustand `useRuntimeStore`: опрос, `applyRelease`, `requestUpdate`/`confirmUpdate`/`cancelUpdate`, pending в `sessionStorage`, один reload, ошибки |
@@ -69,10 +80,13 @@
 | `web/src/modules/sessions/store.ts` | Раздельные `connectionState`/`connectionError` и `actionError`; connection-ошибки не смешиваются с ошибками действий |
 | `web/src/modules/sessions/components/AiSessionsPanel.tsx` | Скрытие мягкого connection-баннера во время `isRuntimeApplyInProgress` (по `connectionState`/`connectionError`) |
 | `web/src/shared/api/config.ts` | Транспорт web/desktop: относительные URL через gateway в desktop-runtime |
-| `package.json` | Скрипты `release`, `runtime`/`dev:self`, `runtime:desk`/`dev:self:desk`, `runtime:desk:app` |
-| `.dev-brain/releases/<id>/` | Сгенерированные релизы (gitignored): `manifest.json`, `server/`, `web/` |
-| `.dev-brain/runtime/` | Состояние runtime (gitignored): `active.json`, `status.json`, `enabled`, необязательный `config.json` (источник/канал внешнего updater) |
-| `.dev-brain/logs/` | `release-build.log`, `runtime.log`, `updater.log` (gitignored) |
+| `package.json` | Скрипты `release`, `package:windows`/`publish:windows`, `runtime`/`dev:self`, `runtime:desk`/`dev:self:desk`, `runtime:desk:app`, `test:db` |
+| `.dev-brain/releases/<id>/` | Сгенерированные релизы (gitignored): `manifest.json`, `server/`, `web/`; в установленном приложении — `<DEV_BRAIN_HOME>/.dev-brain/releases/` (встроенный релиз из ресурсов копируется туда при старте) |
+| `.dev-brain/runtime/` | Состояние runtime (gitignored; в установленном приложении `<DEV_BRAIN_HOME>/.dev-brain/runtime/`): `active.json`, `status.json`, `enabled`, необязательный `config.json` (источник/канал внешнего updater) |
+| `.dev-brain/logs/` | `release-build.log`, `runtime.log`, `updater.log` (gitignored; в установленном приложении — в `DEV_BRAIN_HOME`) |
+| `.dev-brain/installer/<version>/` | Результат `scripts/package.mjs` (gitignored): установщики NSIS/MSI, `dev-brain-<version>-runtime.tar.gz`, `SHA256SUMS.txt`, `release-info.json` |
+| `web/src-tauri/resources/runtime/` | Временные ресурсы Tauri на время `package.mjs` (gitignored): staging runtime; после сборки удаляется |
+| `.github/workflows/windows-release.yml` | Опциональный workflow: `workflow_dispatch`/тег `v*` → `npm run publish:windows` с `GITHUB_TOKEN` |
 
 ## Как реализовано
 
@@ -209,7 +223,8 @@
 
 ### Gateway и backend-ребёнок
 
-- Gateway — Express в процессе супервизора на `WEB_PORT`. Он продолжает работать во время
+- Gateway — Express в процессе супервизора на `WEB_PORT` и `WEB_HOST` (по умолчанию
+  `127.0.0.1`; в desktop/установленном приложении всегда loopback). Он продолжает работать во время
   остановки/запуска/отката backend:
   - `/runtime/*` обслуживается control API (см. ниже);
   - `/api`, `/socket.io`, `/ws` проксируются через `http-proxy-middleware` на
@@ -227,10 +242,15 @@
   - Невалидный JSON тела `/runtime/*` даёт `400 { error: "Некорректный JSON в теле запроса" }`,
     прочие ошибки middleware — `500`.
 - Backend-ребёнок запускается как `node <release.entry>` (`process.execPath`, `stdio:
-  ['ignore','pipe','pipe']`, `cwd` = корень репозитория). Окружение: `.env` корня, поверх
-  `process.env`, поверх принудительно: `NODE_ENV=production`, `DEV_BRAIN_STATIC_WEB=0` (встроенный
-  `static-web.ts` не занимает 5173), `API_PORT`, `WEB_PORT`, `DATA_DIR` (по умолчанию
-  `<корень>/data`, относительный путь резолвится от корня), `DEV_BRAIN_ROOT` (корень репозитория).
+  ['ignore','pipe','pipe']`, `cwd` = корень ресурсов/репозитория). Окружение: `.env` из
+  `DEV_BRAIN_HOME` (или корня репозитория), поверх `process.env`, поверх принудительно:
+  `NODE_ENV=production`, `DEV_BRAIN_STATIC_WEB=0` (встроенный `static-web.ts` не занимает 5173),
+  `API_PORT`, `WEB_PORT`, `DATA_DIR` (по умолчанию `<stateRoot>/data`, где `stateRoot` —
+  `DEV_BRAIN_HOME` или корень репозитория), `DEV_BRAIN_ROOT` (корень ресурсов), `NODE_PATH`
+  с `node_modules` ресурсов (и `server/node_modules` в dev) — чтобы backend и `migrate.js`
+  релиза находили зависимости; в desktop-режиме (`DEV_BRAIN_DESKTOP=1`) дополнительно
+  `DEV_BRAIN_DESKTOP=1`, `API_HOST=127.0.0.1`, `DB_DRIVER=sqlite` и `JWT_SECRET` из
+  `<stateRoot>/config.json` (генерируется при первом старте).
   `stdout`/`stderr` транслируются в консоль с префиксом `[backend <id>]`; последние 20 строк
   хранятся в `handle.tail`, в сообщения об ошибках попадают последние 5.
 - Проверка готовности: `GET http://127.0.0.1:${API_PORT}/api/health` каждые 300 мс; каждый запрос
@@ -360,13 +380,14 @@
   4. Исключение в процессе: `phase: "failed"`, `error`, `target: null`, `lastApply` с `ok: false`
      и `rolledBackTo: null`, статус пишется.
   5. В `finally` всегда `applying = false`.
-- Файлы состояния в `.dev-brain/runtime/` (gitignored): `active.json` (`releaseId`, `commit`,
+- Файлы состояния в `.dev-brain/runtime/` (в установленном приложении — в
+  `<DEV_BRAIN_HOME>/.dev-brain/runtime/`): `active.json` (`releaseId`, `commit`,
   `updatedAt`), `status.json` (объект статуса выше, атомарная запись через временный файл),
   `enabled` (JSON `{ enabled: true, pid, startedAt, webPort, apiPort }`, создаётся при старте и
-  удаляется при штатной остановке/ошибке старта; используется `runtime-desk.mjs` и внешними
-  проверками). Лог событий — `.dev-brain/logs/runtime.log` (строки с ISO-временем, `[runtime]`,
-  уровнем). При старте gateway-ошибка на порту → `removeEnabledMarker`, `phase: "failed"`,
-  ошибка в статусе, выход с кодом 1.
+  удаляется при штатной остановке/ошибке старта; используется `runtime-desk.mjs`,
+  `desktop-entry.mjs` и внешними проверками). Лог событий — `.dev-brain/logs/runtime.log`
+  (строки с ISO-временем, `[runtime]`, уровнем). При старте gateway-ошибка на порту →
+  `removeEnabledMarker`, `phase: "failed"`, ошибка в статусе, выход с кодом 1.
 - Остановка: SIGINT/SIGTERM (и SIGBREAK на Windows) вызывают `shutdown`: снимаются таймеры
   restart/scan, закрывается gateway (не дольше 1 с), убиваются все backend-хэндлы, удаляется
   `enabled`, `phase: "idle"`, `target: null`, статус пишется, выход. На `process.exit` дополнительно
@@ -375,6 +396,54 @@
   backend-ребёнка и статику WebUI. Изменения `scripts/runtime.mjs` (новые маршруты/поля
   `/runtime/*`) вступают в силу только после перезапуска процесса runtime; старый gateway может
   отвечать `404` на новый маршрут даже с применённым новым релизом.
+
+### Установленное desktop-приложение и инсталлятор
+
+- `scripts/package.mjs` (`npm run package:windows` / `npm run publish:windows`): при
+  необходимости запускает `scripts/release.mjs`, выбирает готовый релиз (`--release-id`/версию
+  из `package.json`), собирает `web/dist` (`build:core` + `build:front`) и staging runtime в
+  `.dev-brain/package/runtime/`: `node.exe`, production-зависимости сервера через изолированный
+  `npm install --omit=dev` (включая `@nestjs/*`, `express`, `http-proxy-middleware`,
+  `better-sqlite3`, `@vtsls/language-server`, `@vscode/tree-sitter-wasm`, `typescript`),
+  `scripts/{runtime,runtime-apply,release-manifest,release-notes,updater,desktop-entry}.mjs`,
+  `release-notes/`, `language-packs/`, `data/*.json`, `packages/language-core` и
+  `releases/<id>/{manifest.json,server,web}`. Обязательные файлы проверяются до сборки Tauri.
+- Tauri-сборка использует временный конфиг `web/src-tauri/tauri.package.conf.json`
+  (`version` из релиза/`package.json` и `bundle.resources: { "resources/runtime/": "runtime/" }`),
+  ресурсы копируются в `web/src-tauri/resources/runtime` и удаляются после `tauri build`.
+  Цели — `nsis` и `msi`; `tauri.conf.json` задаёт `webviewInstallMode: downloadBootstrapper`
+  и NSIS `installMode: currentUser`. Подпись кода не подключена (MVP), закладывается
+  стандартными настройками `bundle.windows` Tauri.
+- Результат: `.dev-brain/installer/<version>/` с `*-setup.exe`, `*.msi`,
+  `dev-brain-<version>-runtime.tar.gz` (если доступен `tar`), `SHA256SUMS.txt`,
+  `release-info.json`. `--publish` через `gh release view/create/upload` публикует их по тегу
+  `v<version>` (beta — с `--prerelease`); если тег уже есть, файлы догружаются `--clobber`.
+  В git артефакты не попадают (`.dev-brain/` в `.gitignore`, `web/src-tauri/resources/` тоже).
+- В установленном приложении ресурсы (только чтение) содержат тот же runtime-каталог;
+  `web/src-tauri/src/lib.rs` находит его (`resource_dir/runtime`, `resource_dir/resources/runtime`
+  и соседние варианты; override — `DEV_BRAIN_RUNTIME_DIR`), запускает
+  `<runtime>/node.exe scripts/desktop-entry.mjs` и по строке `DEV_BRAIN_READY <url>` навигирует
+  окно на loopback-URL. Без `DEV_BRAIN_DESKTOP_URL` и без ресурсов (обычный `tauri dev`) окно
+  грузит devUrl/встроенный `web/dist` как раньше.
+- `scripts/desktop-entry.mjs`: состояние — `%LOCALAPPDATA%\Dev Brain` (`DEV_BRAIN_HOME`; Linux —
+  `$XDG_DATA_HOME/dev-brain`, macOS — `Application Support/Dev Brain`); если
+  `.dev-brain/runtime/enabled` указывает на живой `GET /runtime/status`, печатает его URL и не
+  поднимает второй runtime (single instance); иначе перебирает до 25 пар свободных портов от
+  `WEB_PORT`/`API_PORT`, спавнит `runtime.mjs` с `DEV_BRAIN_HOME`, `DEV_BRAIN_DESKTOP=1`,
+  `DB_DRIVER=sqlite`, `DB_PATH=<home>/data/dev-brain.sqlite`, `DATA_DIR=<home>/data`,
+  `WEB_HOST/API_HOST=127.0.0.1`, `NODE_PATH=<runtime>/node_modules`, ждёт `phase: "idle"` с
+  `active` (таймаут `RUNTIME_DESK_READY_TIMEOUT_MS`/health+20 с), пишет `DEV_BRAIN_READY`, а при
+  сигнале/закрытии stdin/runtime завершает дерево (`taskkill /T /F` на Windows).
+- `runtime.mjs` при `DEV_BRAIN_DESKTOP=1` генерирует и хранит `JWT_SECRET` в
+  `<home>/config.json` (если отсутствует/короче 32 символов), при `DEV_BRAIN_HOME` копирует
+  встроенные `releases/<id>/` и `data/*.json` в пользовательский каталог, если их там нет;
+  `loadUpdaterConfig`/`runUpdaterCheck` получают `root=stateRoot`, поэтому обновления
+  публикуются в `<home>/.dev-brain/releases/`, а `release-notes` читаются из ресурсов.
+- Онбординг первого запуска и проверка внешних зависимостей (Git, OpenCode CLI, WebView2
+  через NSIS, Docker не требуется) — см. `.spec/2-архитектура-и-запуск/2-архитектура-и-запуск.md`
+  и `.spec/3-пользователи-и-доступ/3-пользователи-и-доступ.md`. Обновление shell выполняется
+  переустановкой нового инсталлятора; внешний updater/`/runtime/apply` обновляют только
+  релиз `server/`+`web/` внутри установленного runtime.
 
 ### Клиентский UI обновления (`web/src/modules/runtime/`, `Help → About`)
 
@@ -535,10 +604,17 @@
   командой `npm run release`, после чего его нужно явно применить (`POST /runtime/apply` или
   About).
 - Внешний updater скачивает только архивы `tar.gz`; источник — статический HTTP(S) JSON
-  (один манифест или `{ releases }`), аутентификация/нестандартные фиды и автоматическая
-  публикация тегов/GitHub Release не реализованы — архив и удалённый манифест (с `sha256`,
-  `archiveSize`, `archiveUrl`, опционально `signature`) готовятся внешним пайплайном.
-- Публикация тегов/GitHub Release и автосборка после merge средой не выполняются.
+  (один манифест или `{ releases }`), аутентификация/нестандартные фиды не реализованы —
+  архив и удалённый манифест (с `sha256`, `archiveSize`, `archiveUrl`, опционально `signature`)
+  готовятся внешним пайплайном. `scripts/package.mjs` собирает runtime-архив
+  `dev-brain-<version>-runtime.tar.gz`, но удалённый манифест/`feed.json` не публикует.
+- Установщик и GitHub Release публикуются локальной командой `npm run publish:windows`
+  (или опциональным `.github/workflows/windows-release.yml` по тегу/вручную); автосборки
+  после merge средой не выполняется, код-подпись (SmartScreen) не настроена.
+- Shell установленного desktop-приложения (Tauri/Node/встроенный runtime) не имеет
+  автообновления: обновляется переустановкой нового инсталлятора. Shell не предоставляет трей,
+  Rust-команды для frontend или плагины; single instance реализован через переиспользование
+  живого runtime (`enabled` + `/runtime/status`), без отдельного нативного мьютекса.
 - Автоматического downgrade схемы БД нет: релиз с `schemaVersion` меньше текущей схемы
   отклоняется; откат схемы выполняется только down-миграциями целевого релиза при
   неудачном откате backend.
@@ -553,12 +629,14 @@
 - UI не предлагает даунгрейд; `POST /runtime/apply` принимает ready-неактивный релиз старше
   активного, только если он совместим с текущей схемой БД и не является даунгрейдом схемы.
   UI-правило строго более новой версии — клиентское.
-- Нет e2e-тестов UI/сервера и живого интеграционного теста супервизора с PostgreSQL; покрыты
-  чистые правила релизных заметок (`tests/release.test.mjs`), формат манифеста/совместимость
-  схемы, внешний updater и сценарии apply/rollback с миграциями (`tests/updater.test.mjs`),
-  языковое ядро/шлюз.
+- Нет e2e-тестов UI/сервера, живого интеграционного теста супервизора с PostgreSQL и теста
+  реальной сборки установщика; покрыты чистые правила релизных заметок
+  (`tests/release.test.mjs`), формат манифеста/совместимость схемы, внешний updater и сценарии
+  apply/rollback с миграциями (`tests/updater.test.mjs`), SQLite-настройки/миграции/сущности
+  (`server/test/db-sqlite.test.ts`), языковое ядро/шлюз.
 - Контроль версии Tauri-бинарника/внешнего установщика не выполняется: обновляется только
-  web-статика и backend внутри релиза; `npm run start`/`build` по-прежнему требуют пересборки.
+  web-статика и backend внутри релиза (SQLite/PostgreSQL); `npm run start`/`build` и shell
+  по-прежнему требуют пересборки/переустановки.
 
 ## Где менять
 
@@ -572,7 +650,13 @@
 - Внешний updater и его конфиг: `scripts/updater.mjs`, `.dev-brain/runtime/config.json`,
   env `DEV_BRAIN_UPDATER_*`, скрипты `updater`/`update:check` в `package.json`.
 - Миграции и версия схемы БД: `server/src/database/schema-version.json`,
-  `server/src/database/migrations.ts`, `server/src/database/migrate.ts`, `server/src/app.module.ts`.
+  `server/src/database/migrations.ts`, `server/src/database/migrate.ts`,
+  `server/src/database/db-config.ts`, `server/src/app.module.ts` (диалект SQLite/PostgreSQL и
+  путь `DB_PATH`/`DATA_DIR`; см. `.spec/2-архитектура-и-запуск/2-архитектура-и-запуск.md`).
+- Инсталлятор и desktop-shell: `scripts/package.mjs`, `scripts/desktop-entry.mjs`,
+  `web/src-tauri/src/lib.rs`, `web/src-tauri/tauri.conf.json`,
+  `.github/workflows/windows-release.yml`; скрипты `package:windows`/`publish:windows` в
+  `package.json` (артефакты — `.dev-brain/installer/<version>/`).
 - Клиентский стор/запросы/выбор обновления/форматирование/компоненты:
   `web/src/modules/runtime/` (`types.ts`, `api.ts`, `store.ts`, `releases.ts`, `format.ts`,
   `components/RuntimeConfirmDialog.tsx`, `RuntimeApplyOverlay.tsx`, `RuntimeErrorNotice.tsx`,
@@ -580,8 +664,9 @@
 - UI Help/About и монтаж/хоткеи: `web/src/app/layout/HelpMenu.tsx`, `AboutDialog.tsx`,
   `AppLayout.tsx`; скрытие connection-баннера при apply/откате —
   `web/src/modules/sessions/components/AiSessionsPanel.tsx` (по `connectionState`/`connectionError`).
-- Desktop-runtime: `scripts/runtime-desk.mjs`, `web/src-tauri/tauri.runtime.conf.json`,
-  `web/src-tauri/src/lib.rs`; транспорт web/desktop — `web/src/shared/api/config.ts`.
+- Desktop-runtime: `scripts/runtime-desk.mjs`, `scripts/desktop-entry.mjs`,
+  `web/src-tauri/tauri.runtime.conf.json`, `web/src-tauri/src/lib.rs`; транспорт web/desktop —
+  `web/src/shared/api/config.ts`.
 - Переменные запуска/таймауты (`API_PORT`, `WEB_PORT`, `RUNTIME_HEALTH_TIMEOUT_MS`,
   `RUNTIME_DESK_READY_TIMEOUT_MS`, `DEV_BRAIN_DESKTOP_URL`, `DEV_BRAIN_ROOT`, env backend) —
   таблица в `.spec/2-архитектура-и-запуск/2-архитектура-и-запуск.md`.

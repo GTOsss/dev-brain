@@ -7,7 +7,7 @@ import * as fs from 'fs';
  * В production NestJS API слушает API_PORT (3001),
  * а собранный React WebUI раздаётся на WEB_PORT (5173) с проксированием API и WebSocket.
  */
-export function startWebServer(webPort: number, apiPort: number) {
+export function startWebServer(webPort: number, apiPort: number, host?: string) {
   const app = express();
   const distDir = path.resolve(__dirname, '..', '..', 'web', 'dist');
   const indexPath = path.join(distDir, 'index.html');
@@ -32,10 +32,11 @@ export function startWebServer(webPort: number, apiPort: number) {
   });
 
   return new Promise<void>((resolve, reject) => {
-    const server = app.listen(webPort, () => {
-      console.log(`[web] WebUI доступен: http://localhost:${webPort}`);
+    const callback = () => {
+      console.log(`[web] WebUI доступен: http://${host || 'localhost'}:${webPort}`);
       resolve();
-    });
+    };
+    const server = host ? app.listen(webPort, host, callback) : app.listen(webPort, callback);
     server.on('error', reject);
   });
 }

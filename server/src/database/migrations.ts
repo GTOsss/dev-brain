@@ -12,8 +12,12 @@ import schemaInfo from './schema-version.json';
 export interface SchemaMigration {
   version: number;
   name: string;
+  /** SQL-инструкции для PostgreSQL. */
   upSql: string[];
   downSql?: string[];
+  /** SQL-инструкции для встроенной SQLite (диалект по умолчанию). */
+  sqliteUpSql?: string[];
+  sqliteDownSql?: string[];
 }
 
 export const SCHEMA_VERSION: number = schemaInfo.schemaVersion;
@@ -121,18 +125,111 @@ const SESSION_RUN_TIMING_DOWN_SQL: string[] = [
   'ALTER TABLE "session_runs" DROP COLUMN IF EXISTS "sent_at"',
 ];
 
+const SQLITE_BASELINE_UP_SQL: string[] = [
+  `CREATE TABLE IF NOT EXISTS "users" (
+    "id" varchar NOT NULL,
+    "username" varchar NOT NULL,
+    "password_hash" varchar NOT NULL,
+    "display_name" varchar,
+    "role" varchar NOT NULL DEFAULT 'user',
+    "harness_enabled" boolean NOT NULL DEFAULT 1,
+    "harness_preset_id" varchar,
+    "created_at" datetime NOT NULL DEFAULT (datetime('now')),
+    CONSTRAINT "PK_users_id" PRIMARY KEY ("id"),
+    CONSTRAINT "UQ_users_username" UNIQUE ("username")
+  )`,
+  `CREATE TABLE IF NOT EXISTS "projects" (
+    "id" varchar NOT NULL,
+    "name" varchar NOT NULL,
+    "path" text NOT NULL,
+    "owner_id" varchar NOT NULL,
+    "created_at" datetime NOT NULL DEFAULT (datetime('now')),
+    "updated_at" datetime NOT NULL DEFAULT (datetime('now')),
+    CONSTRAINT "PK_projects_id" PRIMARY KEY ("id"),
+    CONSTRAINT "FK_projects_owner" FOREIGN KEY ("owner_id") REFERENCES "users"("id") ON DELETE CASCADE
+  )`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS "IDX_projects_owner_path" ON "projects" ("owner_id", "path")`,
+  `CREATE TABLE IF NOT EXISTS "sessions" (
+    "id" varchar NOT NULL,
+    "title" varchar NOT NULL DEFAULT 'Новая сессия',
+    "project_id" varchar NOT NULL,
+    "owner_id" varchar NOT NULL,
+    "harness_enabled" boolean NOT NULL DEFAULT 1,
+    "harness_preset_id" varchar,
+    "safe_mode" boolean NOT NULL DEFAULT 0,
+    "ro_mode" boolean NOT NULL DEFAULT 0,
+    "opencode_session_id" varchar,
+    "origin" text,
+    "worktree" text,
+    "worktree_disabled" boolean NOT NULL DEFAULT 0,
+    "preparation" boolean NOT NULL DEFAULT 0,
+    "unread" boolean NOT NULL DEFAULT 0,
+    "created_at" datetime NOT NULL DEFAULT (datetime('now')),
+    "updated_at" datetime NOT NULL DEFAULT (datetime('now')),
+    CONSTRAINT "PK_sessions_id" PRIMARY KEY ("id"),
+    CONSTRAINT "FK_sessions_project" FOREIGN KEY ("project_id") REFERENCES "projects"("id") ON DELETE CASCADE,
+    CONSTRAINT "FK_sessions_owner" FOREIGN KEY ("owner_id") REFERENCES "users"("id") ON DELETE CASCADE
+  )`,
+  `CREATE TABLE IF NOT EXISTS "messages" (
+    "id" varchar NOT NULL,
+    "session_id" varchar NOT NULL,
+    "role" varchar NOT NULL DEFAULT 'user',
+    "content" text NOT NULL,
+    "actions" text,
+    "meta" text,
+    "created_at" datetime NOT NULL DEFAULT (datetime('now')),
+    CONSTRAINT "PK_messages_id" PRIMARY KEY ("id"),
+    CONSTRAINT "FK_messages_session" FOREIGN KEY ("session_id") REFERENCES "sessions"("id") ON DELETE CASCADE
+  )`,
+  `CREATE TABLE IF NOT EXISTS "session_runs" (
+    "id" varchar NOT NULL,
+    "session_id" varchar NOT NULL,
+    "assistant_message_id" varchar NOT NULL,
+    "opencode_session_id" varchar,
+    "status" varchar NOT NULL DEFAULT 'starting',
+    "error" text,
+    "created_at" datetime NOT NULL DEFAULT (datetime('now')),
+    "updated_at" datetime NOT NULL DEFAULT (datetime('now')),
+    "finished_at" datetime,
+    CONSTRAINT "PK_session_runs_id" PRIMARY KEY ("id"),
+    CONSTRAINT "FK_session_runs_session" FOREIGN KEY ("session_id") REFERENCES "sessions"("id") ON DELETE CASCADE
+  )`,
+];
+
+const SQLITE_BASELINE_DOWN_SQL: string[] = [
+  'DROP TABLE IF EXISTS "session_runs"',
+  'DROP TABLE IF EXISTS "messages"',
+  'DROP TABLE IF EXISTS "sessions"',
+  'DROP TABLE IF EXISTS "projects"',
+  'DROP TABLE IF EXISTS "users"',
+];
+
+const SQLITE_SESSION_RUN_TIMING_UP_SQL: string[] = [
+  'ALTER TABLE "session_runs" ADD COLUMN "sent_at" float',
+  'ALTER TABLE "session_runs" ADD COLUMN "started_at" float',
+];
+
+const SQLITE_SESSION_RUN_TIMING_DOWN_SQL: string[] = [
+  'ALTER TABLE "session_runs" DROP COLUMN "started_at"',
+  'ALTER TABLE "session_runs" DROP COLUMN "sent_at"',
+];
+
 export const SCHEMA_MIGRATIONS: SchemaMigration[] = [
   {
     version: 1,
     name: 'baseline',
     upSql: BASELINE_UP_SQL,
     downSql: BASELINE_DOWN_SQL,
+    sqliteUpSql: SQLITE_BASELINE_UP_SQL,
+    sqliteDownSql: SQLITE_BASELINE_DOWN_SQL,
   },
   {
     version: 2,
     name: 'session_run_timing',
     upSql: SESSION_RUN_TIMING_UP_SQL,
     downSql: SESSION_RUN_TIMING_DOWN_SQL,
+    sqliteUpSql: SQLITE_SESSION_RUN_TIMING_UP_SQL,
+    sqliteDownSql: SQLITE_SESSION_RUN_TIMING_DOWN_SQL,
   },
 ];
 

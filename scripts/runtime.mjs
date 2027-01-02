@@ -1,6 +1,9 @@
 import { spawn, spawnSync } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 import {
   appendFileSync,
+  copyFileSync,
+  cpSync,
   existsSync,
   mkdirSync,
   readFileSync,
@@ -12,7 +15,7 @@ import {
 } from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
-import { createRequire } from 'node:module';
+import Module, { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
 import { createProxyMiddleware } from 'http-proxy-middleware';
@@ -37,8 +40,27 @@ import { loadUpdaterConfig, runUpdaterCheck } from './updater.mjs';
  * перезапускает его с health-check и откатом на предыдущий активный релиз.
  */
 
+// root — каталог неизменяемых ресурсов приложения (в репозитории это корень проекта,
+// в установленном desktop-приложении — resource-каталог Tauri).
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const devBrainDir = path.join(root, '.dev-brain');
+// stateRoot — каталог изменяемого состояния (релизы, runtime, логи, конфиг, данные).
+// В репозитории совпадает с root; в установленном приложении задаётся DEV_BRAIN_HOME
+// (например %LOCALAPPDATA%\Dev Brain).
+const homeEnv = (process.env.DEV_BRAIN_HOME || '').trim();
+const stateRoot = homeEnv ? path.resolve(homeEnv) : root;
+// Модули релиза/супервизора должны находить зависимости из node_modules ресурсов,
+// даже если релиз лежит в пользовательском каталоге (DEV_BRAIN_HOME).
+const extraModulePaths = [
+  path.join(root, 'node_modules'),
+  path.join(root, 'server', 'node_modules'),
+].filter((dir) => existsSync(dir));
+if (extraModulePaths.length > 0) {
+  const current = process.env.NODE_PATH ? process.env.NODE_PATH.split(path.delimiter).filter(Boolean) : [];
+  const merged = [...new Set([...extraModulePaths, ...current])];
+  process.env.NODE_PATH = merged.join(path.delimiter);
+  if (typeof Module._initPaths === 'function') Module._initPaths();
+}
+const devBrainDir = path.join(stateRoot, '.dev-brain');
 const releasesDir = path.join(devBrainDir, 'releases');
 const releaseNotesDir = path.join(root, 'release-notes');
 const runtimeDir = path.join(devBrainDir, 'runtime');
@@ -196,7 +218,77 @@ function readEnvFile(file) {
   return result;
 }
 
-const fileEnv = readEnvFile(path.join(root, '.env'));
+const fileEnv = readEnvFile(path.join(stateRoot, '.env'));
+const desktopMode = (process.env.DEV_BRAIN_DESKTOP || fileEnv.DEV_BRAIN_DESKTOP || '').trim() === '1';
+let desktopConfig = null;
+
+function ensureDesktopConfig() {
+  if (!desktopMode) return null;
+  if (desktopConfig) return desktopConfig;
+  const configFile = path.join(stateRoot, 'config.json');
+  let config = {};
+  if (existsSync(configFile)) {
+    try {
+      const parsed = JSON.parse(readTextFile(configFile));
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) config = parsed;
+    } catch {
+      config = {};
+    }
+  }
+  let changed = false;
+  if (typeof config.jwtSecret !== 'string' || config.jwtSecret.trim().length < 32) {
+    config.jwtSecret = randomBytes(48).toString('hex');
+    changed = true;
+  }
+  if (typeof config.createdAt !== 'string') {
+    config.createdAt = new Date().toISOString();
+    changed = true;
+  }
+  if (changed) {
+    try {
+      mkdirSync(stateRoot, { recursive: true });
+      writeFileSync(configFile, `${JSON.stringify(config, null, 2)}\n`, 'utf8');
+    } catch (error) {
+      log(`Не удалось записать конфиг ${configFile}: ${error.message}`, 'error');
+    }
+  }
+  desktopConfig = config;
+  return config;
+}
+
+function seedBundledState() {
+  // В установленном приложении ресурсы только для чтения: копируем встроенный
+  // стартовый релиз и пресеты данных в пользовательский каталог состояния.
+  if (stateRoot === root) return;
+  const bundledReleases = path.join(root, 'releases');
+  if (existsSync(bundledReleases) && existsSync(path.resolve(bundledReleases)) && bundledReleases !== releasesDir) {
+    try {
+      mkdirSync(releasesDir, { recursive: true });
+      for (const entry of readdirSync(bundledReleases, { withFileTypes: true })) {
+        if (!entry.isDirectory() || entry.name.startsWith('.')) continue;
+        const target = path.join(releasesDir, entry.name);
+        if (existsSync(target)) continue;
+        cpSync(path.join(bundledReleases, entry.name), target, { recursive: true });
+        log(`Скопирован встроенный релиз ${entry.name} в пользовательский каталог`);
+      }
+    } catch (error) {
+      log(`Не удалось скопировать встроенные релизы: ${error.message}`, 'error');
+    }
+  }
+  const bundledData = path.join(root, 'data');
+  if (existsSync(bundledData)) {
+    try {
+      mkdirSync(dataDir, { recursive: true });
+      for (const entry of readdirSync(bundledData, { withFileTypes: true })) {
+        if (!entry.isFile()) continue;
+        const target = path.join(dataDir, entry.name);
+        if (!existsSync(target)) copyFileSync(path.join(bundledData, entry.name), target);
+      }
+    } catch (error) {
+      log(`Не удалось скопировать стартовые данные: ${error.message}`, 'error');
+    }
+  }
+}
 
 function envValue(key, fallback = '') {
   const fromProcess = process.env[key];
@@ -215,8 +307,8 @@ const webPort = Number(envValue('WEB_PORT', '5173'));
 const healthTimeoutMs = Number(envValue('RUNTIME_HEALTH_TIMEOUT_MS', '45000'));
 const configuredDataDir = envValue('DATA_DIR', '');
 const dataDir = configuredDataDir
-  ? path.resolve(root, configuredDataDir)
-  : path.join(root, 'data');
+  ? path.resolve(stateRoot, configuredDataDir)
+  : path.join(stateRoot, 'data');
 
 if (!Number.isInteger(apiPort) || apiPort <= 0 || apiPort > 65535) {
   console.error(`[runtime] Некорректный API_PORT: ${apiPort}`);
@@ -372,7 +464,7 @@ let restartTimer = null;
 let crashBackoffMs = 1000;
 let activeBackend = null;
 let knownSchemaVersion = null;
-let updaterConfig = loadUpdaterConfig({ root });
+let updaterConfig = loadUpdaterConfig({ root: stateRoot });
 let updaterTimer = null;
 let updaterCheckPromise = null;
 let updaterState = buildUpdaterState();
@@ -471,7 +563,7 @@ function removeEnabledMarker() {
 // ---------------------------------------------------------------------------
 
 function childEnv() {
-  return {
+  const env = {
     ...fileEnv,
     ...process.env,
     NODE_ENV: 'production',
@@ -481,6 +573,23 @@ function childEnv() {
     DATA_DIR: dataDir,
     DEV_BRAIN_ROOT: root,
   };
+  if (stateRoot !== root) env.DEV_BRAIN_HOME = stateRoot;
+  const resourceNodeModules = [path.join(root, 'node_modules'), path.join(root, 'server', 'node_modules')].filter(
+    (dir) => existsSync(dir),
+  );
+  if (resourceNodeModules.length > 0) {
+    const current = env.NODE_PATH ? String(env.NODE_PATH) : '';
+    const parts = current ? [...resourceNodeModules, current] : resourceNodeModules;
+    env.NODE_PATH = parts.join(path.delimiter);
+  }
+  if (desktopMode) {
+    const config = ensureDesktopConfig();
+    env.DEV_BRAIN_DESKTOP = '1';
+    env.DB_DRIVER = env.DB_DRIVER || 'sqlite';
+    env.API_HOST = '127.0.0.1';
+    env.JWT_SECRET = config?.jwtSecret || env.JWT_SECRET;
+  }
+  return env;
 }
 
 function spawnBackend(release) {
@@ -753,7 +862,7 @@ async function refreshKnownSchemaVersion() {
 }
 
 function reloadUpdaterConfig() {
-  updaterConfig = loadUpdaterConfig({ root, env: { ...fileEnv, ...process.env } });
+  updaterConfig = loadUpdaterConfig({ root: stateRoot, env: { ...fileEnv, ...process.env } });
   updaterState = {
     ...updaterState,
     configured: Boolean(updaterConfig.configured),
@@ -798,7 +907,7 @@ function triggerUpdaterCheck() {
     let result;
     try {
       result = await runUpdaterCheck({
-        root,
+        root: stateRoot,
         env: { ...fileEnv, ...process.env },
         config: updaterConfig,
         onLog: (message, level) => log(message, level === 'error' ? 'error' : 'info'),
@@ -1215,8 +1324,9 @@ function createGatewayApp() {
 function startGateway() {
   return new Promise((resolve, reject) => {
     const app = createGatewayApp();
-    const server = app.listen(webPort, () => {
-      log(`Gateway запущен: http://localhost:${webPort}`);
+    const host = envValue('WEB_HOST', '127.0.0.1');
+    const server = app.listen(webPort, host, () => {
+      log(`Gateway запущен: http://${host}:${webPort}`);
       resolve(server);
     });
     server.on('error', (error) => {
@@ -1371,7 +1481,9 @@ function killChildrenSyncOnExit() {
 
 async function main() {
   ensureDirs();
-  log(`Старт runtime-супервизора (api :${apiPort}, web :${webPort}, root ${root})`);
+  ensureDesktopConfig();
+  seedBundledState();
+  log(`Старт runtime-супервизора (api :${apiPort}, web :${webPort}, root ${root}, state ${stateRoot})`);
 
   chooseInitialRelease();
   writeEnabledMarker();

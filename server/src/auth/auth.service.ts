@@ -18,6 +18,12 @@ export class AuthService implements OnModuleInit {
   async onModuleInit() {
     const count = await this.users.count();
     if (count > 0) return;
+    // В desktop-режиме администратор создаётся через онбординг (POST /api/setup/initialize),
+    // а не дефолтной парой admin/admin.
+    if (String(this.config.get<string>('DEV_BRAIN_DESKTOP') ?? process.env.DEV_BRAIN_DESKTOP ?? '').trim() === '1') {
+      console.log('[auth] Первичный администратор не создан: требуется онбординг');
+      return;
+    }
 
     const username = this.config.get<string>('ADMIN_USERNAME', 'admin');
     const password = this.config.get<string>('ADMIN_PASSWORD', 'admin');

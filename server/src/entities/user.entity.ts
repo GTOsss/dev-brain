@@ -19,7 +19,7 @@ export class User {
   @Column({ name: 'display_name', type: 'varchar', nullable: true })
   displayName: string | null;
 
-  @Column({ type: 'enum', enum: UserRole, default: UserRole.USER })
+  @Column({ type: 'varchar', length: 32, default: UserRole.USER })
   role: UserRole;
 
   /** Последнее состояние тумблера harness: применяется к новым AI-сессиям пользователя. */

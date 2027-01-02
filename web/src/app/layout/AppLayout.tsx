@@ -42,6 +42,7 @@ import {
 import { RunNotificationToastHost } from '@/modules/notifications';
 import { OpenCodeAuthDialogHost } from '@/modules/opencode-auth';
 import { HelpMenu } from './HelpMenu';
+import { EnvironmentNotice } from './EnvironmentNotice';
 import { PANEL_WIDTH_STEP, useWorkspaceStore } from '@/modules/workspace';
 import {
   CloseUnsavedConfirmDialog,
@@ -1031,6 +1032,7 @@ export function AppLayout() {
       <RuntimeConfirmDialog />
       <RuntimeApplyOverlay />
       <RuntimeErrorNotice />
+      <EnvironmentNotice />
       <RunNotificationToastHost />
       <OpenCodeAuthDialogHost />
       <GitRollbackConfirmDialog />

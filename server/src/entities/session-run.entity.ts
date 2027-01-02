@@ -2,6 +2,7 @@ import {
   Column,
   CreateDateColumn,
   Entity,
+  JoinColumn,
   ManyToOne,
   PrimaryColumn,
   UpdateDateColumn,
@@ -30,6 +31,7 @@ export class SessionRun {
   id: string;
 
   @ManyToOne(() => Session, { onDelete: 'CASCADE' })
+  @JoinColumn({ name: 'session_id' })
   session: Session;
 
   @Column({ name: 'session_id' })
@@ -41,18 +43,18 @@ export class SessionRun {
   @Column({ name: 'opencode_session_id', type: 'varchar', nullable: true })
   opencodeSessionId: string | null;
 
-  @Column({ type: 'enum', enum: SessionRunStatus, default: SessionRunStatus.STARTING })
+  @Column({ type: 'varchar', length: 32, default: SessionRunStatus.STARTING })
   status: SessionRunStatus;
 
   @Column({ type: 'text', nullable: true })
   error: string | null;
 
   /** Момент отправки сообщения пользователем (unix ms) — для таймера прогона. */
-  @Column({ name: 'sent_at', type: 'double precision', nullable: true })
+  @Column({ name: 'sent_at', type: 'float', nullable: true })
   sentAt: number | null;
 
   /** Фактический старт выполнения harness — отправка промпта в OpenCode (unix ms). */
-  @Column({ name: 'started_at', type: 'double precision', nullable: true })
+  @Column({ name: 'started_at', type: 'float', nullable: true })
   startedAt: number | null;
 
   @CreateDateColumn({ name: 'created_at' })
@@ -61,6 +63,6 @@ export class SessionRun {
   @UpdateDateColumn({ name: 'updated_at' })
   updatedAt: Date;
 
-  @Column({ name: 'finished_at', type: 'timestamp', nullable: true })
+  @Column({ name: 'finished_at', type: 'datetime', nullable: true })
   finishedAt: Date | null;
 }

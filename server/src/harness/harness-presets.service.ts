@@ -2,6 +2,7 @@ import { BadRequestException, Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'fs';
 import * as path from 'path';
+import { resolveDataDir } from '../database/db-config';
 
 export interface HarnessPresetProvider {
   id: string;
@@ -82,21 +83,10 @@ export class HarnessPresetsService {
   }
 
   private resolveDataDir() {
-    const configured = this.config.get<string>('DATA_DIR')?.trim();
-    if (configured) return path.resolve(process.cwd(), configured);
-
-    const candidates = [
-      path.resolve(process.cwd(), '..', 'data'),
-      path.resolve(process.cwd(), 'data'),
-    ];
-    const existing = candidates.find((dir) => existsSync(path.join(dir, 'harness-presets.json')));
-    if (existing) return existing;
-
-    const serverDir = path.resolve(process.cwd(), '..');
-    if (path.basename(process.cwd()) === 'server' || existsSync(path.join(serverDir, 'server'))) {
-      return path.resolve(process.cwd(), '..', 'data');
-    }
-    return path.resolve(process.cwd(), 'data');
+    return resolveDataDir({
+      ...process.env,
+      ...(this.config.get<string>('DATA_DIR') ? { DATA_DIR: this.config.get<string>('DATA_DIR') } : {}),
+    });
   }
 
   getDataDir() {
